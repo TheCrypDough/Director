@@ -1,0 +1,3 @@
+# Build dependency only. Running Director from source needs the Python stdlib.
+PyInstaller==6.22.3
+certifi==2026.11.20

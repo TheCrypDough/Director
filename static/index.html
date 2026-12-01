@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#191a19" />
+    <title>Director | Shot library</title>
+    <link rel="icon" href="/mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to workspace</a>
+    <header class="mast">
+      <a class="brand" href="#library" aria-label="Director home"
+        ><img src="/mark.svg" width="33" height="33" alt="" />Director</a
+      >
+      <span class="mast-rule"></span
+      ><span class="mast-name">Filmmaker’s workspace</span
+      ><button id="import-button" class="primary">Import shot</button>
+    </header>
+    <div class="shell">
+      <nav id="nav" aria-label="Workspace"></nav>
+      <main id="main" tabindex="-1">
+        <noscript
+          >Enable JavaScript to browse shots and edit your canvas. Your files
+          stay on this computer.</noscript
+        >
+      </main>
+    </div>
+    <dialog id="dialog"><div id="dialog-body"></div></dialog>
+    <div id="notice" class="notice" role="status" aria-live="polite"></div>
+  </body>
+</html>

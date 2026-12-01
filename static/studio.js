@@ -1,0 +1,167 @@
+// Director production panel. No provider credentials enter this module.
+const node = (tag, text, cls) => {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  if (cls) element.className = cls;
+  return element;
+};
+const button = (label, work, cls = '') => {
+  const element = node('button', label, cls);
+  element.type = 'button';
+  element.addEventListener('click', work);
+  return element;
+};
+const field = (label, input) => {
+  const wrapper = node('label', undefined, 'production-field');
+  wrapper.append(node('span', label), input);
+  return wrapper;
+};
+
+export function mountProduction(container, board, api) {
+  container.replaceChildren();
+  container.classList.add('production-panel');
+  let alive = true;
+  let timer;
+  let quote = null;
+  const output = node('div', undefined, 'production-output');
+  output.setAttribute('aria-live', 'polite');
+  const message = (text, error = false) => {
+    output.replaceChildren(node('p', text, error ? 'error' : 'muted'));
+  };
+  const run = async (control, work) => {
+    control.disabled = true;
+    try { await work(); } catch (error) { message(error.message, true); }
+    finally { if (alive) control.disabled = false; }
+  };
+  const save = async () => {
+    const response = await api(`/api/studio/boards/${board.id}`, {board, expected_revision: board.revision}, 'PUT');
+    Object.assign(board, response.board);
+  };
+  const showJob = async (id) => {
+    if (!alive || !container.isConnected) return;
+    const {job} = await api(`/api/studio/jobs/${id}?board_id=${encodeURIComponent(board.id)}`);
+    if (!alive) return;
+    if (job.board_id && job.board_id !== board.id) throw new Error('This production belongs to another project.');
+    if (['queued', 'running'].includes(job.status)) {
+      message(job.kind === 'local-film' ? 'Rendering your film locally…' : 'Your subscription host is preparing a text plan…');
+      timer = setTimeout(() => showJob(id).catch(error => message(error.message, true)), 1500);
+    } else if (job.status === 'completed') {
+      output.replaceChildren();
+      if (job.result.text) output.append(node('pre', job.result.text, 'production-plan'));
+      if (job.result.url?.endsWith('.mp4')) {
+        const video = node('video');
+        video.controls = true;
+        video.src = job.result.url;
+        video.className = 'production-video';
+        output.append(video, node('p', `${job.result.duration.toFixed(1)} seconds · ${job.result.width} × ${job.result.height} · silent motion storyboard`, 'muted'));
+      }
+      if (job.result.url) {
+        const link = node('a', job.result.text ? 'Download plan' : 'Download MP4', 'production-download');
+        link.href = job.result.url;
+        link.download = '';
+        output.append(link);
+      }
+      if (job.result.manifest_url) {
+        const manifest = node('a', 'Render manifest');
+        manifest.href = job.result.manifest_url;
+        manifest.download = '';
+        output.append(manifest);
+      }
+    } else message(job.error || `Job ${job.status}. Check provider status before retrying a remote submission.`, true);
+  };
+
+  container.append(node('h2', 'Make the cut'), node('p', 'Turn your ordered frames into a moving storyboard, or take the brief into your connected AI studio.', 'muted'));
+  const local = node('section', undefined, 'production-section');
+  local.append(node('h3', 'Local motion picture'), node('p', 'Edit imported motion clips alongside slow camera pushes across still images, using your shot timings. Exports a real, silent H.264 MP4 on this computer.', 'muted'));
+  const resolution = node('select');
+  for (const [value, label] of [['1280x720', 'Landscape · 1280 × 720'], ['720x1280', 'Portrait · 720 × 1280'], ['1080x1080', 'Square · 1080 × 1080']]) {
+    const option = node('option', label); option.value = value; resolution.append(option);
+  }
+  const render = button('Render local MP4', () => run(render, async () => {
+    await save();
+    const [width, height] = resolution.value.split('x').map(Number);
+    const {job} = await api(`/api/studio/boards/${board.id}/render`, {width, height, fps: 24});
+    await showJob(job.id);
+  }), 'primary');
+  local.append(field('Format', resolution), render);
+
+  const subscription = node('section', undefined, 'production-section');
+  subscription.append(node('h3', 'Bring your subscription'), node('p', 'Use your own signed-in Codex or Claude. The local planner sends this board to your selected host and returns a text plan; your account’s usage terms apply.', 'muted'));
+  const host = node('select');
+  for (const name of ['codex', 'claude']) { const option = node('option', name === 'codex' ? 'Codex · ChatGPT account' : 'Claude Code · Claude account'); option.value = name; host.append(option); }
+  const instruction = node('textarea');
+  instruction.rows = 3;
+  instruction.value = 'Improve continuity and write a concise shot-by-shot directing plan.';
+  const consent = node('input'); consent.type = 'checkbox';
+  const plan = button('Plan with my subscription', () => run(plan, async () => {
+    if (!consent.checked) throw new Error('Confirm sending this board to your subscription host first.');
+    await save();
+    const {job} = await api(`/api/studio/boards/${board.id}/host-run`, {host: host.value, instruction: instruction.value, confirm: true});
+    await showJob(job.id);
+  }));
+  subscription.append(field('Signed-in host', host), field('Direction', instruction), field('Send this board and notes to my selected host', consent), plan);
+
+  const remote = node('section', undefined, 'production-section');
+  remote.append(node('h3', 'Higgsfield film production'), node('p', 'Connect the official Higgsfield MCP in your AI host. Sign in there with OAuth, discover live video models, approve the exact credit cost, then generate and track real jobs.', 'muted'));
+  const copy = button('Copy film brief for my AI host', () => run(copy, async () => {
+    await save();
+    const result = await api(`/api/studio/boards/${board.id}/handoff`, {host: host.value});
+    try { await navigator.clipboard.writeText(result.prompt); message('Film brief copied. Paste it into your connected AI host to review the quote.'); }
+    catch { output.replaceChildren(node('pre', result.prompt, 'production-plan')); }
+  }));
+  const setup = node('details', undefined, 'production-setup');
+  setup.append(node('summary', 'Connect your existing MCP host'));
+  setup.append(node('pre', 'Codex:\ncodex mcp add higgsfield --url https://mcp.higgsfield.ai/mcp\ncodex mcp login higgsfield\n\nClaude Code:\nclaude mcp add --transport http higgsfield https://mcp.higgsfield.ai/mcp\nThen open Claude Code and use /mcp to sign in.', 'production-plan'));
+  const docs = node('a', 'Official Higgsfield connection guide');
+  docs.href = 'https://higgsfield.ai/enterprise-help-center/platform/integrations'; docs.target = '_blank'; docs.rel = 'noreferrer'; setup.append(docs);
+  remote.append(copy, setup);
+
+  const advanced = node('details', undefined, 'production-setup');
+  advanced.append(node('summary', 'Direct server-side MCP connection'));
+  advanced.append(node('p', 'Optional: an administrator can set HIGGSFIELD_MCP_ACCESS_TOKEN in the local server environment. Credentials stay off this page. Most people should use their connected OAuth host above.', 'muted'));
+  const args = node('textarea'); args.rows = 8; args.spellcheck = false;
+  args.value = JSON.stringify({params: {model: '', prompt: '', duration: 5, aspect_ratio: '16:9'}}, null, 2);
+  const raw = node('pre', '', 'production-plan');
+  const showRaw = (result) => { raw.textContent = JSON.stringify(result, null, 2); };
+  const discover = button('Discover live video models', () => run(discover, async () => {
+    const discovery = await api('/api/studio/higgsfield/discover', {});
+    if (!discovery.tools.some(tool => tool.name === 'models_list')) throw new Error('Live server exposes a different catalog schema. Use your connected MCP host.');
+    const result = await api('/api/studio/higgsfield/call', {name: 'models_list', arguments: {type: 'video', limit: 20}});
+    showRaw(result);
+  }));
+  const approval = node('input'); approval.type = 'checkbox';
+  const approveLabel = field('I approve the exact quoted parameters and credit cost shown below', approval);
+  const submit = button('Submit approved video job', () => run(submit, async () => {
+    if (!quote || !approval.checked) throw new Error('Obtain a quote and explicitly approve its displayed credit cost.');
+    const accepted = quote; quote = null; submit.disabled = true; approval.checked = false;
+    const result = await api('/api/studio/higgsfield/call', {name: 'generate_video', arguments: accepted.generation_arguments, quote_id: accepted.quote_id, confirm_spend: true});
+    showRaw(result);
+    message('Provider response received. A job is submitted only if the response contains a real job ID. For an unknown outcome, check status before any retry.');
+  }));
+  submit.disabled = true;
+  const quoteButton = button('Quote these video parameters', () => run(quoteButton, async () => {
+    quote = null; approval.checked = false; submit.disabled = true;
+    const arguments_ = JSON.parse(args.value);
+    const result = await api('/api/studio/higgsfield/call', {name: 'estimate_video_cost', arguments: arguments_});
+    showRaw(result);
+    if (result.quote_id) { quote = result; submit.disabled = false; message(`Quote: ${result.credits} credits. Review all parameters below before approving. Expires in ten minutes.`); }
+  }));
+  args.addEventListener('input', () => { quote = null; submit.disabled = true; approval.checked = false; });
+  const jobId = node('input'); jobId.type = 'text'; jobId.placeholder = 'Returned Higgsfield job ID';
+  const status = button('Check job status', () => run(status, async () => {
+    if (!jobId.value.trim()) throw new Error('Enter a real job ID returned by Higgsfield.');
+    showRaw(await api('/api/studio/higgsfield/call', {name: 'jobs_wait', arguments: {jobs: [{index: 0, job_id: jobId.value.trim()}], timeout_seconds: 0}}));
+  }));
+  advanced.append(discover, field('Video parameters · use the live schema and model IDs', args), quoteButton, approveLabel, submit, field('Existing video job', jobId), status, raw);
+  remote.append(advanced);
+  container.append(local, subscription, remote, output);
+  api(`/api/studio/production/status?board_id=${encodeURIComponent(board.id)}`).then(result => {
+    if (!alive) return;
+    if (!result.ffmpeg_available) { render.disabled = true; local.append(node('p', 'Install FFmpeg on PATH to enable local MP4 export.', 'muted')); }
+    for (const option of host.options) option.disabled = !result.hosts[option.value];
+    const installed = [...host.options].find(option => !option.disabled);
+    if (installed) host.value = installed.value;
+    else { plan.disabled = true; subscription.append(node('p', 'Install an official Codex or Claude Code CLI and sign in using its native login. You can still copy a film brief for your chat app.', 'muted')); }
+  }).catch(error => message(error.message, true));
+  return () => { alive = false; clearTimeout(timer); };
+}

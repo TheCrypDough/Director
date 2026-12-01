@@ -1,0 +1,236 @@
+"""Serve one local Director workspace. All application data is kept under data_dir."""
+import argparse
+import hmac
+import json
+import mimetypes
+import os
+import re
+import secrets
+import sys
+import threading
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qsl, unquote, urlsplit
+
+from .runtime import WorkspaceInUse, WorkspaceLock, default_data_dir
+from .catalog import Catalog
+from .chat import Conversations
+from .desk import Desk
+from .knowledge import Knowledge
+from .studio import Studio
+
+ROOT = Path(__file__).resolve().parent.parent
+MAX_BODY = 48 * 1024 * 1024
+
+
+class LocalServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, port, data_dir, schedule=True):
+        data_dir = Path(data_dir).resolve()
+        self.workspace_lock = WorkspaceLock(data_dir)
+        if not self.workspace_lock.acquire():
+            raise WorkspaceInUse(self.workspace_lock.existing_url())
+        try:
+            super().__init__(("127.0.0.1", port), Handler)
+            self.token = secrets.token_urlsafe(32)
+            self.origin = f"http://127.0.0.1:{self.server_port}"
+            self.catalog = Catalog(data_dir)
+            self.studio = Studio(data_dir, self.catalog)
+            self.chats = Conversations(data_dir, self.studio)
+            self.knowledge = Knowledge(data_dir)
+            self.desk = Desk(data_dir, self.catalog)
+            self.studio.clip_path = self.desk.clip_path
+            if schedule:
+                self.catalog.start_scheduler()
+            self.workspace_lock.record(self.origin)
+        except BaseException:
+            if hasattr(self, "socket"):
+                super().server_close()
+            self.workspace_lock.release()
+            raise
+
+    def server_close(self):
+        try:
+            if hasattr(self, "catalog"):
+                self.catalog.stop_scheduler()
+            super().server_close()
+        finally:
+            if hasattr(self, "workspace_lock"):
+                self.workspace_lock.release()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Director"
+
+    def log_message(self, fmt, *args):
+        # Request paths may contain personal search terms.
+        pass
+
+    def headers_for(self, status, kind, size, private=True):
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(size))
+        self.send_header("Cache-Control", "no-store" if private else "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
+        
+    def reply(self, data, status=200):
+        body = json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
+        self.headers_for(status, "application/json; charset=utf-8", len(body))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def serve_file(self, path, download=False):
+        if not path or not path.is_file():
+            return self.reply({"error": "File not found."}, 404)
+        kind = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        if path.suffix == ".js":
+            kind = "text/javascript; charset=utf-8"
+        size = path.stat().st_size
+        start, end = 0, size - 1
+        requested = self.headers.get("Range")
+        partial = bool(requested and kind.startswith(("video/", "audio/")))
+        if partial:
+            match = re.fullmatch(r"bytes=(\d*)-(\d*)", requested)
+            if match and any(match.groups()):
+                a, b = match.groups()
+                start = int(a) if a else max(0, size - int(b))
+                end = min(size - 1, int(b)) if a and b else size - 1
+            if not match or not any(match.groups()) or not (0 <= start <= end < size):
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+        self.headers_for(206 if partial else 200, kind, end - start + 1)
+        if partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        if kind.startswith("video/"):
+            self.send_header("Accept-Ranges", "bytes")
+        if download or kind in {"text/html", "image/svg+xml"} and path.parent != ROOT / "static":
+            from urllib.parse import quote
+            self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(path.name))
+        self.end_headers()
+        if self.command != "HEAD":
+            with path.open("rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(left, 65536))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+
+    def dispatch(self):
+        server = self.server
+        host = self.headers.get("Host", "")
+        if host != urlsplit(server.origin).netloc:
+            return self.reply({"error": "Use the local Director URL printed at launch."}, 403)
+        parsed = urlsplit(self.path)
+        path = unquote(parsed.path)
+        params = dict(parse_qsl(parsed.query, keep_blank_values=True, max_num_fields=80))
+        method = "GET" if self.command == "HEAD" else self.command
+        if method != "GET":
+            if self.headers.get("Origin", server.origin) != server.origin or not hmac.compare_digest(
+                self.headers.get("X-Director-Token", ""), server.token
+            ):
+                return self.reply({"error": "Reload Director to reconnect to this workspace."}, 403)
+            if self.headers.get_content_type() != "application/json":
+                return self.reply({"error": "Expected JSON."}, 415)
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= size <= MAX_BODY:
+                return self.reply({"error": "File exceeds the request limit."}, 413)
+            params = json.loads(self.rfile.read(size) or b"{}")
+            if not isinstance(params, dict):
+                raise ValueError("Expected an object.")
+        if path == "/api/session" and method == "GET":
+            return self.reply({"token": server.token, "version": "0.1.0"})
+        if path == "/api/shots" and method == "GET":
+            return self.reply(server.catalog.search(params))
+        if path == "/api/shots" and method == "POST":
+            return self.reply(server.catalog.import_shot(params), 201)
+        if path.startswith("/api/shots/") and method == "GET":
+            shot = server.catalog.get(path.removeprefix("/api/shots/"))
+            return self.reply(shot or {"error": "Shot not found."}, 200 if shot else 404)
+        if path.startswith("/api/shots/") and method == "PUT":
+            return self.reply(server.catalog.update_shot(path.removeprefix("/api/shots/"), params))
+        if path == "/api/sources" and method == "GET":
+            return self.reply(server.catalog.source_status())
+        if path == "/api/sources" and method == "POST":
+            return self.reply(server.catalog.configure_sources(params))
+        if path == "/api/sync" and method == "POST":
+            return self.reply(server.catalog.sync())
+        if path.startswith("/api/studio/"):
+            return self.reply(server.studio.handle(method, path, params))
+        if path == "/api/chat-skills" and method == "GET":
+            return self.reply({"skills": server.chats.skills()})
+        if re.fullmatch(r"/api/chat/[0-9a-f]{32}", path):
+            return self.reply(server.chats.handle(method, path.split("/")[-1], params))
+        if path.startswith("/api/desk/"):
+            return self.reply(server.desk.handle(method, path, params))
+        if path == "/api/knowledge" or path.startswith("/api/knowledge/"):
+            return self.reply(server.knowledge.handle(method, path, params))
+        if method == "GET":
+            if path.startswith("/media/"):
+                return self.serve_file(server.catalog.media_path(path[7:]))
+            if path.startswith("/exports/"):
+                return self.serve_file(server.studio.file(path))
+            if path.startswith("/knowledge-files/"):
+                return self.serve_file(server.knowledge.file(path), True)
+            if path.startswith("/clips/"):
+                return self.serve_file(server.desk.file(path))
+            root = ROOT / "static"
+            static = (root / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
+            if static.is_relative_to(root):
+                return self.serve_file(static)
+        self.reply({"error": "Unknown route."}, 404)
+
+    def handle_request(self):
+        try:
+            self.dispatch()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except (ValueError, KeyError, FileNotFoundError, TypeError) as exc:
+            status = getattr(exc, "status", 404 if isinstance(exc, (KeyError, FileNotFoundError)) else 400)
+            self.reply({"error": str(exc)}, status)
+        except Exception as exc:
+            if getattr(exc, "status", None) in HTTPStatus._value2member_map_:
+                self.reply({"error": str(exc)}, exc.status)
+            else:
+                print(f"Director request failed ({type(exc).__name__})", file=sys.stderr)
+                self.reply({"error": "Director could not finish this request. Check the local server."}, 500)
+
+    do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = handle_request
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Run Director locally.")
+    parser.add_argument("--port", type=int, default=7123, help="Local port (0 chooses a free one)")
+    parser.add_argument("--data-dir", type=Path, default=default_data_dir(ROOT))
+    parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--offline", action="store_true", help="Disable the background feed scheduler")
+    parser.add_argument("--sync", action="store_true", help="Update configured shot feeds once and exit")
+    options = parser.parse_args()
+    if options.sync:
+        print(json.dumps(Catalog(options.data_dir.resolve()).sync(), indent=2))
+        return
+    try:
+        server = LocalServer(options.port, options.data_dir.resolve(), not options.offline)
+    except WorkspaceInUse as error:
+        parser.exit(2, str(error) + "\n")
+    with server:
+        print(f"Director is ready at {server.origin}/  |  Ctrl+C to close", flush=True)
+        if not options.no_browser:
+            threading.Timer(.25, webbrowser.open, args=(server.origin,)).start()
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
