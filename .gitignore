@@ -1,0 +1,13 @@
+/userdata/
+__pycache__/
+*.py[cod]
+.DS_Store
+.venv/
+.impeccable/
+.pytest_cache/
+/build/
+/dist/
+/source-smoke.json
+/frozen-smoke.json
+
+/.venv-build/
