@@ -216,6 +216,148 @@ class SharingTests(unittest.TestCase):
         self.assertFalse((directory / "index.html").exists())
         self.assertTrue(Sharing(self.private, self.catalog, self.studio, self.hosted, "https://shares.example.org/").board_shares(self.board["id"])["shares"][0]["revoked_at"])
 
+    def test_rotate_replaces_public_origin_path_and_keeps_snapshot_bytes(self):
+        published = self.sharing.publish(self.board["id"], self.payload(include_notes=True))
+        previous = self.hosted / published["token"]
+        original = {path.name: path.read_bytes() for path in previous.iterdir()}
+        endpoint = "/api/sharing/rotate/" + published["token"]
+        with self.assertRaisesRegex(SharingError, "Confirm"):
+            self.sharing.handle("POST", endpoint, {})
+        self.assertTrue(previous.is_dir())
+
+        self.board["title"] = "Changed private title"
+        self.studio.handle("PUT", "/api/studio/boards/" + self.board["id"], self.board)
+        host = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietStaticHandler, directory=str(self.hosted)))
+        thread = threading.Thread(target=host.serve_forever, daemon=True)
+        thread.start()
+        try:
+            result = self.sharing.handle("POST", endpoint, {"confirmed": True})
+            self.assertNotEqual(published["token"], result["token"])
+            origin = f"http://127.0.0.1:{host.server_port}"
+            for name, data in original.items():
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    urllib.request.urlopen(f"{origin}/{published['token']}/{name}")
+                self.assertEqual(404, error.exception.code)
+                with urllib.request.urlopen(f"{origin}/{result['token']}/{name}") as response:
+                    self.assertEqual(data, response.read())
+            old, new = self.sharing.board_shares(self.board["id"])["shares"]
+            self.assertEqual("revoked", old["status"])
+            self.assertTrue(old["revoked_at"])
+            self.assertEqual("published", new["status"])
+            self.assertEqual(published["revision"], new["revision"])
+            self.assertTrue(new["notes_included"])
+            self.assertEqual(new["token"], self.sharing.handle("POST", endpoint, {"confirmed": True})["token"])
+        finally:
+            host.shutdown()
+            host.server_close()
+            thread.join(timeout=3)
+
+    def test_rotate_preserves_operator_files_and_rejects_changed_host(self):
+        published = self.sharing.publish(self.board["id"], self.payload())
+        endpoint = "/api/sharing/rotate/" + published["token"]
+        directory = self.hosted / published["token"]
+        unowned = directory / "operator.txt"
+        unowned.write_text("Keep")
+        with self.assertRaisesRegex(SharingError, "operator"):
+            self.sharing.handle("POST", endpoint, {"confirmed": True})
+        self.assertEqual("Keep", unowned.read_text())
+        self.assertTrue((directory / "index.html").is_file())
+        self.assertEqual([directory], list(self.hosted.iterdir()))
+        unowned.unlink()
+        changed = Sharing(self.private, self.catalog, self.studio, self.hosted, "https://different.example.org/")
+        with self.assertRaisesRegex(SharingError, "original"):
+            changed.handle("POST", endpoint, {"confirmed": True})
+        self.assertTrue(directory.is_dir())
+
+    def test_rotate_resumes_after_private_completion_write_fails(self):
+        published = self.sharing.publish(self.board["id"], self.payload())
+        endpoint = "/api/sharing/rotate/" + published["token"]
+        save, calls = self.sharing._save, []
+
+        def fail_completion():
+            calls.append(1)
+            if len(calls) == 1:
+                save()
+            else:
+                raise OSError("Full disk after rotation")
+
+        with patch.object(self.sharing, "_save", side_effect=fail_completion):
+            with self.assertRaisesRegex(SharingError, "Retry"):
+                self.sharing.handle("POST", endpoint, {"confirmed": True})
+        self.assertFalse((self.hosted / published["token"]).exists())
+        replacement, = self.hosted.iterdir()
+        restarted = Sharing(self.private, self.catalog, self.studio, self.hosted, self.sharing.base_url)
+        pending, = restarted.board_shares(self.board["id"])["shares"]
+        self.assertTrue(pending["rotation_pending"])
+        result = restarted.handle("POST", endpoint, {"confirmed": True})
+        self.assertEqual(replacement.name, result["token"])
+        self.assertEqual([replacement], list(self.hosted.iterdir()))
+        self.assertEqual(replacement.name, restarted.handle("POST", endpoint, {"confirmed": True})["token"])
+
+    def test_rotate_does_not_touch_origin_when_intent_cannot_be_saved(self):
+        published = self.sharing.publish(self.board["id"], self.payload())
+        endpoint = "/api/sharing/rotate/" + published["token"]
+        with patch.object(self.sharing, "_save", side_effect=OSError("Full disk before rotation")):
+            with self.assertRaisesRegex(SharingError, "existing link"):
+                self.sharing.handle("POST", endpoint, {"confirmed": True})
+        self.assertEqual([self.hosted / published["token"]], list(self.hosted.iterdir()))
+        self.assertFalse(self.sharing.board_shares(self.board["id"])["shares"][0]["rotation_pending"])
+
+    def test_revoke_pending_rotation_removes_owned_files_before_or_after_move(self):
+        for moved in (False, True):
+            with self.subTest(moved=moved):
+                published = self.sharing.publish(self.board["id"], self.payload())
+                token = published["token"]
+                endpoint = "/api/sharing/rotate/" + token
+                if moved:
+                    save = self.sharing._save
+                    def fail_after_move():
+                        if not (self.hosted / token).exists():
+                            raise OSError("Full disk after rotation")
+                        save()
+                    failure = patch.object(self.sharing, "_save", side_effect=fail_after_move)
+                else:
+                    failure = patch("director.sharing.os.rename", side_effect=OSError("Static host busy"))
+                with failure, self.assertRaises(SharingError):
+                    self.sharing.handle("POST", endpoint, {"confirmed": True})
+
+                restarted = Sharing(self.private, self.catalog, self.studio, self.hosted, self.sharing.base_url)
+                pending = next(s for s in restarted.board_shares(self.board["id"])["shares"] if s["token"] == token)
+                self.assertTrue(pending["rotation_pending"])
+                active = next(path for path in self.hosted.iterdir() if (path / "index.html").is_file())
+                (active / "operator-note.txt").write_text("Keep")
+                with self.assertRaisesRegex(SharingError, "operator"):
+                    restarted.handle("POST", endpoint, {"confirmed": True})
+
+                with patch.object(restarted, "_save", side_effect=OSError("Full disk after revocation")):
+                    with self.assertRaisesRegex(SharingError, "Retry revocation"):
+                        restarted.revoke(token, {"confirmed": True})
+                restarted = Sharing(self.private, self.catalog, self.studio, self.hosted, self.sharing.base_url)
+                result = restarted.revoke(token, {"confirmed": True})
+                self.assertEqual(["operator-note.txt"], result["retained_unowned_files"])
+                self.assertEqual({"operator-note.txt"}, {path.name for path in active.iterdir()})
+                self.assertEqual("Keep", (active / "operator-note.txt").read_text())
+                revoked = next(s for s in restarted.board_shares(self.board["id"])["shares"] if s["token"] == token)
+                self.assertEqual("revoked", revoked["status"])
+                self.assertFalse(revoked["rotation_pending"])
+                self.sharing = restarted
+
+    def test_revoke_pending_rotation_refuses_ambiguous_directories(self):
+        published = self.sharing.publish(self.board["id"], self.payload())
+        token = published["token"]
+        replacement = "R" * 32
+        with patch("director.sharing.secrets.token_urlsafe", return_value=replacement):
+            with patch("director.sharing.os.rename", side_effect=OSError("Static host busy")):
+                with self.assertRaises(SharingError):
+                    self.sharing.rotate(token, {"confirmed": True})
+        foreign = self.hosted / replacement
+        foreign.mkdir()
+        (foreign / "index.html").write_text("Operator-owned")
+        with self.assertRaisesRegex(SharingError, "directories changed"):
+            self.sharing.revoke(token, {"confirmed": True})
+        self.assertEqual("Operator-owned", (foreign / "index.html").read_text())
+        self.assertTrue((self.hosted / token / "index.html").is_file())
+
     def test_public_directory_and_base_url_are_strict(self):
         for url in ("http://shares.example.org", "https://localhost/", "https://127.0.0.1/", "https://10.0.0.1/", "https://user:pass@shares.example.org", "https://shares.example.org/../private", "https://shares.example.org/?token=secret"):
             with self.assertRaises(SharingError):
@@ -248,8 +390,26 @@ class SharingTests(unittest.TestCase):
             self.assertEqual([], list(self.hosted.iterdir()))
             request.data = json.dumps(self.payload()).encode()
             with urllib.request.urlopen(request) as response:
-                self.assertTrue(json.load(response)["url"].startswith("https://shares.example.org/"))
-            self.assertEqual(1, len(list(self.hosted.iterdir())))
+                published = json.load(response)
+                self.assertTrue(published["url"].startswith("https://shares.example.org/"))
+            rotation = urllib.request.Request(
+                server.origin + "/api/sharing/rotate/" + published["token"],
+                data=b'{"confirmed":true}', headers={"Content-Type": "application/json"},
+            )
+            with self.assertRaises(urllib.error.HTTPError) as context:
+                urllib.request.urlopen(rotation)
+            self.assertEqual(403, context.exception.code)
+            rotation.add_header("X-Director-Token", server.token)
+            rotation.add_header("Origin", "https://different.example.org/")
+            with self.assertRaises(urllib.error.HTTPError) as context:
+                urllib.request.urlopen(rotation)
+            self.assertEqual(403, context.exception.code)
+            self.assertTrue((self.hosted / published["token"]).is_dir())
+            rotation.add_header("Origin", server.origin)
+            with urllib.request.urlopen(rotation) as response:
+                replacement = json.load(response)
+            self.assertNotEqual(published["token"], replacement["token"])
+            self.assertEqual([replacement["token"]], [directory.name for directory in self.hosted.iterdir()])
         finally:
             server.shutdown()
             server.server_close()
@@ -337,6 +497,52 @@ assert.equal(controls['[name=rights]'].checked,false,'consent reset after public
         result = subprocess.run([shutil.which("node"), "--input-type=module", "--eval", script], capture_output=True, text=True, timeout=10)
         self.assertEqual(0, result.returncode, result.stderr)
 
+    @unittest.skipUnless(shutil.which("node"), "Node is unavailable for the browser component event test")
+    def test_component_confirms_rotation_and_offers_retry_after_interruption(self):
+        module = (Path(__file__).resolve().parent.parent / "static" / "sharing.js").as_uri()
+        script = r'''
+import assert from 'node:assert/strict';
+const {mountSharing}=await import(MODULE);
+const old={token:'old',url:'https://shares.example.org/old/',published_at:'2026-12-02',status:'published',frame_count:1};
+const replacement={...old,token:'replacement',url:'https://shares.example.org/replacement/'};
+const button={dataset:{shareAction:'rotate',shareToken:old.token},disabled:false};
+const list={innerHTML:'',querySelectorAll:()=>list.innerHTML.includes('data-share-action="rotate"')?[button]:[]};
+const container={innerHTML:'',querySelector:s=>s==='[data-share-links]'?list:null};
+const notice={textContent:'',classList:{add(){},remove(){}}};
+globalThis.document={querySelector:()=>notice};
+globalThis.setTimeout=()=>0;
+let shares=[old], confirmed=false;
+globalThis.window={confirm:()=>confirmed};
+const posts=[];
+const ctx={api:async(path,payload)=>{
+  if(!payload)return {configured:true,message:'Test host',shares};
+  posts.push({path,payload});
+  if(posts.length===1){
+    shares=[{...old,rotation_pending:true}];
+    throw Error('Retry after interruption.');
+  }
+  shares=[{...old,revoked_at:'2026-12-02'},replacement];
+  return {message:'Replaced'};
+}};
+await mountSharing(container,ctx,{id:'board',title:'My board',frames:[]});
+assert.match(list.innerHTML,/Replace link/);
+assert.equal(posts.length,0);
+await button.onclick();
+assert.equal(posts.length,0);
+confirmed=true;
+await button.onclick();
+assert.deepEqual(posts[0],{path:'/api/sharing/rotate/old',payload:{confirmed:true}});
+assert.match(list.innerHTML,/Finish replacing link/);
+assert.match(list.innerHTML,/Revoke this link/);
+assert.doesNotMatch(list.innerHTML,/https:\/\/shares\.example\.org\/old\//);
+assert.equal(notice.textContent,'Retry after interruption.');
+await button.onclick();
+assert.deepEqual(posts[1],posts[0]);
+assert.match(list.innerHTML,/Revoked/);
+assert.match(list.innerHTML,/https:\/\/shares\.example\.org\/replacement\//);
+'''.replace("MODULE", json.dumps(module))
+        result = subprocess.run([shutil.which("node"), "--input-type=module", "--eval", script], capture_output=True, text=True, timeout=10)
+        self.assertEqual(0, result.returncode, result.stderr)
 
 
 if __name__ == "__main__":

@@ -261,15 +261,23 @@ function writeDeck(file, images, stem) {
   const snapshot = fs.readFileSync(path.join(hosted, token, 'index.html'), 'utf8');
   assert(snapshot.includes('Review snapshot'));
   assert(!snapshot.includes('Smoke test continuity note'));
+  const rotate = page.getByRole('button', {name: 'Replace link', exact: true});
+  page.once('dialog', dialog => dialog.accept());
+  await rotate.click();
+  await page.getByText('Revoked', {exact: true}).waitFor();
+  const [replacement] = fs.readdirSync(hosted);
+  assert.notEqual(replacement, token);
+  assert(!fs.existsSync(path.join(hosted, token, 'index.html')));
+  assert.equal(fs.readFileSync(path.join(hosted, replacement, 'index.html'), 'utf8'), snapshot);
   page.once('dialog', dialog => dialog.dismiss());
   await revoke.click();
-  assert(fs.existsSync(path.join(hosted, token, 'index.html')));
+  assert(fs.existsSync(path.join(hosted, replacement, 'index.html')));
   page.once('dialog', dialog => dialog.accept());
   await revoke.click();
-  await page.getByText('Revoked', {exact: true}).waitFor();
+  await revoke.waitFor({state: 'detached'});
   assert.deepEqual(fs.readdirSync(hosted), []);
   await page.getByRole('button', {name: 'Close', exact: true}).click();
-  check('deliberate snapshot publication and cancel/confirm revocation work against isolated static files');
+  check('snapshot publication, link replacement, and cancel/confirm revocation work against isolated static files');
   await page.getByRole('button', {name: 'Projects', exact: true}).click();
   await page.getByRole('button', {name: 'New project', exact: true}).click();
   await page.getByLabel('Project title', {exact: true}).fill('Isolated second project');
@@ -665,6 +673,11 @@ function writeDeck(file, images, stem) {
       film: 'The Lantern Room', lighting: light, colors: [color]});
   }
   await page.getByRole('link', {name: 'Shot library', exact: true}).click();
+  const shotSearch = page.getByLabel('Search shots', {exact: true});
+  await Promise.all([libraryResponse('director_originals', {q: 'lit from behind'}), shotSearch.fill('lit from behind')]);
+  await page.getByRole('button', {name: 'Inspect Silhouette at the gate', exact: true}).waitFor();
+  assert.equal(await page.locator('.shot-card').count(), 1);
+  await Promise.all([libraryResponse('director_originals', {q: null}), shotSearch.fill('')]);
   await page.getByRole('button', {name: 'Filters', exact: true}).click();
   const lightingFilter = page.getByRole('combobox', {name: 'Lighting', exact: true});
   const chip = (name, value) => page.getByRole('button', {name: `Remove ${name} filter ${value}`, exact: true});

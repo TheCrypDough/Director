@@ -21,6 +21,7 @@ import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from .search import CatalogQuery
 from .shotdeck import INBOX_NAME, RIGHTS_FIELDS, check_jpeg, inbox_status, reference_metadata, refresh_inbox
 
 SEED_DIR = Path(__file__).parent / "seeds"
@@ -517,33 +518,7 @@ class Catalog:
         query = "SELECT payload FROM active_catalog_shots" + where + " ORDER BY library_order DESC"
         with self._db() as db:
             all_shots = [visible_shot(json.loads(row[0])) for row in db.execute(query, args)]
-        q = str(params.get("q", "")).casefold().strip()
-        stopwords = set("a an the and of with in on at to for from by is are some looking find me show shots shot still stills scene scenes cinematic film films frame frames image images".split())
-        synonym_groups = (
-            {"warm", "amber", "gold", "golden", "orange"},
-            {"cool", "cold", "blue", "teal", "cyan"},
-            {"city", "urban"}, {"gray", "grey"},
-            {"closeup", "close-up", "close"},
-            {"outdoor", "outside", "exterior"}, {"indoor", "inside", "interior"},
-            {"lit", "light", "lighting", "illuminated"},
-            {"silhouette", "silhouetted"}, {"dark", "shadow", "shadowy"},
-        )
-        def stem(token):
-            if len(token) > 4 and token.endswith("ies"):
-                return token[:-3] + "y"
-            if len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
-                return token[:-1]
-            return token
-        def tokens(value):
-            return [stem(t) for t in re.findall(r"[\w]+", str(value).casefold())]
-        query_tokens = [t for t in tokens(q) if t not in stopwords]
-        def variants(token):
-            result = {token}
-            for group in synonym_groups:
-                if token in group:
-                    result |= group
-            return result
-        query_variants = [variants(t) for t in query_tokens]
+        query = CatalogQuery(str(params.get("q", "")))
         selected_ids = None
         if "ids" in params:
             selected_ids = set(str(params["ids"]).split(","))
@@ -554,37 +529,22 @@ class Catalog:
             chosen = {value.strip().casefold() for value in values if isinstance(value, str) and value.strip()}
             if chosen:
                 chosen_facets[field] = chosen
-        def relevance(shot):
-            # Search only visible cinematic metadata. IDs, URL plumbing, rights text,
-            # timestamps and base64 data never create accidental search matches.
-            sections = [(shot.get("title", ""), 5), (shot.get("description", ""), 2)]
-            sections += [(shot.get(key, ""), 3) for key in FIELDS]
-            sections += [(" ".join(shot.get(key, [])), 4) for key in LIST_FIELDS]
-            weighted = [(set(tokens(text)), weight) for text, weight in sections]
-            total = 0
-            for options in query_variants:
-                best = max((weight for words, weight in weighted if words & options), default=0)
-                if not best:
-                    return -1
-                total += best
-            if q and q in shot.get("title", "").casefold():
-                total += 8
-            return total
         def matches(shot):
             if selected_ids is not None and shot["id"] not in selected_ids:
-                return False
-            if query_variants and relevance(shot) < 0:
                 return False
             for field, chosen in chosen_facets.items():
                 values = shot.get(field, []) if field in LIST_FIELDS else [shot.get(field, "")]
                 if chosen.isdisjoint(str(value).casefold() for value in values):
                     return False
             return True
-        results = [shot for shot in all_shots if matches(shot)]
-        sort = params.get("sort", "relevance" if query_variants else "newest")
+        # Only visible cinematic metadata participates in text retrieval.
+        search_fields = ("title", "description") + FIELDS + LIST_FIELDS
+        scored = [(query.score(shot, search_fields), shot) for shot in all_shots if matches(shot)]
+        sort = params.get("sort", "relevance" if query else "newest")
         if sort == "relevance":
-            results.sort(key=relevance, reverse=True)
-        elif sort in ("title", "film", "year"):
+            scored.sort(key=lambda pair: pair[0], reverse=True)
+        results = [shot for score, shot in scored if score >= 0]
+        if sort in ("title", "film", "year"):
             results.sort(key=lambda x: str(x.get(sort, "")).casefold())
         facets = {}
         for field in FIELDS + LIST_FIELDS + ("source_name",):

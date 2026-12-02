@@ -28,7 +28,7 @@ Use `py -3 -m director` on Windows or `python3 -m director` on macOS and Linux i
 4. Open **AI chat** on the left, or **Ask Director** at the bottom. Both views use the same conversation for the current project. Choose a production skill if useful. Sending uses your selected, signed-in Codex or Claude Code CLI and shares the stated project context with that host. Choose **Use in production** on a saved reply to review it and save it to the project brief or an individual shot’s motion prompt.
 5. Choose **Production** to render an MP4 locally with FFmpeg. For generated footage, connect the official Higgsfield MCP in your own host, review the model and its quote, and approve generation there. The advanced direct-MCP route supports live discovery, quotes, submission and job status with an authorized token. [Production guide](docs/production.md)
 
-Use **Find by image** or **Find visually similar stills** to compare colors and light placement with local FFmpeg. **Discover** shows recent references and cinematography studies. **Titles** lets you search by title, genre, or crew when those annotations are present. [Source and matching guide](docs/sources.md#visual-matching-and-title-discovery)
+Try a craft description such as “two people talking” or “from above outside after dark” in **Search shots**. Use **Find by image** or **Find visually similar stills** to compare colors and light placement with local FFmpeg. **Discover** shows recent references and cinematography studies. **Titles** lets you search by title, genre, or crew when those annotations are present. [Source and matching guide](docs/sources.md#visual-matching-and-title-discovery)
 
 Use **Projects → New folder** to organize projects and sub-decks. From a still or a selection, **Add to project** can use an existing deck or create one. Canvas contact sheets support portrait or landscape layouts, one to four columns, optional notes, and PDF through browser printing.
 
@@ -44,7 +44,7 @@ The public installation includes **27 production skills** for direction, blockin
 
 ## Data and sharing
 
-For a review link, an operator can connect Director to an existing HTTPS static host. In the canvas export dialog, select the frames and public notes, check their rights, and publish a snapshot. You can revoke it from the same project. Local file export works without a host. [Public sharing setup](docs/sharing.md)
+For a review link, an operator can connect Director to an existing HTTPS static host. In the canvas export dialog, select the frames and public notes, check their rights, and publish a snapshot. You can replace or revoke its link from the same project. Local file export works without a host. [Public sharing setup](docs/sharing.md)
 
 Director binds its editor to loopback. Boards, conversations, cached stills, imported clips and exports belong to the local workspace. Close Director before copying the entire data directory for a backup. The editable project export carries the selected canvas, reference stills and imported clip media, up to 210 MiB of media per project file. Keep a workspace backup to retain every project, conversation, and private source file. [Workspace and install details](docs/install.md)
 
