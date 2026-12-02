@@ -500,7 +500,7 @@ class Catalog:
                 title = shot.get("film")
                 if not title:
                     continue
-                entry = groups.setdefault(title, {
+                entry = groups.setdefault(title.casefold(), {
                     "title": title, "cover": shot.get("thumbnail_url", ""), "count": 0,
                     "year": "", "directors": [], "cinematographers": [], "genres": [],
                 })

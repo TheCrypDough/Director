@@ -49,6 +49,18 @@ class WorkspaceHTTP(unittest.TestCase):
         self.fetch("/api/desk/search", {"saved": True, "query": "q=teal"})
         self.assertIn("q=teal", self.fetch("/api/desk/state")["searches"])
 
+    def test_title_index_uses_the_same_case_matching_as_the_library(self):
+        for data, film, director in [(JPEG, "Tide Line", "Andrea West"),
+                                     (PATTERN_JPEG, "TIDE LINE", "Avery Hart")]:
+            self.fetch("/api/shots", {"image_base64": base64.b64encode(data).decode(),
+                                     "film": film, "year": "2026", "director": director})
+        titles = self.fetch("/api/titles")["titles"]
+        self.assertEqual(len(titles), 1)
+        title, = titles
+        self.assertEqual(title["title"], "TIDE LINE")
+        self.assertEqual(title["count"], self.fetch("/api/shots?film=Tide+Line")["total"])
+        self.assertEqual(set(title["directors"]), {"Avery Hart", "Andrea West"})
+
     def test_director_originals_scope_and_portable_provenance(self):
         scope = "/api/shots?collection=director_originals"
         count = "/api/library-size?collection=director_originals"
