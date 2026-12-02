@@ -56,7 +56,7 @@ python -m director --sync
 python -m director --no-browser
 ```
 
-The server binds to loopback only. `--offline` disables scheduled public-source updates; the bundled images remain available. `--sync` refreshes configured feeds once and exits. No cloud account is required for local library work.
+The server binds to loopback. The default scheduler checks the workspace’s `shotdeck-inbox` folder for new personal deck exports and refreshes configured sources when due. `--offline` disables the scheduler. `--sync` checks both the inbox and configured feeds once and exits. Source installations use Python’s SQLite module with JSON support, included in the native downloads.
 
 ## Build a native app
 

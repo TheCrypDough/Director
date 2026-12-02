@@ -167,6 +167,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"token": server.token, "version": __version__})
         if path == "/api/shots" and method == "GET":
             return self.reply(server.catalog.search(params))
+        if path == "/api/shotdeck/status" and method == "GET":
+            return self.reply({"total": server.catalog.shotdeck_count()})
         if path == "/api/library-size" and method == "GET":
             return self.reply({"count": server.catalog.count()})
         if path == "/api/shots" and method == "POST":
@@ -233,10 +235,13 @@ def main():
     parser.add_argument("--data-dir", type=Path, default=default_data_dir(ROOT))
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--offline", action="store_true", help="Disable the background feed scheduler")
-    parser.add_argument("--sync", action="store_true", help="Update configured shot feeds once and exit")
+    parser.add_argument("--sync", action="store_true", help="Check the private deck inbox and configured feeds once and exit")
     options = parser.parse_args()
     if options.sync:
-        print(json.dumps(Catalog(options.data_dir.resolve()).sync(), indent=2))
+        result = Catalog(options.data_dir.resolve()).sync()
+        print(json.dumps(result, indent=2))
+        if result["status"] not in {"complete", "already_running"}:
+            parser.exit(1)
         return
     try:
         server = LocalServer(options.port, options.data_dir.resolve(), not options.offline)

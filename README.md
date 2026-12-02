@@ -30,7 +30,7 @@ Use `py -3 -m director` on Windows or `python3 -m director` on macOS and Linux i
 
 ## What updates
 
-The ShotDeck view changes when you import a deck. Import a newer export to add new frames. The local catalog deduplicates matching images. Other authorized feeds and the existing sample library are available in **All references**. Feed refreshes run every six hours by default and never add their imagery to the ShotDeck view. You can schedule the native `--sync` command to refresh configured feeds while the interface is closed. [Sources and scheduler commands](docs/sources.md#refresh-with-the-interface-closed)
+Save new personal deck ZIPs in `shotdeck-inbox` inside your Director data folder. Director checks the folder while open and imports new frames automatically. Running the native `--sync` command checks it with the interface closed. Repeat exports preserve your pins and framing edits. **New on ShotDeck** opens the publisher’s current releases. Other configured feeds refresh under **All references**. [Source settings and scheduling](docs/sources.md#refresh-with-the-interface-closed)
 
 ## Field guide and skills
 

@@ -21,7 +21,7 @@ import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from .shotdeck import RIGHTS_FIELDS, check_jpeg, reference_metadata
+from .shotdeck import INBOX_NAME, RIGHTS_FIELDS, check_jpeg, inbox_status, reference_metadata, refresh_inbox
 
 SEED_DIR = Path(__file__).parent / "seeds"
 MAX_IMAGE = 16 * 1024 * 1024
@@ -150,9 +150,18 @@ class Catalog:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS shots (id TEXT PRIMARY KEY, digest TEXT UNIQUE,
                     origin TEXT UNIQUE, payload TEXT NOT NULL, media TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS shots_provenance ON shots(json_extract(payload, '$.provenance_kind'));
                 CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS shot_origins (origin TEXT PRIMARY KEY, shot TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS shotdeck_inbox (
+                    name TEXT PRIMARY KEY, signature TEXT NOT NULL, checked REAL NOT NULL,
+                    failures INTEGER NOT NULL, retry_at REAL NOT NULL, error TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS shotdeck_inbox_status (id INTEGER PRIMARY KEY, error TEXT NOT NULL);
             """)
+            try:
+                (self.data_dir / INBOX_NAME).mkdir(exist_ok=True)
+            except OSError as error:
+                db.execute("INSERT OR REPLACE INTO shotdeck_inbox_status VALUES (1,?)", (error.strerror or "Inbox unavailable",))
             for sid, category in (("commons-screenshots", "Film screenshots"), ("commons-stills", "Film stills")):
                 source = dict(id=sid, name="Wikimedia Commons · " + category, kind="commons",
                               category=category, enabled=True, interval_hours=6, cursor={},
@@ -294,6 +303,10 @@ class Catalog:
         with self._db() as db:
             return db.execute('SELECT COUNT(*) FROM shots').fetchone()[0]
 
+    def shotdeck_count(self):
+        with self._db() as db:
+            return db.execute("SELECT count(*) FROM shots WHERE json_extract(payload, '$.provenance_kind') = 'shotdeck_reference'").fetchone()[0]
+
     def update_shot(self, sid, payload):
         """Edit local descriptive metadata without rewriting provider provenance/media."""
         if not isinstance(payload, dict):
@@ -346,10 +359,11 @@ class Catalog:
         return path if path.is_file() else None
 
     def search(self, params: dict):
-        with self._db() as db:
-            all_shots = [visible_shot(json.loads(row[0])) for row in db.execute("SELECT payload FROM shots ORDER BY rowid DESC")]
+        query = "SELECT payload FROM shots"
         if params.get("collection") == "shotdeck":
-            all_shots = [s for s in all_shots if s.get("provenance_kind") == "shotdeck_reference"]
+            query += " WHERE json_extract(payload, '$.provenance_kind') = 'shotdeck_reference'"
+        with self._db() as db:
+            all_shots = [visible_shot(json.loads(row[0])) for row in db.execute(query + " ORDER BY rowid DESC")]
         q = str(params.get("q", "")).casefold().strip()
         stopwords = set("a an the and of with in on at to for from by is are some looking find me show shots shot still stills scene scenes cinematic film films frame frames image images".split())
         synonym_groups = (
@@ -441,7 +455,8 @@ class Catalog:
         probe = SyncLease(self.data_dir)
         syncing = self._sync_lock.locked() or not probe.acquire()
         probe.release()
-        return {"sources": self._sources(), "scheduler_running": bool(self._thread and self._thread.is_alive()),
+        return {"sources": self._sources(), "shotdeck_inbox": inbox_status(self),
+                "scheduler_running": bool(self._thread and self._thread.is_alive()),
                 "syncing": syncing, "privacy": "Only public source requests leave this computer. Personal stills stay local."}
 
     @staticmethod
@@ -649,6 +664,12 @@ class Catalog:
             if not self._sync_lease.acquire():
                 return {"status": "already_running", "imported": 0, "sources": []}
             result = {"status": "complete", "imported": 0, "sources": []}
+            inbox = refresh_inbox(self)
+            if inbox["attempted"] or inbox["queued"] or inbox["last_error"]:
+                result["shotdeck_inbox"] = inbox
+                result["imported"] += inbox["imported"]
+                if inbox["last_error"]:
+                    result["status"] = "partial"
             for source in self._sources():
                 if not source.get("enabled") or (due_only and source.get("next_run", 0) > time.time()):
                     continue

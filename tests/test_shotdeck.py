@@ -119,20 +119,73 @@ class ShotDeckImportTests(unittest.TestCase):
             try:
                 data = deck(("test.jpg",JPEG)).getvalue()
                 base = {"Origin":server.origin, "X-Director-Token":server.token, "Content-Type":"application/zip"}
-                def post(headers):
+                loopback = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                def post(headers, body=b""):
                     req = urllib.request.Request(server.origin+"/api/shotdeck/import?shot_size=Wide+shot",
-                                                 data=data, headers=headers, method="POST")
-                    return urllib.request.urlopen(req, timeout=5)
+                                                 data=body, headers=headers, method="POST")
+                    return loopback.open(req, timeout=5)
                 for override, status in (({"Origin":"https://example.org"},403),({"X-Director-Token":"invalid"},403),
                                          ({"Content-Type":"application/json"},415)):
                     with self.assertRaises(urllib.error.HTTPError) as raised:
                         post(dict(base,**override))
                     self.assertEqual(raised.exception.code,status)
-                with post(base) as res:
+                with post(base, data) as res:
                     self.assertEqual(res.status,201)
                     sid, = json.load(res)["ids"]
-                with urllib.request.urlopen(server.origin+"/media/"+sid) as response:
+                with loopback.open(server.origin+"/media/"+sid, timeout=5) as response:
                     self.assertEqual(response.read(),JPEG)
             finally:
                 server.shutdown()
                 thread.join(5)
+
+    def test_inbox_retries_changed_file_and_keeps_original_across_restarts(self):
+        self.catalog.configure_sources({"sources":[{"id":s["id"],"enabled":False} for s in self.catalog.source_status()["sources"]]})
+        folder = self.root / "shotdeck-inbox"
+        source = folder / "my-deck.zip"
+        original = deck(("frame.jpg", JPEG)).getvalue()
+        source.write_bytes(original[:-15])
+        partial = self.catalog.sync()
+        self.assertEqual((partial["status"], partial["shotdeck_inbox"]["retrying"]), ("partial", 1))
+        self.assertEqual(self.catalog.sync()["shotdeck_inbox"]["attempted"], 0)
+        source.write_bytes(original)
+        self.assertEqual(self.catalog.sync()["shotdeck_inbox"]["imported"], 1)
+        self.assertEqual(source.read_bytes(), original)
+        reopened = Catalog(self.root)
+        self.assertEqual(reopened.sync(), {"status":"complete","sources":[],"imported":0})
+        self.assertEqual(reopened.source_status()["shotdeck_inbox"]["imported_decks"], 1)
+        self.assertEqual(reopened.source_status()["shotdeck_inbox"]["retrying"], 0)
+        self.assertEqual(len(reopened.source_status()["sources"]), 2)
+
+    def test_inbox_rolls_back_if_writer_modifies_file_before_commit(self):
+        import os
+        from unittest.mock import patch
+        from director.shotdeck import refresh_inbox
+        file = self.root / "shotdeck-inbox" / "new.zip"
+        file.write_bytes(deck(("frame.jpg", JPEG)).getvalue())
+        real_store = self.catalog._store
+        def change_during_import(*args, **kwargs):
+            result = real_store(*args, **kwargs)
+            info = file.stat()
+            os.utime(file, ns=(info.st_atime_ns, info.st_mtime_ns + 3_000_000_000))
+            return result
+        with patch.object(self.catalog, "_store", side_effect=change_during_import):
+            failure = refresh_inbox(self.catalog)
+        self.assertEqual(failure["retrying"], 1)
+        self.assertIn("changed",failure["last_error"])
+        self.assertEqual(list(self.catalog.media_dir.iterdir()), [])
+        self.assertEqual(self.catalog.search({"collection":"shotdeck"})["total"], 0)
+        self.assertEqual(refresh_inbox(self.catalog)["imported"], 1)
+
+    def test_inbox_work_is_bounded_and_removed_files_do_not_accumulate_history(self):
+        from director.shotdeck import INBOX_BATCH, refresh_inbox
+        folder = self.root / "shotdeck-inbox"
+        for index in range(INBOX_BATCH + 1):
+            (folder / f"deck-{index}.zip").write_bytes(deck(("frame.jpg", JPEG)).getvalue())
+        (folder / "download.zip.part").write_bytes(b"partial")
+        first = refresh_inbox(self.catalog)
+        self.assertEqual((first["processed"],first["queued"],first["imported"]),(INBOX_BATCH,1,1))
+        second = refresh_inbox(self.catalog)
+        self.assertEqual((second["processed"],second["queued"],second["imported_decks"]),(1,0,INBOX_BATCH+1))
+        (folder/"deck-0.zip").unlink()
+        self.assertEqual(refresh_inbox(self.catalog)["imported_decks"], INBOX_BATCH)
+        self.assertEqual(self.catalog.search({"collection":"shotdeck"})["total"], 1)

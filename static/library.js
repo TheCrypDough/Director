@@ -38,6 +38,7 @@ const shotTypes = [
   "Medium shot", "Medium close-up", "Close-up", "Extreme close-up", "Insert shot",
 ];
 const shotDeckExportHelp = "https://help.shotdeck.com/decks/export-a-deck/";
+const shotDeckNewReleases = "https://community.shotdeck.com/tuesday-drops/";
 const quickFilters = { film: "All films", shot_size: "All shot types" };
 const colorNames = {
   teal: "#447978",
@@ -194,6 +195,8 @@ function editMetadata(shot, ctx, framingOnly = false) {
 async function mountLibrary(el, ctx) {
   const { state, api } = ctx;
   const kind = state.page;
+  const revision = state.version;
+  const isCurrent = () => el.isConnected && state.version === revision;
   const isFav = kind === "favorites";
   const isShotDeck = () => !isFav && state.libraryCollection === "shotdeck";
   function referenceQuery(filters) {
@@ -225,7 +228,13 @@ async function mountLibrary(el, ctx) {
     return;
   }
   el.innerHTML = `<header class="page-head"><div><h1>${isFav ? "Favorites" : "Shot library"}</h1>${isFav ? '<p class="subhead">References you’ve marked for another look.</p>' : ""}</div><button id="open-board">${icon("canvas")} Canvas</button></header>
-  ${isFav ? "" : `<div class="reference-toolbar"><div class="reference-scopes" role="group" aria-label="Reference collection"><button type="button" data-reference-scope="shotdeck">ShotDeck</button><button type="button" data-reference-scope="all">All references</button></div><button type="button" id="import-deck" hidden>${icon("plus")} Import ShotDeck deck</button></div>`}
+  ${isFav ? "" : `<div class="reference-toolbar">
+    <div class="reference-scopes" role="group" aria-label="Reference collection"><button type="button" data-reference-scope="shotdeck">ShotDeck</button><button type="button" data-reference-scope="all">All references</button></div>
+    <div class="row" id="shotdeck-actions" ${isShotDeck() ? "" : "hidden"}>
+      <a href="${shotDeckNewReleases}" target="_blank" rel="noopener noreferrer">New on ShotDeck</a>
+      <button type="button" id="import-deck" hidden>${icon("plus")} Import ShotDeck deck</button>
+    </div>
+  </div>`}
   <form class="searchbar" role="search">${icon("search")}<input id="search" type="search" autocomplete="off" aria-label="Search shots" placeholder="Search light, subject, composition, or film…" value="${h(f.q || "")}"><button type="button" id="filters" aria-expanded="false">${icon("filter")} Filters</button></form>
   <div class="quick-filters" hidden></div><div class="filter-drawer" hidden></div><div class="query-chips chips"></div><div id="library-body" aria-live="polite"></div>`;
   $("#open-board", el).onclick = () => {
@@ -234,6 +243,9 @@ async function mountLibrary(el, ctx) {
   };
   let knownSize = 0;
   let timer,
+    arrivalsTimer,
+    checkingArrivals = false,
+    loading = false,
     request = 0,
     page = 1,
     facets = null,
@@ -242,6 +254,7 @@ async function mountLibrary(el, ctx) {
     filterBox = $(".filter-drawer", el),
     searchbar = $(".searchbar", el),
     quick = $(".quick-filters", el),
+    shotDeckActions = $("#shotdeck-actions", el),
     importDeck = $("#import-deck", el);
   function setFilter(key, value) {
     if (value) f[key] = value;
@@ -251,6 +264,7 @@ async function mountLibrary(el, ctx) {
   }
   function resetFilters() {
     clearTimeout(timer);
+    timer = null;
     state.filters = f = {};
     $("#search", el).value = "";
     page = 1;
@@ -263,7 +277,11 @@ async function mountLibrary(el, ctx) {
       state.selected.clear();
       selection = false;
       resetFilters();
-      await load();
+      try {
+        await load();
+      } finally {
+        scheduleArrivals();
+      }
     });
   }
   if (importDeck) importDeck.onclick = () => importShotDeck(ctx);
@@ -313,12 +331,20 @@ async function mountLibrary(el, ctx) {
         })),
     );
   }
-  async function load() {
+  function canRefresh() {
+    return isCurrent() && !loading && !timer && !selection && !document.hidden && !$("#dialog").open;
+  }
+  async function load({ background = false } = {}) {
+    if (!isCurrent()) return;
     const n = ++request;
+    loading = true;
     const params = { ...f, page: String(page), page_size: "24" };
     if (isFav) params.ids = state.desk.favorites.join(",");
-    const r = await api("/api/shots?" + referenceQuery(params));
-    if (n !== request || !el.isConnected) return;
+    const r = await api("/api/shots?" + referenceQuery(params)).finally(() => {
+      if (n === request) loading = false;
+    });
+    if (n !== request || !isCurrent() || (background && !canRefresh())) return;
+    const scrollTop = background ? window.scrollY : 0;
     facets = r.facets;
     knownSize = r.library_total;
     const needsDeck = isShotDeck() && !knownSize;
@@ -327,7 +353,10 @@ async function mountLibrary(el, ctx) {
     }
     searchbar.hidden = needsDeck;
     quick.hidden = needsDeck;
-    if (importDeck) importDeck.hidden = !isShotDeck() || needsDeck;
+    if (shotDeckActions) {
+      shotDeckActions.hidden = !isShotDeck();
+      importDeck.hidden = needsDeck;
+    }
     if (needsDeck) {
       filterBox.hidden = true;
       $("#filters", el).setAttribute("aria-expanded", "false");
@@ -447,6 +476,7 @@ async function mountLibrary(el, ctx) {
           `Pin selected (${state.selected.size})`;
       };
     });
+    if (background) window.scrollTo({ top: scrollTop, behavior: "instant" });
   }
   $("#filters", el).onclick = () => {
     filterBox.hidden = !filterBox.hidden;
@@ -455,6 +485,7 @@ async function mountLibrary(el, ctx) {
   };
   const search = guard(async () => {
     clearTimeout(timer);
+    timer = null;
     const val = $("#search", el).value.trim();
     if (val) f.q = val;
     else delete f.q;
@@ -470,26 +501,40 @@ async function mountLibrary(el, ctx) {
     timer = setTimeout(search, 180);
   };
   await load();
+  scheduleArrivals();
+  function scheduleArrivals() {
+    clearTimeout(arrivalsTimer);
+    if (isCurrent() && !checkingArrivals) {
+      arrivalsTimer = setTimeout(checkForArrivals, isShotDeck() ? 5000 : 45000);
+    }
+  }
   async function checkForArrivals() {
-    if (!el.isConnected) return;
+    if (!canRefresh()) return scheduleArrivals();
+    checkingArrivals = true;
+    const version = request;
     try {
-      if (!document.hidden && !document.querySelector("dialog[open]") && !selection) {
-        const count = isShotDeck()
-          ? (await api("/api/shots?" + referenceQuery({ page_size: 1 }))).library_total
-          : (await api("/api/library-size")).count;
-        if (count !== knownSize && el.isConnected) await load();
-      }
+      const count = isShotDeck()
+        ? (await api("/api/shotdeck/status")).total
+        : (await api("/api/library-size")).count;
+      if (version === request && count !== knownSize && canRefresh())
+        await load({ background: true });
     } catch {
       // Offline catch-up happens on the next poll or the next normal search.
+    } finally {
+      checkingArrivals = false;
+      scheduleArrivals();
     }
-    if (el.isConnected) setTimeout(checkForArrivals, 45000);
   }
-  setTimeout(checkForArrivals, 45000);
 }
 function importShotDeck(ctx) {
   const box = modal(
     "Import a ShotDeck deck",
-    `<form class="stack"><label>ShotDeck deck ZIP<input name="deck" type="file" accept=".zip,application/zip,application/x-zip-compressed" required></label><div class="row"><button type="submit" class="primary">Import deck</button><a href="${shotDeckExportHelp}" target="_blank" rel="noopener noreferrer">How to export a deck</a></div><output role="status"></output></form>`,
+    `<form class="stack">
+      <label>ShotDeck deck ZIP<input name="deck" type="file" accept=".zip,application/zip,application/x-zip-compressed" required></label>
+      <p class="muted">For automatic import, place exported deck ZIPs in <code>shotdeck-inbox</code> inside your Director data folder.</p>
+      <div class="row"><button type="submit" class="primary">Import deck</button><a href="${shotDeckExportHelp}" target="_blank" rel="noopener noreferrer">How to export a deck</a></div>
+      <output role="status"></output>
+    </form>`,
   );
   const form = $("form", box);
   form.onsubmit = async (event) => {
@@ -555,7 +600,16 @@ function importShot(ctx) {
 }
 async function mountSources(el, ctx) {
   const status = await ctx.api("/api/sources");
-  el.innerHTML = `<header class="page-head"><div><h1>Shot sources</h1><p class="subhead">New references arrive while Director is running.</p></div><button class="primary" id="sync">Refresh now</button></header><p role="status" id="sync-status">${status.scheduler_running ? "Automatic refresh is on." : "Background refresh is off for this session."}</p><div class="sources">${status.sources.map((s) => `<section class="source-row"><div><h2>${h(s.name)}</h2><p>${h(s.status)}${s.last_success ? " / " + h(new Date(s.last_success).toLocaleString()) : ""}</p>${s.last_error ? `<p>${h(s.last_error)}</p>` : ""}</div><label>Every <input type="number" min="1" max="720" aria-label="Refresh interval in hours" value="${h(s.interval_hours)}" data-interval="${h(s.id)}"> hours</label><label><input type="checkbox" data-feed="${h(s.id)}" ${s.enabled ? "checked" : ""}> Enabled</label></section>`).join("")}</div><form id="add-feed" class="stack"><h2>Add a shot feed</h2><label>Name<input name="name" required></label><label>Public HTTPS JSON feed<input name="url" type="url" required placeholder="https://…"></label><button>Add feed</button></form>`;
+  const inbox = status.shotdeck_inbox;
+  const inboxRow = `<section class="source-row" aria-labelledby="inbox-source">
+    <div>
+      <h2 id="inbox-source">ShotDeck inbox</h2>
+      <p>Exported deck ZIPs in <code>${h(inbox.folder)}</code> inside your Director data folder.</p>
+      <p>${inbox.imported_decks} ${inbox.imported_decks === 1 ? "deck" : "decks"} processed${inbox.retrying ? ` · ${inbox.retrying} awaiting retry` : ""}</p>
+      ${inbox.last_error ? `<p>${h(inbox.last_error)}</p>` : ""}
+    </div>
+  </section>`;
+  el.innerHTML = `<header class="page-head"><div><h1>Shot sources</h1><p class="subhead">New references arrive while Director is running.</p></div><button class="primary" id="sync">Refresh now</button></header><p role="status" id="sync-status">${status.scheduler_running ? "Automatic refresh is on." : "Background refresh is off for this session."}</p><div class="sources">${inboxRow}${status.sources.map((s) => `<section class="source-row"><div><h2>${h(s.name)}</h2><p>${h(s.status)}${s.last_success ? " / " + h(new Date(s.last_success).toLocaleString()) : ""}</p>${s.last_error ? `<p>${h(s.last_error)}</p>` : ""}</div><label>Every <input type="number" min="1" max="720" aria-label="Refresh interval in hours" value="${h(s.interval_hours)}" data-interval="${h(s.id)}"> hours</label><label><input type="checkbox" data-feed="${h(s.id)}" ${s.enabled ? "checked" : ""}> Enabled</label></section>`).join("")}</div><form id="add-feed" class="stack"><h2>Add a shot feed</h2><label>Name<input name="name" required></label><label>Public HTTPS JSON feed<input name="url" type="url" required placeholder="https://…"></label><button>Add feed</button></form>`;
   $("#sync", el).onclick = guard(async (e) => {
     e.currentTarget.disabled = true;
     $("#sync-status", el).textContent = "Checking sources…";

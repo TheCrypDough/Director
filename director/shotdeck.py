@@ -4,6 +4,7 @@ from pathlib import PurePosixPath
 import os
 import stat
 import tempfile
+import time
 import zipfile
 import zlib
 
@@ -12,6 +13,9 @@ MAX_ARCHIVE = 256 * 1024 * 1024
 MAX_ENTRIES = 10000
 REFERENCE_RIGHTS = "Private visual reference only. Rights remain with the respective copyright holders."
 RIGHTS_FIELDS = ("source_name", "source_url", "license", "license_url", "attribution", "metadata_origin")
+INBOX_NAME = "shotdeck-inbox"
+INBOX_BATCH = 2
+INBOX_MAX_ENTRIES = 4096
 
 
 def reference_metadata(payload):
@@ -79,10 +83,10 @@ def image_members(pack):
     return images
 
 
-def import_deck(catalog, archive, defaults=None):
+def import_deck(catalog, archive, defaults=None, *, complete=None):
     if isinstance(archive, (str, os.PathLike)):
         with open(archive, "rb") as source:
-            return import_deck(catalog, source, defaults)
+            return import_deck(catalog, source, defaults, complete=complete)
     defaults = defaults or {}
     metadata = {key: defaults[key] for key in ("film", "year", "shot_size") if defaults.get(key)}
     try:
@@ -109,6 +113,8 @@ def import_deck(catalog, archive, defaults=None):
                     shot, added = catalog._store(row, data, shotdeck=True, transaction=db, rollback=rollback)
                     ids[shot["id"]] = None
                     imported += added
+                if complete:
+                    complete(db)
                 db.commit()
                 rollback.pop_all()
     except (zipfile.BadZipFile, NotImplementedError, EOFError, zlib.error) as error:
@@ -129,3 +135,102 @@ def receive_deck(catalog, stream, size, defaults=None):
             remaining -= len(data)
         archive.seek(0)
         return import_deck(catalog, archive, defaults)
+
+
+def inbox_status(catalog):
+    with catalog._db() as db:
+        done, retries = db.execute("SELECT count(*) FILTER (WHERE error=''), count(*) FILTER (WHERE error!='') FROM shotdeck_inbox").fetchone()
+        folder = db.execute("SELECT error FROM shotdeck_inbox_status WHERE id=1").fetchone()
+        failed = db.execute("SELECT name,error FROM shotdeck_inbox WHERE error!='' ORDER BY checked DESC LIMIT 1").fetchone()
+    error = (folder[0] if folder else "") or (f"{failed[0]}: {failed[1]}" if failed else "")
+    return dict(folder=INBOX_NAME, imported_decks=done, retrying=retries, last_error=error)
+
+
+def file_signature(info):
+    return f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
+
+
+def is_link(info):
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+
+
+def inbox_files(folder):
+    folder.mkdir(exist_ok=True)
+    info = folder.lstat()
+    if is_link(info) or not stat.S_ISDIR(info.st_mode):
+        raise ValueError("The ShotDeck inbox must be a local workspace directory.")
+    files = {}
+    with os.scandir(folder) as entries:
+        for index, entry in enumerate(entries):
+            if index >= INBOX_MAX_ENTRIES:
+                raise ValueError(f"The inbox supports {INBOX_MAX_ENTRIES:,} directory entries per workspace folder.")
+            if not entry.name.lower().endswith(".zip"):
+                continue
+            try:
+                # Windows directory listings can report 0 for inode and device.
+                info = os.stat(entry.path, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(info.st_mode) and not is_link(info):
+                files[entry.name] = file_signature(info)
+    return files
+
+
+def import_inbox_file(catalog, folder, name, signature, checked):
+    path = folder / name
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        initial_handle = os.fstat(stream.fileno())
+        def check_signature():
+            current = path.lstat()
+            handle = os.fstat(stream.fileno())
+            # Windows may report creation time for lstat ctime and metadata-change
+            # time for fstat ctime. Compare each API's timestamps to its own baseline.
+            if (is_link(folder.lstat()) or is_link(current) or file_signature(current) != signature or
+                    not os.path.samestat(current, handle) or current.st_size != handle.st_size or
+                    current.st_mtime_ns != handle.st_mtime_ns or file_signature(handle) != file_signature(initial_handle)):
+                raise ValueError("The ZIP changed during import and will be retried.")
+
+        def complete(db):
+            check_signature()
+            db.execute("INSERT OR REPLACE INTO shotdeck_inbox VALUES (?,?,?,0,0,'')", (name, signature, checked))
+
+        check_signature()
+        return import_deck(catalog, stream, complete=complete)
+
+
+def refresh_inbox(catalog):
+    folder = catalog.data_dir / INBOX_NAME
+    checked = time.time()
+    result = dict(attempted=0, processed=0, imported=0, queued=0)
+    try:
+        files = inbox_files(folder)
+    except (OSError, ValueError) as error:
+        message = error.strerror if isinstance(error, OSError) else str(error)
+        with catalog._db() as db:
+            db.execute("INSERT OR REPLACE INTO shotdeck_inbox_status VALUES (1,?)", (message or "Inbox unavailable",))
+        return dict(result, **inbox_status(catalog))
+    with catalog._db() as db:
+        db.execute("DELETE FROM shotdeck_inbox_status WHERE id=1")
+        records = {name: (sig, failures, retry_at) for name, sig, failures, retry_at in
+                   db.execute("SELECT name,signature,failures,retry_at FROM shotdeck_inbox")}
+        db.executemany("DELETE FROM shotdeck_inbox WHERE name=?", ((name,) for name in records.keys() - files.keys()))
+    candidates = []
+    for name, signature in files.items():
+        previous, failures, retry_at = records.get(name, (None, 0, 0))
+        if previous != signature or (failures and retry_at <= checked):
+            candidates.append((failures if previous == signature else 0, name, signature))
+    result["queued"] = max(0, len(candidates) - INBOX_BATCH)
+    for failures, name, signature in sorted(candidates)[:INBOX_BATCH]:
+        result["attempted"] += 1
+        try:
+            batch = import_inbox_file(catalog, folder, name, signature, checked)
+            result["imported"] += batch["imported"]
+            result["processed"] += 1
+        except (OSError, ValueError) as error:
+            message = error.strerror if isinstance(error, OSError) else str(error)
+            retry_at = checked + min(3600, 60 * 2 ** min(failures, 6))
+            with catalog._db() as db:
+                db.execute("INSERT OR REPLACE INTO shotdeck_inbox VALUES (?,?,?,?,?,?)",
+                           (name, signature, checked, failures + 1, retry_at, (message or "Inbox file unavailable")[:300]))
+    return dict(result, **inbox_status(catalog))
