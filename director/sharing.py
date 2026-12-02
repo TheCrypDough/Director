@@ -233,7 +233,8 @@ class Sharing:
     def board_shares(self, board_id):
         self.studio.handle("GET", "/api/studio/boards/" + board_id)
         with self.lock:
-            return {"shares": [{k: s.get(k) for k in ("token", "url", "published_at", "revoked_at", "frame_count", "notes_included", "revision", "status")}
+            return {"shares": [{**{k: s.get(k) for k in ("token", "url", "published_at", "revoked_at", "frame_count", "notes_included", "revision", "status")},
+                                "rotation_pending": bool(s.get("rotation_token"))}
                                for s in self.state["shares"] if s["board_id"] == board_id], **self.status()}
 
     def publish(self, board_id, payload):
@@ -323,23 +324,105 @@ class Sharing:
                 raise SharingError("Snapshot files were written. Its durable ownership record remains available for revocation, but completion could not be recorded: " + record["url"], 500) from None
             return {k: record[k] for k in ("token", "url", "published_at", "frame_count", "notes_included", "revision", "status")}
 
-    def _remove_files(self, target, files):
-        if target.is_symlink() or target.resolve().parent != self.share_dir or (target.exists() and not target.is_dir()):
+    def _snapshot_paths(self, target, files):
+        if target.is_symlink() or target.resolve() != target or target.parent != self.share_dir or (target.exists() and not target.is_dir()):
             raise SharingError("The snapshot directory changed. Check the static host before retrying.", 409)
-        if not target.is_dir():
-            return []
+        paths = []
         for name in files:
             if name not in ("index.html", "style.css") and not re.fullmatch(r"frame-\d{3}\.(?:jpg|png|webp)", name):
                 raise SharingError("Invalid generated-file inventory.", 409)
             path = target / name
             if path.is_symlink() or (path.exists() and not path.is_file()):
                 raise SharingError("A snapshot file changed type. Check the static host before retrying.", 409)
-        for name in files:
-            (target / name).unlink(missing_ok=True)
+            paths.append(path)
+        return paths
+
+    def _remove_files(self, target, files):
+        paths = self._snapshot_paths(target, files)
+        if not target.is_dir():
+            return []
+        for path in paths:
+            path.unlink(missing_ok=True)
         retained = sorted(path.name for path in target.iterdir())
         if not retained:
             target.rmdir()
         return retained
+
+    def _require_complete_snapshot(self, target, record):
+        paths = set(self._snapshot_paths(target, record["files"]))
+        if len(paths) != record["frame_count"] + 2 or not {target / "index.html", target / "style.css"} <= paths:
+            raise SharingError("Invalid generated-file inventory.", 409)
+        if any(not path.is_file() for path in paths):
+            raise SharingError("The snapshot is missing generated files. Restore the original files before rotating its link.", 409)
+        if set(target.iterdir()) != paths:
+            raise SharingError("The snapshot folder contains operator files. Move those files out before rotating the link.", 409)
+
+    def rotate(self, token, payload):
+        if payload.get("confirmed") is not True:
+            raise SharingError("Confirm replacing this public link.")
+        if not TOKEN.fullmatch(token):
+            raise SharingError("Unknown share link.", 404)
+        with self.lock:
+            self._configured()
+            shares = self.state["shares"]
+            record = next((item for item in shares if item["token"] == token), None)
+            if record is None:
+                raise SharingError("Unknown share link.", 404)
+            if record.get("directory") not in (None, str(self.share_dir)) or record["url"] != self.base_url + token + "/":
+                raise SharingError("Restore the original static host settings to rotate this link.", 409)
+            message = "The link was replaced. Use the new URL. Copies or caches held by others cannot be recalled."
+            if record.get("revoked_at"):
+                replacement = next((item for item in shares if item["token"] == record.get("rotated_to")), None)
+                if replacement and not replacement.get("revoked_at") and not replacement.get("rotation_token"):
+                    return {"token": replacement["token"], "url": replacement["url"], "message": message}
+                raise SharingError("This snapshot link was already revoked.", 409)
+            if record.get("status", "published") != "published" or not record.get("published_at"):
+                raise SharingError("Only complete snapshots can have their links replaced.", 409)
+
+            previous_path = self.share_dir / token
+            next_token = record.get("rotation_token")
+            if not next_token:
+                self._require_complete_snapshot(previous_path, record)
+                next_token = secrets.token_urlsafe(24)
+                if (os.path.lexists(self.share_dir / next_token)
+                        or os.path.lexists(self.share_dir / (".director-pending-" + next_token))
+                        or any(next_token in (item["token"], item.get("rotation_token")) for item in shares)):
+                    raise SharingError("Snapshot identifier collision. Try replacing the link again.", 409)
+                # Persist ownership of both names before moving the public directory.
+                record["rotation_token"] = next_token
+                try:
+                    self._save()
+                except OSError as error:
+                    record.pop("rotation_token")
+                    raise SharingError("Could not record the replacement link. The existing link was preserved.", 500) from error
+
+            if not TOKEN.fullmatch(next_token) or next_token == token:
+                raise SharingError("The replacement token is invalid. Check the private snapshot record.", 409)
+            next_path = self.share_dir / next_token
+            old_exists, new_exists = os.path.lexists(previous_path), os.path.lexists(next_path)
+            if old_exists == new_exists:
+                raise SharingError("Snapshot directories changed during link replacement. Check the static host before retrying.", 409)
+            self._require_complete_snapshot(previous_path if old_exists else next_path, record)
+            if old_exists:
+                try:
+                    os.rename(previous_path, next_path)
+                except OSError as error:
+                    raise SharingError("The snapshot folder could not be moved. Check the static host and retry link replacement.", 500) from error
+
+            index = shares.index(record)
+            now = stamp()
+            previous = {key: value for key, value in record.items() if key != "rotation_token"}
+            replacement = {**previous, "token": next_token, "url": self.base_url + next_token + "/",
+                           "directory": str(self.share_dir), "prepared_at": now, "published_at": now}
+            shares[index] = {**previous, "revoked_at": now, "status": "revoked", "rotated_to": next_token}
+            shares.append(replacement)
+            try:
+                self._save()
+            except OSError as error:
+                shares.pop()
+                shares[index] = record
+                raise SharingError("The public link was moved, but completion could not be recorded. Retry link replacement.", 500) from error
+            return {"token": next_token, "url": replacement["url"], "message": message}
 
     def revoke(self, token, payload):
         if payload.get("confirmed") is not True:
@@ -353,14 +436,27 @@ class Sharing:
                 raise SharingError("Unknown share link.", 404)
             if record.get("revoked_at"):
                 return {"revoked": True, "token": token, "message": "Snapshot already revoked."}
+            rotation_token = record.get("rotation_token")
             target = self.share_dir / token
             if record.get("directory") != str(self.share_dir):
-                if record.get("directory") or record["url"] != self.base_url + token + "/" or not target.is_dir():
+                if record.get("directory") or record["url"] != self.base_url + token + "/" or not (rotation_token or target.is_dir()):
                     raise SharingError("Restore the original static directory to revoke this snapshot. Its public status has not changed.", 409)
-            retained = self._remove_files(target, record["files"])
-            staging = self.share_dir / (".director-pending-" + token)
-            retained += self._remove_files(staging, record["files"])
+            if rotation_token:
+                if not TOKEN.fullmatch(rotation_token) or rotation_token == token:
+                    raise SharingError("The replacement token is invalid. Check the private snapshot record.", 409)
+                replacement = self.share_dir / rotation_token
+                if os.path.lexists(replacement):
+                    if os.path.lexists(target):
+                        raise SharingError("Snapshot directories changed during link replacement. Check the static host before retrying.", 409)
+                    target = replacement
+                # The atomic move leaves at most one directory under either name.
+                retained = self._remove_files(target, record["files"])
+            else:
+                retained = self._remove_files(target, record["files"])
+                staging = self.share_dir / (".director-pending-" + token)
+                retained += self._remove_files(staging, record["files"])
             previous_status = record.get("status", "published")
+            record.pop("rotation_token", None)
             record["revoked_at"] = stamp()
             record["status"] = "revoked"
             try:
@@ -368,6 +464,8 @@ class Sharing:
             except OSError as error:
                 record.pop("revoked_at", None)
                 record["status"] = previous_status
+                if rotation_token:
+                    record["rotation_token"] = rotation_token
                 raise SharingError("Snapshot files were removed, but its private revocation record could not be saved. Retry revocation.", 500) from error
             return {"revoked": True, "token": token, "retained_unowned_files": retained,
                     "message": "Generated snapshot files removed. Copies or caches held by others cannot be recalled." + (" Unrecognized operator files were preserved in the snapshot folder." if retained else "")}
@@ -383,4 +481,6 @@ class Sharing:
                 return self.publish(parts[1], payload)
         if len(parts) == 2 and parts[0] == "revoke" and method == "POST":
             return self.revoke(parts[1], payload)
+        if len(parts) == 2 and parts[0] == "rotate" and method == "POST":
+            return self.rotate(parts[1], payload)
         raise SharingError("Unknown sharing route.", 404)

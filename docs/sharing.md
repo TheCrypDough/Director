@@ -47,7 +47,9 @@ Snapshot ownership and its generated-file inventory are saved privately before t
 
 ## Local API and verification
 
-Read-only status: `GET /api/sharing/status`. Per-board snapshot records: `GET /api/sharing/boards/<board-id>`. Explicit publication: `POST /api/sharing/boards/<board-id>` with `frame_ids`, `title`, `include_notes`, `include_board_notes`, `expected_revision`, `confirmed: true`, and `rights_confirmed: true`. Revocation: `POST /api/sharing/revoke/<token>` with `confirmed: true`. All mutations use the existing local session-token and Origin checks.
+**Replace link** moves a complete published snapshot to a fresh URL at the same configured origin. It preserves the previously selected frames, visible notes, and credits. If a change is interrupted, use **Finish replacing link** to resume or **Revoke this link** to remove Director’s files from the live snapshot directory. Director preserves unrelated host files and reports an ambiguous state if both snapshot directories exist. Previously downloaded or cached copies can remain outside that origin.
+
+Read-only status is available at `GET /api/sharing/status`. Per-board records are at `GET /api/sharing/boards/<board-id>`. Publish with `POST /api/sharing/boards/<board-id>` using `frame_ids`, `title`, `include_notes`, `include_board_notes`, `expected_revision`, `confirmed: true`, and `rights_confirmed: true`. Send `confirmed: true` to `POST /api/sharing/rotate/<token>` or `POST /api/sharing/revoke/<token>`. All mutations use the existing local session token and Origin checks.
 
 `static/sharing.js` exports `mountSharing(container, ctx, board)`. Mounting performs only a local read. All frame selections and permission boxes begin unchecked; publication is attached only to the form's submit event. No per-board permission is inherited from merely enabling the operator's host.
 

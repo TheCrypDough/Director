@@ -65,12 +65,79 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.catalog.search({"q": ids[0]})["total"], 0)
         self.assertEqual(self.catalog.search({"q": "shots of a city with shadows"})["total"], 4)
 
+    def test_stopword_only_query_ranks_exact_title_or_film_first(self):
+        self.catalog._store(dict(title="And", film="Where"), self.image + b"older")
+        self.catalog._store(dict(title="Warehouse"), self.image + b"newer")
+        for text in ("And", "WHERE"):
+            with self.subTest(text=text):
+                self.assertEqual(self.catalog.search({"q": text, "page_size": 1})["shots"][0]["title"], "And")
+        for text in ("show me", ""):
+            with self.subTest(text=text):
+                shots = self.catalog.search({"q": text})["shots"]
+                self.assertEqual([shot["title"] for shot in shots], ["Warehouse", "And"])
+
     def test_favorites_filter_applies_before_pagination(self):
         ids = self.add_search_fixtures()[:3]
         result = self.catalog.search({"ids": ",".join(ids), "page": "2", "page_size": "2"})
         self.assertEqual(3, result["total"])
         self.assertEqual(1, len(result["shots"]))
         self.assertEqual(0, self.catalog.search({"ids": ""})["total"])
+
+    def test_descriptive_queries_combine_craft_fields_subject_and_facets(self):
+        self.catalog._store(dict(title="Crossing", camera_angle="Overhead", interior_exterior="Exterior",
+                                 time_of_day="Night", lighting="Soft backlight", tags=["pedestrian"]),
+                            self.image + b"street")
+        self.catalog._store(dict(title="Station", camera_angle="High angle", interior_exterior="Exterior",
+                                 time_of_day="Night", tags=["pedestrian"]), self.image + b"platform")
+        self.catalog._store(dict(title="Tower", camera_angle="Low angle", interior_exterior="Exterior",
+                                 time_of_day="Night", lighting="Soft backlight"), self.image + b"tower")
+        def titles(query, **filters):
+            return [s["title"] for s in self.catalog.search(dict(q=query, **filters))["shots"]]
+        self.assertEqual(titles("Show me pedestrians shot from above outside after dark"),
+                         ["Station", "Crossing"])
+        self.assertEqual(titles("pedestrians shot from above outside after dark", camera_angle="Overhead"),
+                         ["Crossing"])
+        self.assertEqual(titles("pedestrians looking straight down lit from behind"), ["Crossing"])
+        self.assertEqual(titles("submarines shot from above outside after dark"), [])
+        self.assertEqual(titles("from above", camera_angle="from above"), [])
+
+    def test_concept_ranking_and_field_boundaries(self):
+        target = dict(title="Street study", shot_size="Medium two-shot", lens="35 mm",
+                      movement="Dolly in", colors=["Grayscale"], tags=["Dialogue", "Shallow focus"])
+        self.catalog._store(target, self.image + b"dialogue")
+        self.catalog._store(dict(title="Rehearsal", tags=["two-shot", "dialogue"]), self.image + b"tags")
+        self.catalog._store(dict(title="Couple", composition="Two-shot"), self.image + b"silence")
+        # Terms in unrelated fields, separate tags, and URL/credit text do not infer a camera angle.
+        self.catalog._store(dict(title="High Street", film="Low Angle", composition="Wide shot",
+                                 tags=["Dutch", "angle", "wide"], source_url="https://example.org/overhead"),
+                            self.image + b"decoy")
+        def titles(q):
+            return [shot["title"] for shot in self.catalog.search({"q": q})["shots"]]
+        self.assertEqual(titles("two people talking"), ["Street study", "Rehearsal"])
+        self.assertEqual(titles("two people framed together on a 35mm lens"), ["Street study"])
+        self.assertEqual(titles("camera moves closer"), ["Street study"])
+        self.assertEqual(titles("black and white with a blurred background"), ["Street study"])
+        self.assertEqual(titles("camera looks up at"), [])
+        self.assertEqual(titles("tilted horizon"), [])
+        self.assertEqual(titles("wide angle lens"), [])
+        self.assertEqual(titles("directly overhead"), [])
+        self.assertEqual(titles("Low Angle"), ["High Street"])  # Search by film name still works.
+
+    def test_wide_lens_search_requires_lens_specific_evidence(self):
+        fixtures = [
+            dict(title="Recorded", lens="Wide"),
+            dict(title="Tagged", tags=["Wide-angle lens"]),
+            dict(title="Captioned", description="Photographed with a wide lens."),
+            dict(title="Framing only", tags=["Wide angle shot"]),
+            dict(title="Framing and lens", tags=["Wide angle shot"], lens="Telephoto"),
+            dict(title="Conflicting", tags=["Wide angle lens"], lens="Telephoto"),
+        ]
+        for i, metadata in enumerate(fixtures):
+            self.catalog._store(metadata, self.image + bytes([i]))
+        for text in ("wide angle lens", "wide lens"):
+            with self.subTest(text=text):
+                shots = self.catalog.search({"q": text})["shots"]
+                self.assertEqual([shot["title"] for shot in shots], ["Recorded", "Tagged", "Captioned"])
 
     def historical_row(self, number, *, seed="", origin=None, **metadata):
         image = self.image[:2] + b"\xff\xfe\x00\x03" + bytes([number]) + self.image[2:]
