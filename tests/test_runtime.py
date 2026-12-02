@@ -104,6 +104,7 @@ class RuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             first_dir = Path(directory) / "first"
             with LocalServer(0, first_dir, schedule=False) as first:
+                offline_count = first.catalog.count()
                 with self.assertRaises(WorkspaceInUse):
                     LocalServer(0, first_dir, schedule=False)
                 before = {p.relative_to(first_dir): p.read_bytes() for p in first_dir.rglob("*.json")}
@@ -113,7 +114,7 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(before, {p.relative_to(first_dir): p.read_bytes() for p in first_dir.rglob("*.json")})
                 # --sync uses Catalog directly: its SQLite updates can coexist,
                 # while a second Studio/server cannot overwrite the same boards.
-                self.assertEqual(24, Catalog(first_dir).search({})["total"])
+                self.assertEqual(offline_count, Catalog(first_dir).count())
                 with LocalServer(0, Path(directory) / "isolated", schedule=False):
                     pass
             with LocalServer(0, first_dir, schedule=False):

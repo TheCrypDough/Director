@@ -32,7 +32,8 @@ class SharingTests(unittest.TestCase):
         self.hosted.mkdir()
         self.catalog = Catalog(self.private)
         self.studio = Studio(self.private, self.catalog)
-        shots = self.catalog.search({})["shots"]
+        # Use a title explicitly licensed for public sharing in every workspace.
+        shots = self.catalog.search({"film": "Sintel"})["shots"]
         self.shots = shots
         board = self.studio.handle("GET", "/api/studio/boards")["boards"][0]
         board.update(title="Public title <script>alert(1)</script>", notes="PRIVATE BOARD SECRET")

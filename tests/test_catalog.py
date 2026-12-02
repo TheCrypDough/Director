@@ -17,6 +17,10 @@ from director.catalog import Catalog, PublicRedirect, SEED_DIR, public_url
 class CatalogTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        # Feed regressions use the fixed seed set. Film packs have separate integration tests.
+        packs = patch("director.film_collections.BUNDLED", Path(self.tmp.name) / "empty")
+        packs.start()
+        self.addCleanup(packs.stop)
         self.catalog = Catalog(Path(self.tmp.name))
         self.image = (SEED_DIR / "tos-01.jpg").read_bytes()
 
@@ -27,6 +31,7 @@ class CatalogTests(unittest.TestCase):
     def only_feed(self):
         with patch("director.catalog.public_url", side_effect=lambda u: u):
             self.catalog.configure_sources({"sources": [
+                {"id": "director-film-editions", "enabled": False},
                 {"id": "commons-stills", "enabled": False},
                 {"id": "commons-screenshots", "enabled": False},
                 {"id": "test", "kind": "json", "url": "https://example.org/feed.json"}]})

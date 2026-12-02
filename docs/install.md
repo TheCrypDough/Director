@@ -1,12 +1,12 @@
 # Install and distribute Director
 
-Current version: 0.1.0, 2026-12-01 UTC. This is the canonical desktop installation and build guide.
+Director 0.2.0 · December 2, 2026. This guide covers native packages, local data locations and building from source.
 
 ## Desktop download
 
-The native build packages Python, Director's interface, 24 licensed offline movie stills, public workflow skills, source attribution and documentation. No Python installation or paid API key is needed to open the app. Director uses the system browser as its workspace and a small native window to control its lifetime. Director’s original code and production skills use the [PolyForm Noncommercial License 1.0.0](../LICENSE). The packaged interpreter, libraries, font and images retain their own [third-party notices](third-party.md).
+The native downloads are the U.S. film edition. Check each archival film’s linked rights record for use in your jurisdiction. The build packages Python, Director's interface, 328 offline movie stills with per-edition rights and credits, public workflow skills, source attribution and documentation. No Python installation or paid API key is needed to open the app. Director uses the system browser as its workspace and a small native window to control its lifetime. Director’s original code and production skills use the [PolyForm Noncommercial License 1.0.0](../LICENSE). The packaged interpreter, libraries, font and images retain their own [third-party notices](third-party.md).
 
-Get the archive and matching `.sha256` file for your system from the [Director 0.1.0 release](https://github.com/TheCrypDough/Director/releases/tag/v0.1.0). The public release downloads work without a GitHub account. Development builds are also available from the **Artifacts** section of each successful [desktop workflow](https://github.com/TheCrypDough/Director/actions/workflows/desktop.yml).
+Get the archive and matching `.sha256` file for your system from the [Director 0.2.0 release](https://github.com/TheCrypDough/Director/releases/tag/v0.2.0). The public release downloads work without a GitHub account. Development builds are also available from the **Artifacts** section of each successful [desktop workflow](https://github.com/TheCrypDough/Director/actions/workflows/desktop.yml).
 
 | System | Native download | Open |
 | --- | --- | --- |
@@ -89,4 +89,4 @@ Windows archives use ZIP, macOS uses the native `ditto` archiver to preserve app
 
 `.github/workflows/desktop.yml` runs tests on Windows, macOS and Linux with Python 3.11 and 3.13. Every matrix job installs FFmpeg, checks its real executable and runs the entire test suite. Python 3.11 jobs also build and smoke-test a frozen app, then upload a downloadable native archive and checksum with 14-day retention. Workflow permissions are read-only; publishing, signing and deployment are separate actions.
 
-The [first six-platform-job build](https://github.com/TheCrypDough/Director/actions/runs/46580859640) passed on Windows x64, macOS arm64 and Ubuntu x64. Each native runner built and smoke-tested its own application package. The desktop smoke exercises the local HTTP service, 24 offline shots, media and bundled resources. The Tk launcher uses a system browser for interaction. Later release checks and per-archive checksums accompany the [downloadable builds](https://github.com/TheCrypDough/Director/releases).
+The [first six-platform-job build](https://github.com/TheCrypDough/Director/actions/runs/46580859640) passed on Windows x64, macOS arm64 and Ubuntu x64. Each native runner built and smoke-tested its own application package. The desktop smoke exercises the local HTTP service, the offline film library, media and bundled resources. The Tk launcher uses a system browser for interaction. Later release checks and per-archive checksums accompany the [downloadable builds](https://github.com/TheCrypDough/Director/releases).

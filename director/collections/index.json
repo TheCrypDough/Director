@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "collections": [
+    {
+      "file": "early-color.zip",
+      "shots": 70,
+      "sha256": "29b6aa20e1f86b32e18de9e9a731001cbf48101f48dbccac63b14a21ba3b9432",
+      "manifest_sha256": "9590fce6ad821f611cc74b27543ade11edad54ac0c074ab6331e0ca470ce7229"
+    },
+    {
+      "file": "silent-classics.zip",
+      "shots": 234,
+      "sha256": "d1eee927090804be12ea107c38e126b55c3c22caf26663d5df660362d2dca38c",
+      "manifest_sha256": "79a9649fe8a3f9c9bbbd9f4bc33f6ebbee6469f865bc1785d1c1a5794d1054d7"
+    }
+  ]
+}

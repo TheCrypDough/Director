@@ -13,6 +13,7 @@ Director’s original source and production skills use the [PolyForm Noncommerci
 | SQLite | Embedded local catalog storage. | [SQLite public-domain dedication](https://www.sqlite.org/copyright.html). |
 | Ubuntu system libraries | Libraries collected from the Ubuntu system, including X11, font and image dependencies used by Tk. | `third-party/linux/` carries the installed package copyright files and any referred-to Debian common licenses. `package-versions.tsv` records the exact binary and source packages and versions. |
 | Certifi / Mozilla CA bundle | Public trust roots for verified HTTPS; [Certifi source and MPL 2.0 license](https://github.com/certifi/python-certifi) | `certifi-*.dist-info/licenses/` and the unmodified CA bundle accompany the frozen app. |
+| Live-action film collections | Each image carries its film, source edition, rights statement and attribution. Territorial public-domain status varies. | [Silent classics](silent-classics.md) · [Early color](early-color.md) |
 | Blender open-movie frame thumbnails | Twenty-four redistributed images, modified only by resizing/JPEG encoding; CC BY 3.0 | Every shot retains its attribution and license; [sources.md](sources.md) and `director/seeds/shots.json` identify original frames and rights. |
 | Instrument Serif | © 2022 The Instrument Serif Project Authors, [SIL Open Font License 1.1](../static/fonts/OFL.txt) | `static/fonts/OFL.txt` accompanies the bundled font. |
 

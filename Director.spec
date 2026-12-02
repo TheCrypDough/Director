@@ -11,6 +11,7 @@ from PyInstaller.utils.hooks import copy_metadata
 root = Path(SPECPATH)
 datas = [(str(root / "static"), "static"),
          (str(root / "director" / "seeds"), "director/seeds"),
+         (str(root / "director" / "collections"), "director/collections"),
          (str(root / "skills"), "skills"),
          (str(root / "docs"), "docs"),
          (str(root / "LICENSE"), ".")]
@@ -69,5 +70,5 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Director",
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="Director")
 if sys.platform == "darwin":
     app = BUNDLE(coll, name="Director.app", icon=None,
-                 bundle_identifier="org.director.local", version="0.1.0",
+                 bundle_identifier="org.director.local", version="0.2.0",
                  info_plist={"NSHighResolutionCapable": True})

@@ -2,13 +2,13 @@
 
 A local filmmaking workspace for Windows, macOS and Linux. Search a library of film stills, pin references to a canvas, direct a sequence with your own AI subscription, and render a film on your computer.
 
-![Director's contact sheet filtered to Tears of Steel, with references pinned to the right-hand canvas](docs/screenshots/workspace.png)
+![Director’s library of featured film frames with reviewed shot types and a pinned reference](docs/screenshots/workspace.png)
 
-Film images from *Tears of Steel*, © Blender Foundation, used under CC BY 3.0. [Film and source credits](docs/sources.md)
+Featured frames include *Nosferatu*, *Safety Last!*, *Sherlock Jr.* and films photographed in early two-color Technicolor. Each frame retains its edition, rights, credit and source. [Silent film editions](docs/silent-classics.md) · [Early Technicolor editions](docs/early-color.md)
 
 ## Get Director
 
-Download Director 0.1.0 for Windows x64, Apple Silicon macOS or Linux x64 from [GitHub Releases](https://github.com/TheCrypDough/Director/releases/tag/v0.1.0). Extract the archive and open Director. The launcher opens your system browser and keeps the workspace running. Each download includes Python. Install FFmpeg to edit clips or render movies. [Installation and build guide](docs/install.md)
+Download Director 0.2.0 for Windows x64, Apple Silicon macOS or Linux x64 from [GitHub Releases](https://github.com/TheCrypDough/Director/releases/tag/v0.2.0). Extract the archive and open Director. The launcher opens your system browser and keeps the workspace running. Each download includes Python. Install FFmpeg to edit clips or render movies. [Installation and build guide](docs/install.md)
 
 To run from source, install Python 3.11 or later, then run these commands in a terminal.
 
@@ -30,7 +30,11 @@ Use `py -3 -m director` on Windows or `python3 -m director` on macOS and Linux i
 
 ## What updates
 
-Director starts with **24 credited, offline frames** from *Sintel* and *Tears of Steel*. Two enabled Wikimedia Commons sources check for reusable film imagery every six hours while Director is open. New references appear in the library after refresh. Failed requests preserve the last successful checkpoint and retry. You can pause a source, refresh immediately, or add an authorized HTTPS JSON feed. To keep updating while the interface is closed, schedule the native Director executable with `--sync` or run `python -m director --sync` with a source installation. Shot updates and application releases are independent. [Sources and scheduler commands](docs/sources.md#refresh-with-the-interface-closed)
+**The U.S. film edition includes 328 offline stills from 11 films.** Copyright terms for historical films differ by territory. Each film page links the exact edition’s rights notice. The opening sheet draws from 234 reviewed silent-classic frames and 70 early Technicolor frames. The existing 24 open-movie frames remain available. Use **Film** or **Shot type** above the sheet to compare subjects and framing. Each reviewed title names its shot type and what is on screen.
+
+Director checks its maintained editions index and two Wikimedia Commons sources every six hours while open. New or revised public frame packs are verified before installation. An interrupted refresh preserves the current catalog. Use the native `--sync` command with an OS scheduler for updates while Director is closed. [Sources and scheduler](docs/sources.md)
+
+Build optional, territory-specific collections for your own workspace where permitted. The sound-era selection includes *Charade*, *Detour*, *His Girl Friday*, *Night of the Living Dead*, *The Hitch-Hiker* and *The Stranger*. A separate working edition covers the 1937 three-strip Technicolor *A Star Is Born*. [Edition details](docs/a-star-is-born.md). REA can bring verified publisher stills or an authorized local export into the same library. [Sound-era editions](docs/sound-cinema.md) · [REA import](docs/rea-shot-import.md)
 
 ## Field guide and skills
 

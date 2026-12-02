@@ -1,0 +1,501 @@
+{
+  "format": "rea",
+  "description": "Director 2026-12-02. Six publisher-supplied film frames. REA 7.0.0 observed their image URLs live. Original JPEG bytes were matched to browser responses. REA records here retain the observed IMG nodes and associated URLs. Source and framing metadata were added by Director.",
+  "rights_source": "https://www.loc.gov/free-to-use/public-domain-films-from-the-national-film-registry/",
+  "records": [
+    {
+      "operation": "inspect_web_page",
+      "predicate_type": "rea.web-page-inspection",
+      "provider": {
+        "id": "rea-cdp-browser",
+        "name": "REA Chrome DevTools Protocol observation provider",
+        "version": "2"
+      },
+      "evidence_id": "ev_ae34da7c18de11e1285572428a050fb24322c29ac2161dd305b53b3f2c063deb",
+      "complete_bundle_sha256": "41dfb0839fa0b366fb9af7c7dec34332715cc764ac93ce18c34a814a583d09c9",
+      "normalized_result": {
+        "target": {
+          "url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00047382/00047382.jpg",
+          "title": "00047382.jpg (1920×1080)"
+        },
+        "capture_window": {
+          "ended_at": "2026-12-02T13:23:16.641Z",
+          "observation_ms": 100,
+          "started_at": "2026-12-02T13:23:16.512Z"
+        },
+        "dom": {
+          "nodes": [
+            {
+              "attribute_names": [
+                "style",
+                "src",
+                "width",
+                "height"
+              ],
+              "index": 7,
+              "node_name": "IMG",
+              "node_type": 1,
+              "node_value_length": 0,
+              "parent_index": 6
+            }
+          ]
+        },
+        "metadata": {
+          "dom_urls": [
+            {
+              "attribute": "src",
+              "destination_scope": "approved",
+              "node_index": 7,
+              "url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00047382/00047382.jpg"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operation": "inspect_web_page",
+      "predicate_type": "rea.web-page-inspection",
+      "provider": {
+        "id": "rea-cdp-browser",
+        "name": "REA Chrome DevTools Protocol observation provider",
+        "version": "2"
+      },
+      "evidence_id": "ev_87a918a7b195d798a5268ddd18d4c8c2e81663a76c358381bae096ac51e57a44",
+      "complete_bundle_sha256": "eafd53fd9e696ce7c2f4fd1ad2776c5be474c73ea50a883f0e96aad1c66b415b",
+      "normalized_result": {
+        "target": {
+          "url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00047798/00047798.jpg",
+          "title": "00047798.jpg (1920×1080)"
+        },
+        "capture_window": {
+          "ended_at": "2026-12-02T13:23:17.839Z",
+          "observation_ms": 100,
+          "started_at": "2026-12-02T13:23:17.714Z"
+        },
+        "dom": {
+          "nodes": [
+            {
+              "attribute_names": [
+                "style",
+                "src",
+                "width",
+                "height"
+              ],
+              "index": 7,
+              "node_name": "IMG",
+              "node_type": 1,
+              "node_value_length": 0,
+              "parent_index": 6
+            }
+          ]
+        },
+        "metadata": {
+          "dom_urls": [
+            {
+              "attribute": "src",
+              "destination_scope": "approved",
+              "node_index": 7,
+              "url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00047798/00047798.jpg"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operation": "inspect_web_page",
+      "predicate_type": "rea.web-page-inspection",
+      "provider": {
+        "id": "rea-cdp-browser",
+        "name": "REA Chrome DevTools Protocol observation provider",
+        "version": "2"
+      },
+      "evidence_id": "ev_259681e1376625e2141dcebfe5fa7f4eadbade30a6a749aa4487c096107c46b6",
+      "complete_bundle_sha256": "daf39d84827611ae3022158ee804439202b0deeb211ac0ff107841c5defa5f30",
+      "normalized_result": {
+        "target": {
+          "url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/02023537/02023537.jpg",
+          "title": "02023537.jpg (1920×1080)"
+        },
+        "capture_window": {
+          "ended_at": "2026-12-02T13:23:18.899Z",
+          "observation_ms": 100,
+          "started_at": "2026-12-02T13:23:18.770Z"
+        },
+        "dom": {
+          "nodes": [
+            {
+              "attribute_names": [
+                "style",
+                "src",
+                "width",
+                "height"
+              ],
+              "index": 7,
+              "node_name": "IMG",
+              "node_type": 1,
+              "node_value_length": 0,
+              "parent_index": 6
+            }
+          ]
+        },
+        "metadata": {
+          "dom_urls": [
+            {
+              "attribute": "src",
+              "destination_scope": "approved",
+              "node_index": 7,
+              "url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/02023537/02023537.jpg"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operation": "inspect_web_page",
+      "predicate_type": "rea.web-page-inspection",
+      "provider": {
+        "id": "rea-cdp-browser",
+        "name": "REA Chrome DevTools Protocol observation provider",
+        "version": "2"
+      },
+      "evidence_id": "ev_f6461000e7e8768fe919d26aa9e6cf497437c57b9879b0ee50842336296989b0",
+      "complete_bundle_sha256": "46d1d3189be09b286e386ba77f9266796bc296f507e04e2c8227b488b552f9f4",
+      "normalized_result": {
+        "target": {
+          "url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00063365/00063365.jpg",
+          "title": "00063365.jpg (1920×1080)"
+        },
+        "capture_window": {
+          "ended_at": "2026-12-02T13:23:19.967Z",
+          "observation_ms": 100,
+          "started_at": "2026-12-02T13:23:19.840Z"
+        },
+        "dom": {
+          "nodes": [
+            {
+              "attribute_names": [
+                "style",
+                "src",
+                "width",
+                "height"
+              ],
+              "index": 7,
+              "node_name": "IMG",
+              "node_type": 1,
+              "node_value_length": 0,
+              "parent_index": 6
+            }
+          ]
+        },
+        "metadata": {
+          "dom_urls": [
+            {
+              "attribute": "src",
+              "destination_scope": "approved",
+              "node_index": 7,
+              "url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00063365/00063365.jpg"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operation": "inspect_web_page",
+      "predicate_type": "rea.web-page-inspection",
+      "provider": {
+        "id": "rea-cdp-browser",
+        "name": "REA Chrome DevTools Protocol observation provider",
+        "version": "2"
+      },
+      "evidence_id": "ev_f563840c5da0e8373893f5fffbfdbf4e5f5e2ffe80507cd8e2c43ec06280ad4a",
+      "complete_bundle_sha256": "a773d82dca76e6e7c43cbcf7e837d1e3adf40c3cbda32f269917f90472a828f2",
+      "normalized_result": {
+        "target": {
+          "url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00009167/00009167.jpg",
+          "title": "00009167.jpg (720×480)"
+        },
+        "capture_window": {
+          "ended_at": "2026-12-02T13:23:21.035Z",
+          "observation_ms": 100,
+          "started_at": "2026-12-02T13:23:20.919Z"
+        },
+        "dom": {
+          "nodes": [
+            {
+              "attribute_names": [
+                "style",
+                "src"
+              ],
+              "index": 7,
+              "node_name": "IMG",
+              "node_type": 1,
+              "node_value_length": 0,
+              "parent_index": 6
+            }
+          ]
+        },
+        "metadata": {
+          "dom_urls": [
+            {
+              "attribute": "src",
+              "destination_scope": "approved",
+              "node_index": 7,
+              "url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00009167/00009167.jpg"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "operation": "inspect_web_page",
+      "predicate_type": "rea.web-page-inspection",
+      "provider": {
+        "id": "rea-cdp-browser",
+        "name": "REA Chrome DevTools Protocol observation provider",
+        "version": "2"
+      },
+      "evidence_id": "ev_1d4608d823e2ae2c770c4768f5cb7af34e110b83a9e6bf9f3e57884959a549a4",
+      "complete_bundle_sha256": "092f0c53a46af70d9f7517d152e273d4e4f99c4b23bea45094383d18b7cf2f86",
+      "normalized_result": {
+        "target": {
+          "url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00000765/00000765.jpg",
+          "title": "00000765.jpg (1920×1080)"
+        },
+        "capture_window": {
+          "ended_at": "2026-12-02T13:23:22.115Z",
+          "observation_ms": 100,
+          "started_at": "2026-12-02T13:23:21.979Z"
+        },
+        "dom": {
+          "nodes": [
+            {
+              "attribute_names": [
+                "style",
+                "src",
+                "width",
+                "height"
+              ],
+              "index": 7,
+              "node_name": "IMG",
+              "node_type": 1,
+              "node_value_length": 0,
+              "parent_index": 6
+            }
+          ]
+        },
+        "metadata": {
+          "dom_urls": [
+            {
+              "attribute": "src",
+              "destination_scope": "approved",
+              "node_index": 7,
+              "url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00000765/00000765.jpg"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "shots": [
+    {
+      "file": "hitch-poster.jpg",
+      "sha256": "fa260157717dbba5a332d7dc4a475d8cfc5661d8d6f2af85125d17f9ca805c20",
+      "film": "The Hitch-Hiker",
+      "title": "The passenger in the back seat",
+      "year": "1953",
+      "shot_size": "Medium close-up",
+      "director": "Ida Lupino",
+      "cinematographer": "Nicholas Musuraca",
+      "composition": "Three-shot",
+      "description": "Three faces form a triangle. The driver and front passenger look ahead while a third face emerges from shadow between them.",
+      "lighting": "Low-key light",
+      "interior_exterior": "Interior",
+      "location": "Car",
+      "genre": "Film noir",
+      "tags": [
+        "Three-shot",
+        "Car",
+        "Night",
+        "Deep staging"
+      ],
+      "colors": [
+        "Black and white"
+      ],
+      "featured_rank": 3,
+      "origin": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00047382/00047382.jpg",
+      "observed_url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00047382/00047382.jpg",
+      "evidence_file": "rea-film-images.json",
+      "source_name": "Library of Congress · National Film Registry",
+      "source_url": "https://www.loc.gov/item/2023602025/",
+      "attribution": "The Hitch-Hiker (1953). Film frame courtesy of the Library of Congress, National Audio-Visual Conservation Center. Original screening-copy still.",
+      "license": "U.S. public domain; Library of Congress Free to Use and Reuse selection",
+      "license_url": "https://www.loc.gov/free-to-use/public-domain-films-from-the-national-film-registry/"
+    },
+    {
+      "file": "kiss-poster.jpg",
+      "sha256": "ed8036a6a34c3bb8bd42cb1af3573ba834dd9d8441803db603f7ff5a0518cad2",
+      "film": "May Irwin Kiss",
+      "title": "Irwin and Rice lean together",
+      "year": "1896",
+      "shot_size": "Medium close-up",
+      "director": "",
+      "cinematographer": "William Heise",
+      "composition": "Two-shot",
+      "description": "May Irwin and John C. Rice touch faces in profile against an empty dark background. Their shoulders share the lower frame.",
+      "lighting": "Soft light",
+      "interior_exterior": "Interior",
+      "location": "Studio",
+      "genre": "Short film",
+      "tags": [
+        "May Irwin",
+        "John C. Rice",
+        "Two-shot",
+        "Profile"
+      ],
+      "colors": [
+        "Black and white"
+      ],
+      "featured_rank": 10,
+      "origin": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00047798/00047798.jpg",
+      "observed_url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00047798/00047798.jpg",
+      "evidence_file": "rea-film-images.json",
+      "source_name": "Library of Congress · National Film Registry",
+      "source_url": "https://www.loc.gov/item/00694131/",
+      "attribution": "May Irwin Kiss (1896). Film frame courtesy of the Library of Congress, National Audio-Visual Conservation Center. Original screening-copy still.",
+      "license": "U.S. public domain; Library of Congress Free to Use and Reuse selection",
+      "license_url": "https://www.loc.gov/free-to-use/public-domain-films-from-the-national-film-registry/"
+    },
+    {
+      "file": "stars-poster.jpg",
+      "sha256": "451900abb84c5c52aecb634d2734e69dfa7c07c52d01b32570254ac0d53e455c",
+      "film": "Under Western Stars",
+      "title": "Roy Rogers at the microphone",
+      "year": "1938",
+      "shot_size": "Medium close-up",
+      "director": "Joseph Kane",
+      "cinematographer": "Jack Marta",
+      "composition": "Centered single",
+      "description": "Roy Rogers sings in front of a pleated curtain. His neckerchief and the microphone occupy the lower part of the frame.",
+      "lighting": "Frontal light",
+      "interior_exterior": "Interior",
+      "location": "Stage",
+      "genre": "Western",
+      "tags": [
+        "Roy Rogers",
+        "Microphone",
+        "Performance"
+      ],
+      "colors": [
+        "Black and white"
+      ],
+      "featured_rank": 9,
+      "origin": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/02023537/02023537.jpg",
+      "observed_url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/02023537/02023537.jpg",
+      "evidence_file": "rea-film-images.json",
+      "source_name": "Library of Congress · National Film Registry",
+      "source_url": "https://www.loc.gov/item/2023600630/",
+      "attribution": "Under Western Stars (1938). Film frame courtesy of the Library of Congress, National Audio-Visual Conservation Center. Original screening-copy still.",
+      "license": "U.S. public domain; Library of Congress Free to Use and Reuse selection",
+      "license_url": "https://www.loc.gov/free-to-use/public-domain-films-from-the-national-film-registry/"
+    },
+    {
+      "file": "blues-poster.jpg",
+      "sha256": "6d17bb296950c3df4534d04f19155891b91257611f06a6d3438536307e7759d9",
+      "film": "St. Louis Blues",
+      "title": "An outstretched hand across the room",
+      "year": "1929",
+      "shot_size": "Wide shot",
+      "director": "Dudley Murphy",
+      "cinematographer": "",
+      "composition": "Two-shot",
+      "description": "A seated woman watches a man gesture toward her. Their full figures share the room with a bed and wall clock.",
+      "lighting": "Soft light",
+      "interior_exterior": "Interior",
+      "location": "Bedroom",
+      "genre": "Musical",
+      "tags": [
+        "Two-shot",
+        "Bedroom",
+        "Blocking"
+      ],
+      "colors": [
+        "Black and white"
+      ],
+      "featured_rank": 7,
+      "origin": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00063365/00063365.jpg",
+      "observed_url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00063365/00063365.jpg",
+      "evidence_file": "rea-film-images.json",
+      "source_name": "Library of Congress · National Film Registry",
+      "source_url": "https://www.loc.gov/item/2023602002/",
+      "attribution": "St. Louis Blues (1929). Film frame courtesy of the Library of Congress, National Audio-Visual Conservation Center. Original screening-copy still.",
+      "license": "U.S. public domain; Library of Congress Free to Use and Reuse selection",
+      "license_url": "https://www.loc.gov/free-to-use/public-domain-films-from-the-national-film-registry/"
+    },
+    {
+      "file": "house-poster.jpg",
+      "sha256": "12a77802b6c7e3b3d9beb235fc58b30c097dc50e9163526c19a78c3047d58962",
+      "film": "The House I Live In",
+      "title": "Sinatra addresses the group",
+      "year": "1945",
+      "shot_size": "Medium close-up",
+      "director": "Mervyn LeRoy",
+      "cinematographer": "Robert De Grasse",
+      "composition": "Foreground framing",
+      "description": "Frank Sinatra looks toward the group. Out-of-focus heads frame his face and open collar.",
+      "lighting": "Soft light",
+      "interior_exterior": "",
+      "location": "",
+      "genre": "Musical short",
+      "tags": [
+        "Frank Sinatra",
+        "Group",
+        "Foreground"
+      ],
+      "colors": [
+        "Black and white"
+      ],
+      "featured_rank": 8,
+      "origin": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00009167/00009167.jpg",
+      "observed_url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00009167/00009167.jpg",
+      "evidence_file": "rea-film-images.json",
+      "source_name": "Library of Congress · National Film Registry",
+      "source_url": "https://www.loc.gov/item/2024600519/",
+      "attribution": "The House I Live In (1945). Film frame courtesy of the Library of Congress, National Audio-Visual Conservation Center. Original screening-copy still.",
+      "license": "U.S. public domain; Library of Congress Free to Use and Reuse selection",
+      "license_url": "https://www.loc.gov/free-to-use/public-domain-films-from-the-national-film-registry/"
+    },
+    {
+      "file": "robbery-poster.jpg",
+      "sha256": "e928bb15dfa60fc458b1a682cb7caf701fa1a0e5abca3fe007968769c11eca7c",
+      "film": "The Great Train Robbery",
+      "title": "The outlaw aims at the audience",
+      "year": "1903",
+      "shot_size": "Medium close-up",
+      "director": "Edwin S. Porter",
+      "cinematographer": "",
+      "composition": "Centered single",
+      "description": "Justus D. Barnes faces the lens. His revolver points directly out of the dark frame, below his face.",
+      "lighting": "Frontal light",
+      "interior_exterior": "",
+      "location": "",
+      "genre": "Western",
+      "tags": [
+        "Direct address",
+        "Single",
+        "Outlaw"
+      ],
+      "colors": [
+        "Black and white"
+      ],
+      "featured_rank": 5,
+      "origin": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00000765/00000765.jpg",
+      "observed_url": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00000765/00000765.jpg",
+      "evidence_file": "rea-film-images.json",
+      "source_name": "Library of Congress · National Film Registry",
+      "source_url": "https://www.loc.gov/item/00694220/",
+      "attribution": "The Great Train Robbery (1903). Film frame courtesy of the Library of Congress, National Audio-Visual Conservation Center. Original screening-copy still.",
+      "license": "U.S. public domain; Library of Congress Free to Use and Reuse selection",
+      "license_url": "https://www.loc.gov/free-to-use/public-domain-films-from-the-national-film-registry/"
+    }
+  ]
+}

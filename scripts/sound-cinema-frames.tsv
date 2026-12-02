@@ -1,0 +1,304 @@
+# film key	source seconds	shot type	subject	composition	lighting	time of day	interior/exterior	location	tags[,tags]	optional description	optional colors[,colors]
+# Chronology follows the first featured picks for each film.
+his-girl-friday	360	Medium two-shot	Walter and Hildy shoulder to shoulder by the desk	Two shot	Soft light	Day	Interior	Editor's office	Costume,Profiles,Desk
+his-girl-friday	1993	Medium two-shot	Hildy interviewing Earl through the jail screen	Frame within a frame	Hard light	Day	Interior	Jail	Mesh,Interview,Blocking
+his-girl-friday	4638	Wide two-shot	Hildy and Walter juggling their telephones	Deep staging	Practical light	Night	Interior	Press room	Telephone,Blocking,Desk
+his-girl-friday	3695	Profile medium two-shot	Hildy and Molly in silhouette against a bright wall	Silhouette	Hard light	Night	Interior	Courthouse hallway	Profiles,Cast shadow,Negative space
+his-girl-friday	1188	Medium close-up	Walter with a telephone receiver at his cheek	Single subject	Low-key lighting	Day	Interior	Restaurant phone booth	Telephone,Reaction,Costume
+his-girl-friday	498	Medium close-up	A reporter at the telephone in a busy newsroom	Layered framing	Soft light	Day	Interior	Newsroom	Telephone,Newsroom,Depth
+his-girl-friday	84	Wide shot	Reporters filling a busy office around a hatted Hildy	Deep staging	Soft light	Day	Interior	Newsroom	Desk,Foreground,Blocking
+his-girl-friday	130	Over-the-shoulder medium close-up	Bruce looking at Hildy beneath a striped hat	Over the shoulder	Soft light	Day	Interior	Newsroom	Costume,Eyeline,Reaction
+his-girl-friday	153	Wide shot	Hildy stepping through a glass office door	Frame within a frame	Soft light	Day	Interior	Newsroom	Glass,Door,Depth
+his-girl-friday	245	Medium wide two-shot	Walter seated with Hildy standing behind	Deep staging	Soft light	Day	Interior	Editor's office	Height contrast,Desk,Blocking
+his-girl-friday	268	Over-the-shoulder medium shot	Hildy in a striped jacket before the office windows	Over the shoulder	Soft light	Day	Interior	Editor's office	Costume,Windows,Reaction
+his-girl-friday	406	Profile medium shot	Hildy seated in front of the office windows	Profile	Soft light	Day	Interior	Editor's office	Window grid,Costume,Negative space
+his-girl-friday	521	Wide two-shot	Hildy on the telephone with Walter behind her	Layered framing	Soft light	Day	Interior	Editor's office	Telephone,Blocking,Depth
+his-girl-friday	774	Wide shot	Two faces glimpsed through the rows of office glass	Frame within a frame	Soft light	Day	Interior	Newsroom	Glass,Geometry,Partitions
+his-girl-friday	889	Wide shot	Diners filling the frame at a busy restaurant	Deep staging	Practical light	Day	Interior	Restaurant	Foreground,Crowd,Set design
+his-girl-friday	912	Medium three-shot	Hildy, Walter, and Bruce around a restaurant table	Group shot	Practical light	Day	Interior	Restaurant	Group blocking,Table,Glassware
+his-girl-friday	1004	Close-up	Hildy lifting her hands to her face over lunch	Single subject	Soft light	Day	Interior	Restaurant	Hands,Costume,Reaction
+his-girl-friday	1073	Medium wide shot	A waiter standing among seated diners	Layered framing	Practical light	Day	Interior	Restaurant	Height contrast,Table,Blocking
+his-girl-friday	1441	Medium wide three-shot	The lunch party rising from the table	Group shot	Soft light	Day	Interior	Restaurant	Blocking,Costume,Gestures
+his-girl-friday	1487	Wide shot	A ring of reporters around the press-room table	Deep staging	Practical light	Day	Interior	Press room	Table,Group blocking,Depth
+his-girl-friday	1579	Medium wide shot	Hildy standing between seated reporters	Deep staging	Soft light	Day	Interior	Press room	Costume,Group blocking,Window
+his-girl-friday	1740	Medium two-shot	Walter leaning toward a seated man at the desk	Two shot	Soft light	Day	Interior	Editor's office	Blocking,Height contrast,Reaction
+his-girl-friday	1855	Medium close-up	A man hunched over the desk telephone	Single subject	Practical light	Day	Interior	Editor's office	Telephone,Desk,Reaction
+his-girl-friday	1878	Medium close-up	Hildy raising a telephone receiver	Single subject	Soft light	Day	Interior	Newsroom	Costume,Telephone,Eyeline
+his-girl-friday	1970	High-angle wide shot	A staircase seen through a grid of metal bars	High angle	Hard light	Day	Interior	Jail	Stairs,Metalwork,Geometry
+his-girl-friday	2108	Wide shot	Empty chairs in front of a barred corridor	Deep staging	Hard light	Day	Interior	Jail	Bars,Furniture,Negative space
+his-girl-friday	2223	Medium wide shot	Molly standing under a hanging lamp between reporters	Layered framing	Practical light	Day	Interior	Press room	Pendant,Height contrast,Costume
+his-girl-friday	2315	Wide shot	A standing figure facing reporters seated at a table	Deep staging	Practical light	Day	Interior	Press room	Group blocking,Lighting fixtures,Table
+his-girl-friday	2361	Wide shot	Hildy appearing in the press-room doorway	Frame within a frame	Practical light	Day	Interior	Press room	Doorway,Depth,Costume
+his-girl-friday	2476	Medium wide shot	Hildy passing a guard by the barred gate	Layered framing	Hard light	Night	Interior	Jail	Bars,Costume,Blocking
+his-girl-friday	2522	Wide shot	A figure at the window of a taxicab	Layered framing	Practical light	Night	Exterior	City street	Taxicab,Window,Street
+his-girl-friday	2591	Wide shot	Reporters at the table with Hildy standing behind	Deep staging	Practical light	Night	Interior	Press room	Group blocking,Desk phones,Height contrast
+his-girl-friday	2706	Medium shot	Earl alone in his chair under the window	Single subject	Soft light	Night	Interior	Jail	Costume,Negative space,Isolation
+his-girl-friday	2821	Wide shot	Molly alone on the sparsely lit street	Negative space	Low-key lighting	Night	Exterior	City street	Isolation,Cast shadow,Street
+his-girl-friday	2913	Medium close-up	A reporter speaking into two telephone pieces	Single subject	Practical light	Night	Interior	Press room	Telephone,Desk,Hat
+his-girl-friday	2959	Medium close-up	Hildy leaning over the desk with the telephone	Single subject	Practical light	Night	Interior	Press room	Telephone,Reaction,Costume
+his-girl-friday	3005	Medium close-up	Walter smiling into the telephone behind his desk	Single subject	Soft light	Night	Interior	Editor's office	Telephone,Expression,Costume
+his-girl-friday	3304	Wide shot	Officials seen through an open jail gate	Frame within a frame	Hard light	Night	Interior	Jail	Bars,Architecture,Depth
+his-girl-friday	3350	Medium three-shot	Three men reading a note beneath a hanging lamp	Group shot	Practical light	Night	Interior	Press room	Paper,Group blocking,Lamp
+his-girl-friday	3557	Medium shot	Hildy leaning sharply across the telephone desk	Single subject	Practical light	Night	Interior	Press room	Diagonal,Telephone,Gesture
+his-girl-friday	3741	Wide two-shot	Two women in a dark room backed by night windows	Layered framing	Low-key lighting	Night	Interior	Press room	Window,Negative space,Blocking
+his-girl-friday	3856	Medium three-shot	Hildy standing behind Molly at the table	Layered framing	Practical light	Night	Interior	Press room	Group blocking,Height contrast,Reaction
+his-girl-friday	3971	Wide shot	Walter in a light suit crossing the press room	Layered framing	Practical light	Night	Interior	Press room	Walking,Costume,Motion
+his-girl-friday	4316	Close-up	A face revealed inside the rolltop desk	Frame within a frame	Low-key lighting	Night	Interior	Press room	Rolltop desk,Reveal,Face
+his-girl-friday	4362	Medium wide two-shot	Hildy with a typed sheet and Walter behind the desk	Layered framing	Practical light	Night	Interior	Press room	Typewriter,Paper,Blocking
+his-girl-friday	4753	Medium wide group shot	Reporters and officials in a tight row	Group shot	Practical light	Night	Interior	Press room	Group blocking,Reaction,Hats
+his-girl-friday	5121	Close three-shot	Hildy, Walter, and an official face to face	Group shot	Soft light	Night	Interior	Press room	Reaction,Profile,Costume
+his-girl-friday	5328	Medium two-shot	Walter with both hands on Hildy's shoulders	Profile two-shot	Soft light	Night	Interior	Press room	Hands,Costume,Intimacy
+his-girl-friday	5374	Wide shot	Hildy alone at a desk beneath a big pendant lamp	Negative space	Practical light	Night	Interior	Press room	Lamp,Desk,Isolation
+detour	245	Close-up	A bar of light across Al's eyes under his hat	Single subject	Low-key lighting	Night	Interior	Diner	Fedora,Chiaroscuro,Face
+detour	1349	Wide shot	A singer alongside giant silhouettes of horn players	Silhouette	Hard light	Night	Interior	Stage	Performance,Shadow,Scale
+detour	3603	Close-up	Vera at the telephone	Single subject	Hard light	Night	Interior	Apartment	Telephone,Face,Shadow
+detour	590	Profile two-shot	A kiss in theatrical fog	Silhouette	Backlight	Night	Exterior	Foggy street	Silhouette,Fog,Intimacy
+detour	1050	Over-the-shoulder close-up	A pair of eyes caught in the rearview mirror	Frame within a frame	Low-key lighting	Night	Interior	Car	Rearview mirror,POV,Eyes
+detour	2039	Profile close-up	Vera framed against the open country	Profile	Hard light	Day	Exterior	Highway	Facial profile,Wind,Landscape
+detour	107	Wide shot	The waitress and patrons lined along the diner counter	Deep staging	Practical light	Night	Interior	Diner	Blocking,Counter,Depth
+detour	268	Insert shot	The jukebox glowing in a dark room	Object detail	Practical light	Night	Interior	Diner	Jukebox,Negative space,Set design
+detour	314	Medium two-shot	The singer standing behind the pianist	Layered framing	Hard light	Night	Interior	Nightclub	Performance,Blocking,Theatrical light
+detour	337	Wide shot	Couples dancing under sweeping stage curtains	Deep staging	Practical light	Night	Interior	Nightclub	Dancing,Curtains,Performance
+detour	406	Wide shot	Two people standing between turned chairs and a piano	Layered framing	Low-key lighting	Night	Interior	Nightclub	Curtains,Furniture,Negative space
+detour	429	Medium close two-shot	The couple's faces against the heavy curtains	Layered framing	Soft light	Night	Interior	Nightclub	Faces,Costume,Profile
+detour	613	Insert shot	A pianist's fingers across bright keys	Object detail	Hard light	Night	Interior	Nightclub	Hands,Piano,Diagonal
+detour	705	Medium shot	Al sitting in profile at the edge of the stage	Profile	Hard light	Night	Interior	Nightclub	Piano,Curtains,Eyeline
+detour	774	Wide shot	An operator framed by rows of telephone equipment	Deep staging	Practical light	Day	Interior	Telephone exchange	Switchboard,Perspective,Work
+detour	889	Low-angle medium shot	Al in a fedora against the open sky	Low angle	Hard light	Day	Exterior	Roadside	Fedora,Negative space,Travel
+detour	912	Rear wide shot	Al watching the empty highway ahead	Rear framing	Hard light	Day	Exterior	Highway	Road,Vanishing point,Negative space
+detour	958	Frontal medium two-shot	Two men in an open-top car	Two shot	Hard light	Day	Interior	Convertible	Road,Driving,Blocking
+detour	1073	Medium close-up	Al seen from outside the car window	Frame within a frame	Low-key lighting	Night	Interior	Convertible	Car window,Fedora,Reaction
+detour	1234	Medium wide two-shot	Two men meeting beneath a lit entryway	Layered framing	Practical light	Night	Exterior	Roadside diner	Doorway,Blocking,Car
+detour	1372	Insert shot	A face reflected in a small rearview mirror	Object detail	Low-key lighting	Night	Interior	Convertible	Mirror,Negative space,Reflection
+detour	1464	Close-up	A man's face against the dark ground	Single subject	Low-key lighting	Night	Exterior	Roadside	Face,Ground,Shadow
+detour	1533	Close-up	Al pressing a hand to his wet forehead	Single subject	Hard light	Night	Exterior	Roadside	Rain,Face,Hand
+detour	1602	Medium close-up	Al seen through the rain-spattered windshield	Frame within a frame	Low-key lighting	Night	Interior	Convertible	Rain,Windshield,Illumination
+detour	1671	Wide shot	A car stopped beside the roadside inspection sign	Layered framing	Hard light	Day	Exterior	Border inspection stop	Sign,Car,Landscape
+detour	1855	Medium shot	Al framed above the shower partition	Frame within a frame	Soft light	Day	Interior	Hotel bathroom	Partition,Negative space,Geometry
+detour	1924	Medium shot	Al lifting his hat in the striped light from blinds	Single subject	Hard light	Day	Interior	Hotel room	Blinds,Cast shadow,Hat
+detour	2315	Medium close two-shot	Vera looking across the car at Al	Layered framing	Hard light	Day	Interior	Convertible	Eyeline,Driving,Reaction
+detour	2522	Medium wide two-shot	Al and Vera held apart by a large wall shadow	Two shot	Hard light	Night	Interior	Apartment	Cast shadow,Blocking,Negative space
+detour	2568	Rear medium shot	Al reaching toward the closed blinds	Rear framing	Hard light	Night	Interior	Apartment	Arms,Blinds,Blocking
+detour	2637	High-angle medium close-up	Vera sinking into a patterned sofa	High angle	Soft light	Night	Interior	Apartment	Pattern,Costume,Reaction
+detour	2660	Insert shot	A bottle catching the light beside an ashtray	Object detail	Low-key lighting	Night	Interior	Apartment	Bottle,Ashtray,Reflection
+detour	2821	Wide two-shot	Vera on the phone with Al seated behind her	Layered framing	Soft light	Night	Interior	Apartment	Telephone,Blocking,Depth
+detour	2867	Profile medium two-shot	Vera and Al facing each other by the window	Profile two-shot	Hard light	Night	Interior	Apartment	Profile,Blocked window,Conversation
+detour	3143	High-angle wide shot	The convertible among the cars on the lot	High angle	Hard light	Day	Exterior	Used-car lot	Cars,Blocking,Traffic
+detour	3189	Wide two-shot	Two men facing each other across a cluttered office	Layered framing	Soft light	Day	Interior	Used-car office	Desk,Paperwork,Blocking
+detour	3350	Over-the-shoulder close-up	Vera talking from the passenger seat	Over the shoulder	Hard light	Day	Interior	Convertible	Face,Window,Reaction
+detour	3833	Insert shot	Scattered ashtray, bottle and cord on the dresser	Object detail	Hard light	Night	Interior	Apartment	Ashtray,Bottle,Telephone cord
+detour	3856	Insert shot	A black coat draped over the floral armchair	Object detail	Hard light	Night	Interior	Apartment	Costume,Pattern,Negative shape
+detour	3948	Medium shot	Al seated in a narrow patch of light	Silhouette	Low-key lighting	Night	Interior	Apartment	Negative space,Doorway,Shadow
+detour	4040	Rear medium wide shot	Al in his hat on an empty night road	Negative space	Low-key lighting	Night	Exterior	Highway	Road,Silhouette,Isolation
+stranger	2913	Extreme close-up	Two silhouetted faces about to meet	Silhouette	Backlight	Night	Interior	Rankin house	Profile,Negative space,Intimacy
+stranger	567	High-angle wide shot	A silhouetted man above the gymnasium floor	High angle	Backlight	Day	Interior	School gymnasium	Silhouette,Railings,Geometry
+stranger	4385	Close-up	Mary looking ahead with Rankin behind her	Layered framing	Soft light	Night	Interior	Reception room	Reaction,Depth,Eyeline
+stranger	4040	Low-angle close-up	The illuminated town clock against black sky	Low angle	Hard light	Night	Exterior	Clock tower	Clock,Architecture,Symmetry
+stranger	1901	Close-up	Rankin speaking at dinner	Single subject	Soft light	Night	Interior	Dining room	Face,Dinner,Reaction
+stranger	5305	Low-angle wide shot	A lone figure crossing the ridge in silhouette	Low angle	Backlight	Night	Exterior	Hilltop	Silhouette,Negative space,Bare trees
+stranger	268	Medium close-up	A fedora and telephone receiver in silhouette	Silhouette	Backlight	Night	Interior	Darkened room	Phone,Hat,Doorway
+stranger	107	Wide shot	Officials gathered in front of tall committee-room windows	Layered framing	Backlight	Day	Interior	War Crimes Commission	Blocking,Windows,Institutional interior
+stranger	153	Profile close-up	A watchful face emerging from a black background	Profile	Low-key lighting	Night	Exterior	Darkened passage	Face,Negative space,Shadow
+stranger	383	Low-angle close-up	A man beneath the brim of his fedora	Low angle	Hard light	Day	Interior	Town shop	Face,Hat,Hard shadow
+stranger	406	Over-the-shoulder wide shot	A group seen through the bright storefront opening	Frame within a frame	Backlight	Day	Interior	Town shop	Doorway,Silhouette,Depth
+stranger	475	Wide shot	A man framed from behind in a storefront doorway	Frame within a frame	Hard light	Day	Interior	Town storefront	Raincoat,Doorway,Street
+stranger	521	Low-angle wide shot	Two figures beyond a railing and bare branches	Low angle	Hard light	Day	Exterior	School grounds	Railings,Branches,Architecture
+stranger	636	Medium two-shot	Mary facing the visitor inside the house	Two shot	Soft light	Day	Interior	Rankin house	Conversation,Window,Blocking
+stranger	705	Over-the-shoulder medium shot	Mary framed against the curtain as the visitor listens	Over the shoulder	Soft light	Day	Interior	Rankin house	Curtains,Eyeline,Visitor
+stranger	797	High-angle medium two-shot	Two dark suits against a sunlit woodland floor	High angle	Hard light	Day	Exterior	Woods	Ground plane,Blocking,Contrast
+stranger	1027	Wide shot	Rankin behind dense branches in the woods	Layered framing	Hard light	Day	Exterior	Woods	Branches,Concealment,Depth
+stranger	1165	Medium two-shot	The bride and groom facing the officiant	Over the shoulder	Soft light	Day	Interior	Wedding venue	Wedding,Veil,Blocking
+stranger	1280	Over-the-shoulder medium shot	Wilson opposite the proprietor at the shop counter	Over the shoulder	Soft light	Day	Interior	Town shop	Counter,Conversation,Fedora
+stranger	1418	Wide shot	The wedding dress amid dark-clad guests	Group shot	Soft light	Night	Interior	Wedding reception	Wedding,Costume contrast,Blocking
+stranger	1556	High-angle wide shot	Wilson at the foot of a steep stairway	High angle	Low-key lighting	Day	Interior	Clock tower	Stairs,Geometry,Isolation
+stranger	1625	Medium wide two-shot	A seated man and a standing man in the furnished parlor	Layered framing	Low-key lighting	Night	Interior	Parlor	Depth,Blocking,Practical light
+stranger	1694	Medium two-shot	Two men facing each other over the laid table	Two shot	Soft light	Night	Interior	Dining room	Glassware,Conversation,Dinner
+stranger	2085	Wide shot	A figure in silhouette beside the bedroom curtains	Silhouette	Backlight	Night	Interior	Bedroom	Curtains,Window,Negative space
+stranger	2108	Close-up	Mary in profile beside a glowing bedroom curtain	Profile	Backlight	Night	Interior	Bedroom	Edge light,Curtains,Contemplation
+stranger	2246	High-angle medium shot	Mary on the bed beneath a looming shadow	High angle	Hard light	Night	Interior	Bedroom	Cast shadow,Bed,Blocking
+stranger	2315	Low-angle wide shot	A man outside the town shop porch	Low angle	Hard light	Day	Exterior	Town shop	Porch,Signs,Architecture
+stranger	2499	Low-angle medium close-up	Wilson watching across a checkerboard	Low angle	Soft light	Day	Interior	Town shop	Checkers,Counter,Layered framing
+stranger	2706	Wide shot	The church tower glimpsed between dark trees	Layered framing	Low-key lighting	Night	Exterior	Town square	Clock tower,Trees,Architecture
+stranger	2844	Medium two-shot	Rankin and Mary in profile edged by window light	Profile two-shot	Backlight	Night	Interior	Rankin house	Edge light,Silhouette,Intimacy
+stranger	3097	Wide shot	Two men walking away along a light path	Rear framing	Hard light	Day	Exterior	Town grounds	Path,Long shadows,Blocking
+stranger	3235	Over-the-shoulder close-up	Mary raising her gaze toward Rankin	Over the shoulder	Low-key lighting	Night	Interior	Rankin house	Eyeline,Expression,Depth
+stranger	3442	Medium shot	Mary beside the curtain holding the telephone	Single subject	Low-key lighting	Night	Interior	Rankin house	Telephone,Curtains,Reaction
+stranger	3626	Low-angle medium close-up	Wilson looking up in the darkened house	Low angle	Low-key lighting	Night	Interior	Parlor	Edge light,Face,Gaze
+stranger	3810	Wide shot	Three figures along a dark porch railing	Layered framing	Practical light	Night	Exterior	Porch	Hard shadows,Railings,Blocking
+stranger	4109	High-angle wide shot	Shadows arcing across an empty sidewalk	High angle	Hard light	Night	Exterior	Town street	Shadow,Graphic composition,Sidewalk
+stranger	4454	Low-angle wide shot	Several men standing around the shop table	Low angle	Practical light	Night	Interior	Town shop	Group blocking,Fixtures,Depth
+stranger	4523	High-angle medium shot	Rankin climbing through cross-braced timbers	High angle	Hard light	Night	Interior	Clock tower	Climbing,Timbers,Geometry
+stranger	4569	Profile close-up	Rankin at the wall phone against a hand-lettered sign	Profile	Low-key lighting	Night	Interior	Telephone area	Telephone,Signage,Costume
+stranger	4638	Medium shot	Rankin in silhouette against the shop window	Silhouette	Backlight	Day	Interior	Town shop	Window lettering,Silhouette,Street
+stranger	4891	Dutch-angle wide shot	X-shaped beams and a figure in the tower loft	Dutch angle	Hard light	Day	Interior	Clock tower	Timbers,Geometry,Shadows
+stranger	4937	High-angle medium shot	A checkerboard between two men at the counter	High angle	Soft light	Day	Interior	Town shop	Checkers,Props,Hands
+stranger	5351	Low-angle wide shot	Three figures tiered along the staircase	Low angle	Hard light	Night	Interior	Clock tower	Stairs,Blocking,Cast shadows
+stranger	5374	Low-angle wide shot	A ladder disappearing into a spiral of timber	Low angle	Practical light	Night	Interior	Clock tower	Ladder,Timbers,Geometry
+stranger	5397	High-angle medium close-up	Mary looking up between crossing beams	High angle	Hard light	Night	Interior	Clock tower	Face,Timbers,Eyeline
+stranger	5535	Extreme wide shot	The church tower rising above the crowd at night	Landscape	Hard light	Night	Exterior	Town square	Architecture,Negative space,Crowd
+stranger	5604	Close two-shot	Mary beside the grotesque clock figure	Profile two-shot	Hard light	Night	Exterior	Clock tower	Clockwork,Reaction,Profile
+hitch	2729	Extreme close-up	Myers's open eye in the dark	Single subject	Low-key lighting	Night	Exterior	Desert campsite	Eyes,Threat,Shadow	One side of the face vanishes, leaving the eye and brow to carry the threat.
+hitch	774	Medium three-shot	The driver, passenger, and gunman in the car	Layered framing	Hard light	Day	Interior	Car	Depth,Car,Hostages	The front seats split the frame, leaving Myers visible in the gap behind the two men.
+hitch	3189	High-angle wide shot	A lone figure beneath the cliff face	High angle	Hard light	Day	Exterior	Desert ravine	Scale,Rock formations,Isolation	The light ground makes the small figure legible against the towering rock walls.
+hitch	3603	Wide shot	Men gathered in a low-ceilinged room	Layered framing	Low-key lighting	Night	Interior	Roadside building	Doorway,Blocking,Practical light	The group is spread across foreground and background in a single practical-lit room.
+hitch	429	Close-up	A man's face lit inside the dark car	Single subject	Low-key lighting	Night	Interior	Car	Car,Face,Shadow	A small patch of light isolates the man's face in the cabin.
+hitch	981	Extreme wide shot	Clouds over the boulder field	Landscape	Hard light	Day	Exterior	Desert boulder field	Clouds,Landscape,Rock formations	Piled boulders descend toward the center and expose a strip of sky.
+hitch	107	Insert shot	A folded paper lying in roadside grass	Object detail	Low-key lighting	Night	Exterior	Roadside	Paper,Clue,Ground-level	The pale fold catches light against near-black ground.
+hitch	176	High-angle insert shot	A long shadow on the road	High angle	Hard light	Day	Exterior	Roadside	Shadow,Road,Graphic composition	One sharp diagonal runs across the frame and implies a figure beyond its edge.
+hitch	314	Medium close-up	The driver at the wheel under dashboard light	Single subject	Low-key lighting	Night	Interior	Car	Dashboard,Driving,Shadow	The steering wheel anchors the driver to a pool of light among dark windows.
+hitch	337	Wide shot	A dark car outside a brightly lit doorway	Layered framing	Low-key lighting	Night	Exterior	Roadside	Car,Doorway,Silhouette	A rectangular patch of architecture controls the silhouette of the car and the figure beside it.
+hitch	383	Extreme wide shot	Headlights rounding the dark road	Negative space	Low-key lighting	Night	Exterior	Desert road	Headlights,Car,Negative space	Twin headlights are the only hard points in an otherwise dark landscape.
+hitch	590	Profile close-up	Myers turning into a sliver of light	Profile	Low-key lighting	Night	Exterior	Roadside stop	Face,Edge light,Shadow	Side light separates the cheek and forehead from the surrounding black.
+hitch	613	Extreme wide shot	A distant pair of headlights under dawn clouds	Landscape	Backlight	Dawn	Exterior	Desert road	Headlights,Dawn,Scale	A trace of headlights gives scale to the ridge and strips of luminous cloud.
+hitch	682	High-angle wide shot	A dusty track cutting through desert brush	High angle	Hard light	Day	Exterior	Desert track	Road,Flat distance,Landscape	The track cuts a pale ribbon through the pattern of scrub.
+hitch	705	Medium close-up	Myers aiming from the back seat	Single subject	Hard light	Day	Interior	Car	Car,Prop,Direct gaze	Myers and the raised hand share the front plane, with terrain visible through the rear glass.
+hitch	728	Extreme wide shot	A car and people beside a small roadside structure	Landscape	Hard light	Day	Exterior	Desert roadside	Car,Scale,Blocking	The sparse buildings and standing figures give the mountain basin a sense of scale.
+hitch	797	Medium wide shot	A man at the driver's window	Frame within a frame	Hard light	Day	Exterior	Roadside	Car window,Blocking,Conversation	The driver's small rectangle of window faces the outside figure and his open silhouette.
+hitch	912	Wide shot	Three men meeting around the car among rocks	Group shot	Hard light	Day	Exterior	Desert boulder field	Car,Blocking,Rock formations	The car's dark foreground and staggered figures organize a bright jumble of rock.
+hitch	1027	Medium two-shot	Two men lined up in front of the car	Layered framing	Hard light	Day	Exterior	Desert boulder field	Depth,Car,Reaction	The men overlap on a diagonal, with the car roof closing off the background.
+hitch	1165	Profile close-up	Myers glancing sideways in the rear seat	Profile	Side light	Day	Interior	Car	Car,Face,Eyeline	Passing scenery stays soft behind the hard profile and the line of his gaze.
+hitch	1418	Wide shot	A car approaching a plaster building	Layered framing	Hard light	Day	Exterior	Village road	Car,Architecture,Road	The near wall and the turning drive establish a clear path into depth.
+hitch	1487	Wide shot	The counter and crowded shelves inside the village shop	Deep staging	Soft light	Day	Interior	Village shop	Shop,Set design,Blocking	The frame uses the counter and stocked shelves to give the conversation a visual foreground and background.
+hitch	1556	Medium two-shot	Myers at the shop counter beside a boy	Layered framing	Soft light	Day	Interior	Village shop	Height contrast,Shop,Props	The boy's upturned head and the standing figure set a strong difference in height.
+hitch	1832	Medium wide two-shot	Two men crouched by a small fire	Two shot	Practical light	Night	Exterior	Desert campsite	Campfire,Shadow,Blocking	The low flame lights the campsite from below, leaving the two bodies partially visible.
+hitch	2131	Insert shot	A finger pointing out the route on a map	Object detail	Soft light	Day	Interior	Office	Map,Hand,Route	The pointing hand supplies a clear focal point inside busy printed geography.
+hitch	2292	Wide shot	A fenced building with a car parked beyond	Layered framing	Hard light	Day	Exterior	Roadside compound	Fence,Architecture,Car	Fence, car and building sit in three clear planes across an unpeopled frame.
+hitch	2315	Extreme wide shot	Two vehicles in a basin of rock and sand	Landscape	Hard light	Day	Exterior	Desert basin	Negative space,Car,Scale	Vehicles occupy a tiny part of a broad, bright desert floor.
+hitch	2407	Point-of-view shot	A distant man seen through the windshield	Frame within a frame	Backlight	Day	Interior	Car	Windshield,POV,Negative space	Steering wheel and roof form a narrow frame for the figure ahead.
+hitch	2683	Close-up	A man looking out from his blanket	Single subject	Low-key lighting	Night	Exterior	Desert campsite	Face,Shadows,Reaction	A small patch of light defines the man's brow and mouth against soft dark cloth.
+hitch	2821	High-angle extreme wide shot	A car isolated in an open desert valley	High angle	Hard light	Day	Exterior	Desert valley	Scale,Car,Negative space	The angle leaves the car nearly lost among bright rock and brush.
+hitch	2867	Wide shot	Three men at a timber structure in the desert	Group shot	Hard light	Day	Exterior	Desert camp	Blocking,Timber,Rock formations	The cross-braced structure divides the men and connects the composition to the jagged ridge.
+hitch	3281	High-angle wide shot	A man low in the brush beside the car	High angle	Hard light	Day	Exterior	Desert brush	Car,Cover,Texture	Broken lines of brush mask the prone body while revealing the car along the edge.
+hitch	3304	Wide shot	Figures framed by pilings above shallow water	Frame within a frame	Backlight	Day	Exterior	Waterfront structure	Water,Silhouette,Pilings	Dark vertical pilings break the bright water into bays around the figures.
+hitch	3649	Medium close-up	A man leaning forward at the table	Single subject	Soft light	Night	Interior	Roadside building	Brick,Reaction,Hands	The sleeves and forearms form a bright triangle that leads back to the face.
+hitch	3718	Extreme wide shot	Two men crossing a rocky shoreline	Landscape	Hard light	Day	Exterior	Rocky shoreline	Scale,Walking,Rock formations	The small walking figures trace a path between the coarse boulders and the distant water.
+hitch	3787	Low-angle medium wide shot	A man perched on the rocks against the sky	Low angle	Hard light	Day	Exterior	Rocky shoreline	Isolation,Rock formations,Cap	The low angle removes the horizon and leaves a clean sky around the seated figure.
+hitch	4017	Wide shot	A lamp over the railing at the dark waterfront	Layered framing	Practical light	Night	Exterior	Waterfront	Lamp,Railings,Silhouette	The pool of light reveals the railing and a few steps while the rest of the dock recedes.
+charade	1441	Close-up	Reggie in a red coat and leopard-print hat	Single subject	Soft light	Day	Interior	Embassy office	Costume,Portrait,Color contrast		Red,Brown,Black
+charade	1556	Medium two-shot	Reggie and Peter walking past the green hedge	Two shot	Soft light	Day	Exterior	Paris park	Color contrast,Couple,Costume		Red,Green,Gray
+charade	6524	Extreme close-up	Reggie's eyes crossing a sliver of light	Single subject	Low-key lighting	Night	Interior	Theater backstage	Eyes,Shadow,Negative space		Black,Brown
+charade	6248	Medium close-up	Reggie in yellow against the dark colonnade	Single subject	Low-key lighting	Night	Exterior	Colonnade	Color contrast,Costume,Columns		Yellow,Blue,Black
+charade	314	Close-up	Reggie in sunglasses beside a snowy ski slope	Single subject	Hard light	Day	Exterior	Ski terrace	Costume,Snow,Sunglasses		Black,White,Blue
+charade	3304	Dutch-angle wide shot	Rooftop figures under giant blue neon lettering	Dutch angle	Practical light	Night	Exterior	Paris rooftop	Neon,Scale,Color contrast		Blue,White,Black
+charade	935	High-angle wide shot	A coffin ringed by curved steps and chairs	High angle	Soft light	Day	Interior	Funeral chapel	Geometry,Coffin,Negative space		Brown,Gray,Red
+charade	199	Extreme wide shot	A river winding through a snow-covered valley	Landscape	Soft light	Day	Exterior	Alpine valley	Mountain,Snow,Establishing shot		White,Blue,Gray
+charade	222	Insert shot	A gloved hand holding a water pistol above the table	Object detail	Hard light	Day	Exterior	Ski terrace	Hand,Prop,Shallow focus		Black,Gold,White
+charade	245	Low-angle wide shot	Yellow umbrellas above the ski terrace	Low angle	Hard light	Day	Exterior	Ski terrace	Color contrast,Diagonal,Scale		Yellow,Blue,White
+charade	337	Medium close-up	Peter against the snowy mountain skyline	Single subject	Hard light	Day	Exterior	Ski terrace	Face,Mountain,Negative space		Black,Blue,White
+charade	429	Wide shot	A vintage sedan moving past a stone facade	Landscape	Soft light	Day	Exterior	Paris street	Car,Architecture,Street		Green,Gray,Brown
+charade	498	Wide shot	Reggie alone amid the stripped apartment	Negative space	Soft light	Day	Interior	Paris apartment	Architecture,Costume,Isolation		Cream,Brown,Gray
+charade	521	Medium shot	Reggie standing in the open doorway	Frame within a frame	Soft light	Day	Interior	Paris apartment	Doorway,Costume,Color contrast		Cream,Green,Gold
+charade	567	Low-angle medium shot	The inspector standing over the covered body	Low angle	Soft light	Day	Interior	Mortuary	Costume,Depth,Reaction		Black,White,Gray
+charade	590	Insert shot	The red Swiss passport among personal papers	Object detail	Soft light	Day	Interior	Police office	Passport,Color accent,Documents		Red,Brown,Black
+charade	636	Wide shot	The inspector at his desk behind Reggie	Deep staging	Soft light	Day	Interior	Police office	Desk,Depth,Costume		Cream,Green,Brown
+charade	843	Close-up	A man's face in silhouette at the apartment door	Silhouette	Backlight	Night	Interior	Paris apartment	Head shape,Doorway,Shadow		Black,Gray,Gold
+charade	866	Extreme wide shot	Two figures by the fireplace in an empty room	Negative space	Low-key lighting	Night	Interior	Paris apartment	Architecture,Negative space,Blocking		Brown,Black,Cream
+charade	1096	Medium close two-shot	Two mourners reacting from the chapel seats	Two shot	Soft light	Day	Interior	Funeral chapel	Reaction,Costume,Expression		Black,Brown,Red
+charade	1142	Over-the-shoulder medium wide shot	Reggie in red facing two men through a doorway	Frame within a frame	Soft light	Day	Interior	Embassy office	Doorway,Costume,Blocking		Red,Black,Brown
+charade	1211	Medium close-up	An official adjusting his tie beside his mirror image	Reflection	Soft light	Day	Interior	Embassy office	Mirror,Costume,Hands		Black,Brown,Cream
+charade	1257	Medium wide shot	Reggie seated behind the crowded desk	Layered framing	Soft light	Day	Interior	Embassy office	Desk,Props,Color accent		Red,Brown,Black
+charade	1533	Rear wide shot	Reggie and Peter watching a puppet show in the park	Rear framing	Soft light	Day	Exterior	Paris park	Puppet stage,Crowd,Costume		Red,Green,Brown
+charade	1625	Wide shot	Performers silhouetted in a hazy nightclub	Silhouette	Backlight	Night	Interior	Nightclub	Atmosphere,Stage,Practical light		Blue,Black,Brown
+charade	1763	Close-up	Reggie laughing amid the crowded dance game	Layered framing	Practical light	Night	Interior	Nightclub	Expression,Crowd,Costume		Brown,Black,Pink
+charade	1832	Over-the-shoulder medium shot	Reggie against a green telephone under a warm lamp	Over the shoulder	Practical light	Night	Interior	Nightclub phone booth	Telephone,Color contrast,Practical light		Green,Amber,Black
+charade	1970	Wide shot	Two men inside the glass-and-metal lift	Frame within a frame	Low-key lighting	Night	Interior	Hotel lift	Lift,Metalwork,Depth		Brown,Black,Gray
+charade	2085	Close-up	Reggie peering around the lift frame	Frame within a frame	Low-key lighting	Night	Interior	Hotel landing	Reaction,Lift,Partial concealment		Brown,Black,Gold
+charade	2154	Low-angle wide shot	A dark facade with a single lit window	Low angle	Practical light	Night	Exterior	Hotel facade	Window,Negative space,Architecture		Black,Blue,Gray
+charade	2338	Medium two-shot	Reggie leaning into Peter beneath a wall light	Two shot	Practical light	Night	Interior	Hotel corridor	Cast shadow,Intimacy,Wall lamp		Black,Green,Gold
+charade	2545	Medium close-up	Reggie on the telephone beside twin wall lamps	Single subject	Practical light	Night	Interior	Hotel room	Telephone,Paired lights,Wallpaper		Black,Gold,Green
+charade	2637	Wide shot	A red taxi under a sign on a dark street	Landscape	Practical light	Night	Exterior	Paris street	Taxi,Street lamps,Color accent		Red,Blue,Black
+charade	2706	Close-up	The man cupping one cheek at the bistro	Single subject	Soft light	Night	Interior	Bistro	Face,Hand,Reaction		Brown,Green,Black
+charade	2752	Profile close two-shot	A man lighting Reggie's cigarette across the table	Profile two-shot	Practical light	Night	Interior	Bistro	Cigarette,Practical light,Intimacy		Brown,Green,Black
+charade	2913	Close-up	Reggie looking through lettered cafe glass	Frame within a frame	Soft light	Day	Exterior	Paris cafe	Glass,Signage,Headscarf		Cream,Brown,Gold
+charade	2936	Wide shot	A line of cafe tables along a Paris pavement	Deep staging	Soft light	Day	Exterior	Paris cafe	Leading lines,Chairs,Street		Cream,Brown,Gray
+charade	2982	High-angle wide shot	Reggie at the foot of the stairs in a store	High angle	Soft light	Day	Interior	Department store	Stairs,Merchandise,Scale		Cream,Green,Red
+charade	3097	Medium wide shot	Reggie appearing in a wood-paneled doorway	Frame within a frame	Soft light	Day	Interior	Hotel	Architecture,Doorway,Costume		Brown,Cream,Gray
+charade	3212	Low-angle wide two-shot	Two men divided by the stair railing	Low angle	Practical light	Night	Interior	Stairwell	Railings,Hard shadows,Tension		Gray,Green,Black
+charade	3258	Medium shot	Peter backed by a blue neon sign	Layered framing	Practical light	Night	Exterior	Paris rooftop	Neon,City lights,Costume		Blue,Black,White
+charade	3350	Low-angle medium shot	A man framed through a gap in the neon tubing	Frame within a frame	Practical light	Night	Exterior	Paris rooftop	Neon,Geometry,Partial concealment		Blue,Black,White
+charade	3557	Medium close-up	Reggie holding her forehead by the hotel mantel	Single subject	Practical light	Night	Interior	Hotel room	Hand,Reaction,Practical light		Cream,Brown,Green
+charade	3994	Wide shot	Four people and a tall mirror inside a crowded room	Layered framing	Practical light	Day	Interior	Hotel room	Mirror,Blocking,Depth		Brown,Green,Cream
+charade	4017	Insert shot	A polished metal hook in a red-lined case	Object detail	Hard light	Day	Interior	Hotel room	Prop,Reflection,Color contrast		Red,Silver,Black
+charade	4109	Medium wide shot	Reggie in red at the center of a meeting	Group shot	Soft light	Day	Interior	Meeting room	Costume,Blocking,Color accent		Red,Brown,White
+charade	4178	Wide shot	The couple at a toy carousel on the Seine	Layered framing	Soft light	Day	Exterior	Seine embankment	Carousel,Bridge,Color contrast		Red,Yellow,Gray
+charade	4247	Over-the-shoulder medium shot	Reggie in red and white opposite Peter by the river	Over the shoulder	Soft light	Day	Exterior	Seine embankment	Costume,Stonework,Color contrast		Red,White,Gray
+charade	4293	Rear medium shot	Reggie taking off her white hat before an oval mirror	Rear framing	Practical light	Day	Interior	Hotel room	Mirror,Costume,Wallpaper		Red,White,Green
+charade	4431	Over-the-shoulder medium wide shot	Peter in the closet framed by yellow curtains	Frame within a frame	Practical light	Day	Interior	Hotel room	Curtains,Costume,Color contrast		Yellow,Red,Green
+charade	4523	Wide two-shot	The couple dining on the boat below bridge lights	Two shot	Practical light	Night	Exterior	Seine dinner boat	Bridge,Table,City lights		Blue,Black,Amber
+charade	4707	Medium close-up	Reggie against blurred lights on the river	Single subject	Practical light	Night	Exterior	Seine dinner boat	City lights,Shallow focus,Reaction		Blue,Black,White
+charade	4799	Extreme wide shot	A riverboat outlined by small golden lights	Landscape	Practical light	Night	Exterior	Seine	Boat,Water reflection,Negative space		Blue,Gold,Black
+charade	4891	Wide shot	A dark staircase rising behind the hotel lift	Layered framing	Low-key lighting	Night	Interior	Hotel lobby	Stairs,Depth,Architecture		Black,Green,Brown
+charade	4983	Medium wide shot	A man on the telephone beside a curved green wall	Layered framing	Practical light	Night	Interior	Office	Telephone,Curved wall,Color contrast		Green,Brown,Black
+charade	5167	Wide shot	Officials seated on both sides of a long table	Deep staging	Soft light	Day	Interior	Conference room	Group blocking,Depth,Papers		Green,Brown,Cream
+charade	5328	Wide shot	Parisian street traffic crossing in front of a fountain	Landscape	Soft light	Day	Exterior	Paris square	Street,Fountain,Vehicles		Green,Gray,White
+charade	5374	Rear wide shot	Peter walking toward a crowded stamp market	Deep staging	Soft light	Day	Exterior	Stamp market	Crowd,Stalls,Depth		Cream,Green,Brown
+charade	5397	Insert shot	Rows of stamps arranged at a diagonal	Object detail	Soft light	Day	Exterior	Stamp market	Stamps,Color palette,Pattern		Pink,Blue,Cream
+charade	5443	Wide shot	Reggie in yellow crossing a park path	Single subject	Soft light	Day	Exterior	Paris park	Costume,Focal color,Depth		Yellow,Brown,Green
+charade	5627	Medium close-up	Reggie in mustard yellow against a red wall	Single subject	Soft light	Day	Interior	Stamp shop	Costume,Color contrast,Portrait		Yellow,Red,Brown
+charade	5834	Wide shot	Reggie glimpsed inside an ornate lift cage	Frame within a frame	Practical light	Night	Interior	Hotel lift	Ironwork,Costume,Geometry		Yellow,Brown,Gray
+charade	5926	Medium shot	Reggie beside her elongated shadow on the tiled wall	Offset framing	Hard light	Night	Interior	Metro station	Cast shadow,Costume,Negative space		Yellow,Gray,Black
+charade	5949	Wide shot	A Metro platform beyond an automatic gate	Layered framing	Practical light	Night	Interior	Metro station	Signage,Trains,Depth		Red,Green,Gray
+charade	6064	High-angle medium close-up	Reggie looking up from a cramped telephone booth	High angle	Practical light	Night	Interior	Metro station	Telephone,Hands,Costume		Yellow,Brown,Black
+charade	6156	Wide shot	Reggie climbing the stairs by a waiting train	Deep staging	Practical light	Night	Interior	Metro station	Stairs,Train,Perspective		Gray,Yellow,Red
+charade	6225	Over-the-shoulder wide shot	Reggie surrounded by dark columns across the square	Over the shoulder	Hard light	Night	Exterior	Colonnade	Columns,Distance,Negative space		Yellow,Gray,Black
+charade	6317	Close-up	A man partly hidden behind a blue-lit column	Frame within a frame	Low-key lighting	Night	Exterior	Colonnade	Columns,Partial concealment,Shadow		Blue,Black,Gray
+charade	6340	Extreme wide shot	A lone figure down the long line of columns	Deep staging	Hard light	Night	Exterior	Colonnade	Columns,Vanishing point,Negative space		Gray,Black,Blue
+charade	6363	High-angle wide shot	Red auditorium seats in an empty theater	High angle	Practical light	Night	Interior	Theater auditorium	Pattern,Theater,Red		Red,Brown,Black
+charade	6386	Dutch-angle wide shot	Stairs and rigging crossing a backstage wall	Dutch angle	Low-key lighting	Night	Interior	Theater backstage	Stairs,Rigging,Shadow		Blue,Brown,Black
+charade	6501	Medium shot	Peter in white beside the backstage equipment	Layered framing	Hard light	Night	Interior	Theater backstage	Cast shadow,Equipment,Costume		White,Gray,Black
+charade	6708	Over-the-shoulder medium shot	Reggie in navy and white at the office desk	Over the shoulder	Soft light	Day	Interior	Embassy office	Costume,Desk,Blocking		Navy,White,Brown
+living-dead	820	Close-up	Ben with two points of light behind him	Single subject	Low-key lighting	Night	Exterior	Farmhouse	Face,Backlights,Shadow
+living-dead	613	Close-up	Barbra looking back from the farmhouse door	Frame within a frame	Soft light	Dusk	Exterior	Farmhouse porch	Reaction,Door,Face
+living-dead	452	Dutch-angle wide shot	Barbra running below a flag on the cemetery hill	Dutch angle	Soft light	Day	Exterior	Cemetery	Horizon,Running,Flag
+living-dead	889	High-angle wide shot	Ben coming up the staircase toward camera	High angle	Hard light	Night	Interior	Farmhouse staircase	Stairs,Rail,Geometry
+living-dead	2867	Medium close-up	Ben looking back beside the barricaded window	Single subject	Hard light	Night	Interior	Farmhouse parlor	Barricade,Expression,Contrast
+living-dead	4201	Wide shot	A crowd closing in around the truck	Group shot	Hard light	Night	Exterior	Farmhouse yard	Crowd,Truck,Backlight
+living-dead	360	Low-angle medium shot	Johnny beneath cemetery branches	Low angle	Soft light	Day	Exterior	Cemetery	Glasses,Trees,Costume
+living-dead	38	Extreme wide shot	A lone car on a winding country road	Landscape	Soft light	Day	Exterior	Country road	Leading lines,Car,Trees
+living-dead	153	Medium two-shot	Barbra and Johnny seen through the front car window	Frame within a frame	Soft light	Day	Interior	Car	Window,Blocking,Conversation
+living-dead	245	Wide shot	Two people walking among the cemetery headstones	Deep staging	Soft light	Day	Exterior	Cemetery	Headstones,Cypress,Scale
+living-dead	291	Wide two-shot	Barbra and Johnny standing by a grave	Layered framing	Soft light	Day	Exterior	Cemetery	Grave,Tree,Blocking
+living-dead	521	Point-of-view shot	Headstones through the back window of the car	Frame within a frame	Backlight	Day	Interior	Car	Window,Headstones,Negative space
+living-dead	590	Extreme wide shot	A figure running across the farmhouse lawn	Landscape	Soft light	Dusk	Exterior	Farmhouse grounds	Scale,Trees,Running
+living-dead	636	Wide shot	Barbra paused in a bright doorway	Frame within a frame	Backlight	Dusk	Interior	Farmhouse living room	Doorway,Silhouette,Negative space
+living-dead	682	Wide shot	Barbra in silhouette beside the fireplace	Silhouette	Low-key lighting	Dusk	Interior	Farmhouse parlor	Fireplace,Practical light,Set design
+living-dead	797	High-angle close-up	Barbra's face shaded by loose hair	High angle	Low-key lighting	Night	Interior	Farmhouse	Hair,Face,Shadow
+living-dead	912	Wide shot	A figure seen through the farmhouse stair railing	Frame within a frame	Low-key lighting	Night	Interior	Farmhouse staircase	Stairs,Railings,Depth
+living-dead	1004	Low-angle close-up	A figure with a raised hand over the lens	Low angle	Hard light	Night	Exterior	Farmhouse porch	Hands,Threat,Perspective
+living-dead	1050	Wide shot	Barbra reclining in the dark front room	Deep staging	Low-key lighting	Night	Interior	Farmhouse entryway	Doorway,Negative space,Isolation
+living-dead	1142	Wide shot	Barbra alone in a narrow shaft of hall light	Negative space	Hard light	Night	Interior	Farmhouse hallway	Hands,Hard shadows,Isolation
+living-dead	1188	Close-up	A man in the yard against an out-of-focus figure	Layered framing	Low-key lighting	Night	Exterior	Farmhouse grounds	Shallow focus,Face,Depth
+living-dead	1257	Insert shot	Household objects piled in an open drawer	Object detail	Soft light	Night	Interior	Farmhouse kitchen	Drawer,Props,Texture
+living-dead	1349	Low-angle medium close-up	Barbra looking down past a dark foreground object	Low angle	Hard light	Night	Interior	Farmhouse parlor	Foreground,Reaction,Face
+living-dead	1510	Wide shot	Ben working at the dining table	Layered framing	Soft light	Night	Interior	Farmhouse dining room	Furniture,Depth,Blocking
+living-dead	1533	Medium shot	Barbra lifting pale fabric in the parlor	Single subject	Hard light	Night	Interior	Farmhouse parlor	Fabric,Light tone,Set design
+living-dead	1579	Wide shot	Ben seated low among supplies by the fireplace	Layered framing	Soft light	Night	Interior	Farmhouse parlor	Fireplace,Props,Blocking
+living-dead	1832	Close-up	Barbra lifting both hands to her face	Single subject	Hard light	Night	Interior	Farmhouse living room	Hands,Expression,Distress
+living-dead	1924	Profile medium close-up	Ben beside the radio set	Profile	Soft light	Night	Interior	Farmhouse parlor	Radio,Contour,Props
+living-dead	1970	Low-angle wide shot	Ben working amid diagonal planks	Low angle	Hard light	Night	Interior	Farmhouse front room	Planks,Geometry,Framing
+living-dead	2062	Low-angle medium wide shot	Ben raising a torch against the hallway wall	Low angle	Practical light	Night	Interior	Farmhouse hallway	Torch,Fire,Cast shadow
+living-dead	2085	Wide shot	Fire filling one edge of a dark yard	Negative space	Practical light	Night	Exterior	Farmhouse yard	Fire,Darkness,Contrast
+living-dead	2108	Wide shot	An empty room with doors and windows boarded over	Layered framing	Low-key lighting	Night	Interior	Farmhouse front room	Barricade,Door,Set design
+living-dead	2154	High-angle medium wide shot	Barbra slumped into the sofa	High angle	Hard light	Night	Interior	Farmhouse living room	Sofa,Horizontal,Stillness
+living-dead	2269	Close-up	Barbra in soft shadow against dark paneling	Single subject	Low-key lighting	Night	Interior	Farmhouse living room	Portrait,Reaction,Shallow focus
+living-dead	2384	Dutch-angle wide shot	A figure leaning over the slanted stair railing	Dutch angle	Low-key lighting	Night	Interior	Farmhouse staircase	Geometry,Stairs,Silhouette
+living-dead	2430	Insert shot	The circular dial on the vintage radio	Object detail	Hard light	Night	Interior	Farmhouse	Radio,Geometry,Prop
+living-dead	2660	Medium wide two-shot	A standing man gesturing beside a seated Barbra	Layered framing	Soft light	Night	Interior	Farmhouse living room	Blocking,Doorway,Height contrast
+living-dead	2775	Extreme wide shot	Distant figures collected at the edge of the yard	Landscape	Low-key lighting	Night	Exterior	Farmhouse yard	Crowd,Negative space,Scale
+living-dead	3028	Medium close-up	Helen by the cot in the cellar	Single subject	Soft light	Night	Interior	Farmhouse cellar	Cot,Concern,Blocking
+living-dead	3166	Wide shot	Two women tending the cot under open ceiling joists	Layered framing	Practical light	Night	Interior	Farmhouse cellar	Joists,Cot,Depth
+living-dead	3258	High-angle medium close-up	Barbra looking back over the sofa arm	High angle	Soft light	Night	Interior	Farmhouse living room	Reaction,Fabric,Shoulder
+living-dead	3350	Low-angle wide shot	The survivors gathered around the television	Layered framing	Practical light	Night	Interior	Farmhouse front room	Television,Group blocking,Depth
+living-dead	3373	Insert shot	A newsreader on a television perched on a chair	Frame within a frame	Practical light	Night	Interior	Farmhouse front room	Television,Broadcast,Chair
+living-dead	4132	Medium shot	A watcher seen through the farmhouse window	Frame within a frame	Practical light	Night	Exterior	Farmhouse facade	Window,Porch,Isolation
+living-dead	4385	Wide shot	Ben at the edge of the dark porch	Frame within a frame	Hard light	Night	Exterior	Farmhouse porch	Posts,Architecture,Depth
+living-dead	4546	Wide two-shot	A woman in the doorway behind a seated man	Layered framing	Hard light	Night	Interior	Farmhouse parlor	Doorway,Distance,Blocking
+living-dead	4615	Medium wide shot	Ben seated against the boarded window	Single subject	Hard light	Night	Interior	Farmhouse front room	Barricade,Diagonal,Rest
+living-dead	4845	Dutch-angle medium close-up	Ben turning away from the window	Dutch angle	Soft light	Night	Interior	Farmhouse living room	Tilt,Face,Reaction
+living-dead	4891	Low-angle wide shot	Smoke drifting under the farmhouse porch	Low angle	Low-key lighting	Night	Exterior	Farmhouse porch	Smoke,Railing,Atmosphere
+living-dead	4937	Low-angle wide shot	A woman bracing the dark boards against the door	Low angle	Hard light	Night	Interior	Farmhouse entryway	Hands,Barricade,Cast shadow
+living-dead	5305	Profile close-up	Ben lit beside the cellar doorframe	Profile	Low-key lighting	Night	Interior	Farmhouse cellar	Doorframe,Face,Negative space
+living-dead	5374	Wide shot	Bare branches crossing pale morning sky	Landscape	Backlight	Dawn	Exterior	Farmland	Branches,Sky,Silhouette
+living-dead	5420	Extreme wide shot	A helicopter and search line in an open field	Landscape	Soft light	Day	Exterior	Farmland	Helicopter,Horizon,Scale
+living-dead	5512	High-angle close-up	Ben looking up from the cellar floor	High angle	Hard light	Day	Interior	Farmhouse cellar	Face,Shadow,Reaction
+living-dead	5581	Wide shot	A search party advancing through the trees	Deep staging	Soft light	Day	Exterior	Farmhouse yard	Trees,Group blocking,Depth

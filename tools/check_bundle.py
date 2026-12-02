@@ -37,7 +37,7 @@ def main():
         subprocess.run([str(executable.resolve()), "--sync", "--data-dir", str(workspace)],
                        check=True, timeout=45, cwd=directory, env={**os.environ, "DIRECTOR_DATA_DIR": str(workspace)})
         shots = catalog.search({})["total"]
-        if not lease.is_file() or shots != 24 or any(source["enabled"] for source in catalog.source_status()["sources"]):
+        if not lease.is_file() or shots != result["shots"] or any(source["enabled"] for source in catalog.source_status()["sources"]):
             raise SystemExit("Frozen headless sync did not preserve the isolated disabled-source workspace")
         result["headless_sync"] = {"status": "ok", "shots": shots, "disabled_sources": len(sources)}
     output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

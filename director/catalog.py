@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import base64
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import errno
 import hashlib
 import html
@@ -21,6 +21,8 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
+from .film_collections import SOURCE_ID, featured, install_collections, refresh_editions
+
 SEED_DIR = Path(__file__).parent / "seeds"
 MAX_IMAGE = 16 * 1024 * 1024
 USER_AGENT = "Director/0.1 (+https://github.com/TheCrypDough/Director)"
@@ -35,6 +37,19 @@ def now():
 
 def clean(value, limit=4000):
     return html.unescape(re.sub(r"<[^>]*>", "", str(value or "")))[:limit].strip()
+
+
+def with_framing(shot):
+    """Expose a typed title while keeping the original, editable subject separate."""
+    subject = shot.get("title", "").strip()
+    framing = shot.get("shot_size", "").strip()
+    if framing:
+        prefix = framing + " · "
+        if subject.casefold().startswith(prefix.casefold()):
+            subject = subject[len(prefix):]
+        shot["title"] = framing if not subject or subject.casefold() == framing.casefold() else prefix + subject
+    shot["subject_title"] = subject
+    return shot
 
 
 def image_extension(data):
@@ -141,6 +156,7 @@ class Catalog:
                 CREATE TABLE IF NOT EXISTS shots (id TEXT PRIMARY KEY, digest TEXT UNIQUE,
                     origin TEXT UNIQUE, payload TEXT NOT NULL, media TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS film_packs (name TEXT PRIMARY KEY, digest TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS shot_origins (origin TEXT PRIMARY KEY, shot TEXT NOT NULL);
             """)
             for sid, category in (("commons-screenshots", "Film screenshots"), ("commons-stills", "Film stills")):
@@ -148,6 +164,9 @@ class Catalog:
                               category=category, enabled=True, interval_hours=6, cursor={},
                               next_run=0, failures=0, status="Ready", imported=0)
                 db.execute("INSERT OR IGNORE INTO sources VALUES (?,?)", (sid, json.dumps(source)))
+            editions = dict(id=SOURCE_ID, kind="editions", name="Director · Curated film frames", enabled=True,
+                            interval_hours=6, next_run=0, failures=0, status="Ready", imported=0)
+            db.execute("INSERT OR IGNORE INTO sources VALUES (?,?)", (SOURCE_ID, json.dumps(editions)))
         seed_manifest = SEED_DIR / "shots.json"
         if seed_manifest.exists():
             for shot in json.loads(seed_manifest.read_text(encoding="utf-8")):
@@ -155,6 +174,7 @@ class Catalog:
                 path = SEED_DIR / Path(filename).name
                 if path.is_file():
                     self._store(shot, path.read_bytes(), seed_path=path.name)
+        self.collection_errors = install_collections(self)
 
     @contextmanager
     def _db(self):
@@ -166,7 +186,7 @@ class Catalog:
         finally:
             db.close()
 
-    def _store(self, payload, data, seed_path=None, source=None):
+    def _store(self, payload, data, seed_path=None, source=None, *, collection=None, db=None, rollback=None):
         if not isinstance(payload, dict):
             raise ValueError("A shot must be a JSON object.")
         if len(data) > MAX_IMAGE:
@@ -174,12 +194,13 @@ class Catalog:
         extension = image_extension(data)
         digest = hashlib.sha256(data).hexdigest()
         origin = str(payload.get("origin") or payload.get("image_url") or "")[:2000] or None
-        with self._lock, self._db() as db:
-            # Serialize lookup + insert across Catalog instances/processes too.
-            db.execute("BEGIN IMMEDIATE")
+        with self._lock, (nullcontext(db) if db is not None else self._db()) as db:
+            # A complete collection shares one transaction across its frames.
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
             current = self._source_current(db, source) if source else None
             existing = db.execute("""
-                SELECT payload FROM shots WHERE id=COALESCE(
+                SELECT payload,digest FROM shots WHERE id=COALESCE(
                     (SELECT id FROM shots WHERE origin=?),
                     (SELECT shot FROM shot_origins WHERE origin=?),
                     (SELECT id FROM shots WHERE digest=?))
@@ -188,13 +209,19 @@ class Catalog:
                 shot = json.loads(existing[0])
                 if origin:
                     db.execute('INSERT OR IGNORE INTO shot_origins VALUES (?,?)', (origin, shot['id']))
-                return shot, False
+                if (not collection or shot.get("collection") != collection or shot.get("metadata_edited_at")
+                        or digest != existing[1]):
+                    return with_framing(shot), False
+                # A revised editorial entry keeps the same content-derived identity.
+                original_added = shot["added_at"]
             sid = "shot-" + digest[:20]
             shot = {key: clean(payload.get(key), 300) for key in FIELDS}
             for key in LIST_FIELDS:
                 values = payload.get(key, [])
                 if isinstance(values, str):
                     values = values.split(",")
+                if not isinstance(values, list):
+                    raise ValueError(key + " must be a list or comma-separated text.")
                 shot[key] = list(dict.fromkeys(clean(x, 80) for x in values if clean(x, 80)))[:40]
             shot.update(id=sid, title=clean(payload.get("title"), 300) or "Untitled still",
                         description=clean(payload.get("description")),
@@ -205,19 +232,40 @@ class Catalog:
                         attribution=clean(payload.get("attribution"), 2000),
                         added_at=now(), thumbnail_url="/media/" + sid,
                         image_url="/media/" + sid, metadata_origin=clean(payload.get("metadata_origin"), 300) or "User supplied",
-                        provenance_kind="licensed_source" if seed_path or source else "personal_import")
+                        provenance_kind="licensed_source" if seed_path or source or collection else "personal_import")
+            if collection:
+                rank = payload.get("featured_rank")
+                shot.update(collection=collection, featured_rank=rank if type(rank) is int and rank > 0 else 100000)
+                if existing:
+                    shot["added_at"] = original_added
+                if isinstance(payload.get("origin"), str):
+                    shot["frame_source"] = clean(payload["origin"], 2000)
+            shot["title"] = with_framing(dict(shot))["subject_title"]
             shot["original_provenance"] = {key: shot[key] for key in ("source_name", "source_url", "license", "license_url", "attribution", "metadata_origin")}
             media = "seed:" + seed_path if seed_path else sid + extension
-            if not seed_path:
+            if not seed_path and not existing:
                 # This filename is content-derived; no user supplied path reaches disk.
-                (self.media_dir / media).write_bytes(data)
+                destination = self.media_dir / media
+                if destination.exists():
+                    if destination.read_bytes() != data:
+                        raise ValueError("Existing media disagrees with its content hash.")
+                else:
+                    with destination.open("xb") as stream:
+                        if rollback is not None:
+                            rollback.callback(destination.unlink, missing_ok=True)
+                        stream.write(data)
+            if existing:
+                # A revision of the same image may update its editorial description.
+                shot["original_provenance"] = json.loads(existing[0]).get("original_provenance", shot["original_provenance"])
+                db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), sid))
+                return with_framing(shot), False
             db.execute("INSERT INTO shots VALUES (?,?,?,?,?)", (sid, digest, origin, json.dumps(shot), media))
             if origin:
                 db.execute('INSERT OR IGNORE INTO shot_origins VALUES (?,?)', (origin, sid))
             if current is not None:
                 current["imported"] = current.get("imported", 0) + 1
                 self._write_source(db, current)
-            return shot, True
+            return with_framing(shot), True
 
     def import_shot(self, payload: dict):
         encoded = payload.get("image_base64") or payload.get("data_url") or ""
@@ -235,7 +283,7 @@ class Catalog:
     def get(self, sid):
         with self._db() as db:
             row = db.execute("SELECT payload FROM shots WHERE id=?", (sid,)).fetchone()
-        return json.loads(row[0]) if row else None
+        return with_framing(json.loads(row[0])) if row else None
 
     def count(self):
         with self._db() as db:
@@ -251,6 +299,9 @@ class Catalog:
             if row is None:
                 raise KeyError("Shot not found.")
             shot = json.loads(row[0])
+            old_type = shot.get("shot_size", "")
+            old_title = payload.get("title", shot["title"])
+            subject = with_framing({"title": clean(old_title, 300), "shot_size": old_type})["subject_title"]
             # Older saved libraries predate provenance_kind. A retained source
             # identity makes those rows conservatively immutable as well.
             sourced = shot.get("provenance_kind") == "licensed_source" or ("provenance_kind" not in shot and bool(row[1]))
@@ -269,13 +320,12 @@ class Catalog:
                     if not isinstance(values, list):
                         raise ValueError(key + " must be an array or comma-separated text.")
                     shot[key] = list(dict.fromkeys(clean(v, 80) for v in values if clean(v, 80)))[:40]
-            if not shot.get("title"):
-                shot["title"] = "Untitled still"
+            shot["title"] = with_framing({"title": subject, "shot_size": shot.get("shot_size")})["subject_title"] or "Untitled still"
             shot.setdefault("original_provenance", {key: shot.get(key, "") for key in rights_fields})
             shot.setdefault("provenance_kind", "licensed_source" if sourced else "personal_import")
             shot["metadata_edited_at"] = now()
             db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), sid))
-            return shot
+            return with_framing(shot)
 
     def media_path(self, sid):
         with self._db() as db:
@@ -288,7 +338,7 @@ class Catalog:
 
     def search(self, params: dict):
         with self._db() as db:
-            all_shots = [json.loads(row[0]) for row in db.execute("SELECT payload FROM shots ORDER BY rowid DESC")]
+            all_shots = [with_framing(json.loads(row[0])) for row in db.execute("SELECT payload FROM shots ORDER BY rowid DESC")]
         q = str(params.get("q", "")).casefold().strip()
         stopwords = set("a an the and of with in on at to for from by is are some looking find me show shots shot still stills scene scenes cinematic film films frame frames image images".split())
         synonym_groups = (
@@ -350,8 +400,10 @@ class Catalog:
                     return False
             return True
         results = [shot for shot in all_shots if matches(shot)]
-        sort = params.get("sort", "relevance" if query_variants else "newest")
-        if sort == "relevance":
+        sort = params.get("sort", "relevance" if query_variants else "featured")
+        if sort == "featured":
+            results = featured(results)
+        elif sort == "relevance":
             results.sort(key=relevance, reverse=True)
         elif sort in ("title", "film", "year"):
             results.sort(key=lambda x: str(x.get(sort, "")).casefold())
@@ -380,7 +432,8 @@ class Catalog:
         probe = SyncLease(self.data_dir)
         syncing = self._sync_lock.locked() or not probe.acquire()
         probe.release()
-        return {"sources": self._sources(), "scheduler_running": bool(self._thread and self._thread.is_alive()),
+        return {"sources": self._sources(), "collection_errors": self.collection_errors,
+                "scheduler_running": bool(self._thread and self._thread.is_alive()),
                 "syncing": syncing, "privacy": "Only public source requests leave this computer. Personal stills stay local."}
 
     @staticmethod
@@ -401,8 +454,10 @@ class Catalog:
                 sid = clean(entry.get("id"), 100) or "feed-" + hashlib.sha256(str(entry.get("url", "")).encode()).hexdigest()[:12]
                 old = existing.get(sid, {})
                 kind = entry.get("kind", old.get("kind", "json"))
-                if kind not in ("json", "commons"):
-                    raise ValueError("Source kind must be json or commons.")
+                if kind == "editions" and sid != SOURCE_ID or sid == SOURCE_ID and kind != "editions":
+                    raise ValueError("The maintained film collection source has a fixed identity.")
+                if kind not in ("json", "commons", "editions"):
+                    raise ValueError("Unknown source kind.")
                 url = str(entry.get("url", old.get("url", ""))).strip()
                 if kind == "json":
                     https_address(url)
@@ -598,7 +653,10 @@ class Catalog:
                 stats = {"imported": 0, "pages": 0}
                 try:
                     try:
-                        self._refresh_source(source, stats)
+                        if source["kind"] == "editions":
+                            refresh_editions(self, source, stats)
+                        else:
+                            self._refresh_source(source, stats)
                         progress = dict(failures=0, status="Up to date", last_success=now(), last_error="",
                                         next_run=time.time() + source["interval_hours"] * 3600)
                     except SourceChanged:

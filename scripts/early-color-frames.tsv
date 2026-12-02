@@ -1,0 +1,71 @@
+# film key	source seconds	shot type	subject	composition	lighting	time of day	interior/exterior	location	tags[,tags]	optional description	colors[,colors]
+toll	429	Medium shot	Lotus Flower amid bright pink blossoms	Single subject	Hard light	Day	Exterior	Garden	Costume,Foliage,Color contrast		Green,Pink,Black
+toll	2614	Medium close-up	Lotus Flower in a red embroidered collar	Single subject	Soft light	Day	Exterior	Garden	Portrait,Costume,Embroidery		Red,Green,Black
+toll	1165	Close-up	Lotus Flower's face framed by a dark hat	Single subject	Low-key lighting	Day	Exterior	Garden	Portrait,Costume,Negative space		Pink,Green,Black
+toll	84	Extreme wide shot	A tiny figure on dark rocks against the pale sea	Landscape	Soft light	Day	Exterior	Rocky seashore	Scale,Horizon,Negative space		Green,Brown,Black
+toll	130	Wide shot	White surf breaking over black coastal rocks	Landscape	Soft light	Day	Exterior	Rocky seashore	Surf,Texture,Color contrast		Green,Pink,White
+toll	153	Extreme wide shot	Waves behind a group among the red rocks	Landscape	Hard light	Day	Exterior	Rocky seashore	Rocks,Scale,Blocking		Pink,Green,Black
+toll	176	Profile close-up	A watchful face under a rose-colored parasol	Profile	Hard light	Day	Exterior	Rocky seashore	Face,Parasol,Color contrast		Pink,Brown,Black
+toll	199	Wide shot	A group gathered around a figure on the rocky shore	Group shot	Hard light	Day	Exterior	Rocky seashore	Blocking,Sea,Costume		Green,Brown,Pink
+toll	245	High-angle wide shot	Figures at the foot of a pink rock face	High angle	Hard light	Day	Exterior	Rocky seashore	Rock,Scale,Texture		Pink,Green,Black
+toll	337	Extreme wide shot	A small garden bridge among blossoms and dark leaves	Landscape	Low-key lighting	Day	Exterior	Garden	Foliage,Color contrast,Negative space		Green,Pink,Black
+toll	360	Medium two-shot	A man beside Lotus Flower and her round mirror	Layered framing	Hard light	Day	Exterior	Garden	Mirror,Costume,Blocking		Green,Pink,Brown
+toll	475	Medium two-shot	Two women beside a green parasol and folding fan	Two shot	Hard light	Day	Exterior	Garden	Parasol,Fan,Costume		Green,Pink,Brown
+toll	567	Extreme wide shot	Lotus Flower framed by two bright fans of foliage	Negative space	Low-key lighting	Day	Exterior	Garden	Foliage,Scale,Negative space		Green,Pink,Black
+toll	636	Medium wide group shot	Three men in cream suits at a cafe table	Group shot	Hard light	Day	Exterior	Garden cafe	Costume,Table,Blocking		Cream,Green,Black
+toll	751	Medium wide three-shot	Two women framing Lotus Flower against the blossoms	Group shot	Hard light	Day	Exterior	Garden	Costume,Blocking,Foliage		Green,Pink,Brown
+toll	820	Medium wide shot	Lotus Flower carrying flowers beside the path	Single subject	Hard light	Day	Exterior	Garden	Hands,Foliage,Costume		Green,Pink,Black
+toll	889	Medium close-up	Allen looking down in a light suit against dark foliage	Single subject	Hard light	Day	Exterior	Garden	Costume,Portrait,Contrast		Cream,Green,Black
+toll	935	Wide shot	Allen walking beside the long shadow of a tree	Landscape	Hard light	Day	Exterior	Garden	Tree,Cast shadow,Blocking		Green,Cream,Black
+toll	1027	Wide shot	Lotus Flower framed under a flower-covered arbor	Frame within a frame	Hard light	Day	Exterior	Garden	Arbor,Flowers,Depth		Pink,Green,Cream
+toll	1119	Medium two-shot	Allen and Lotus Flower beside a garden lantern	Two shot	Hard light	Day	Exterior	Garden	Lantern,Costume,Intimacy		Green,Cream,Black
+toll	1257	Wide shot	Lotus Flower alone among silhouetted trees	Silhouette	Backlight	Day	Exterior	Garden	Trees,Scale,Negative space		Green,Black,Brown
+toll	1349	Low-angle medium wide shot	Lotus Flower seated on rocks beneath a pale green sky	Low angle	Hard light	Day	Exterior	Rocky seashore	Horizon,Negative space,Rock		Green,Brown,Black
+toll	1395	Wide shot	Distant figures gathered on a sunlit woodland path	Deep staging	Hard light	Day	Exterior	Woodland path	Dappled light,Scale,Blocking		Green,Brown,Cream
+toll	1487	Medium shot	Lotus Flower against the light near a garden gate	Silhouette	Backlight	Day	Exterior	Garden	Gate,Plants,Edge light		Green,Brown,Black
+toll	1533	Medium shot	Lotus Flower seated beside a stone lantern	Layered framing	Hard light	Day	Exterior	Garden	Lantern,Foliage,Portrait		Green,Pink,Cream
+toll	1579	Medium three-shot	Three women gathered with folding fans	Group shot	Hard light	Day	Exterior	Garden	Fans,Costume,Blocking		Green,Cream,Brown
+toll	1717	Medium shot	A child reaching up to the canopy of a swing	Frame within a frame	Hard light	Day	Exterior	Garden	Swing,Child,Hands		Green,Pink,Brown
+toll	1740	Extreme wide shot	Garden figures across a narrow strip of light	Landscape	Low-key lighting	Day	Exterior	Garden pond	Water,Scale,Negative space		Green,Cream,Black
+toll	1855	Close two-shot	Lotus Flower looking down at her child	Two shot	Soft light	Day	Exterior	Garden	Child,Reaction,Costume		Pink,Green,Black
+toll	1901	Medium two-shot	Lotus Flower and her child in front of a lattice	Layered framing	Soft light	Day	Exterior	Porch	Lattice,Costume,Child		Red,Green,Black
+toll	1947	Medium two-shot	Two figures facing each other in front of a patterned screen	Two shot	Hard light	Day	Exterior	Porch	Geometry,Blocking,Costume		Green,Brown,Black
+toll	1993	Wide shot	A room densely decorated in red around an empty chair	Symmetry	Low-key lighting	Day	Interior	Lotus Flower's home	Set design,Pattern,Color		Red,Green,Black
+toll	2016	Medium two-shot	A green and red robe held between two figures	Two shot	Low-key lighting	Day	Interior	Lotus Flower's home	Fabric,Costume,Hands		Green,Red,Black
+toll	2062	Medium wide group shot	A robe held up beneath a painted arch	Frame within a frame	Low-key lighting	Day	Interior	Lotus Flower's home	Costume,Architecture,Blocking		Pink,Green,Black
+toll	2154	Medium two-shot	Two visitors in pale clothes against bright leaves	Two shot	Hard light	Day	Exterior	Garden	Costume,Color contrast,Reaction		Green,Cream,Brown
+toll	2223	Medium shot	Allen alone at a table in mottled light	Single subject	Hard light	Day	Exterior	Garden	Dappled light,Table,Hands		Brown,Cream,Green
+toll	2269	Wide shot	Lotus Flower holding a red bouquet in an arched doorway	Frame within a frame	Hard light	Day	Exterior	Garden doorway	Arch,Bouquet,Costume		Red,Green,Black
+toll	2292	Medium two-shot	Lotus Flower with one hand against Allen's vest	Profile two-shot	Hard light	Day	Exterior	Garden	Hands,Color contrast,Costume		Red,Green,Brown
+toll	2476	Medium two-shot	A child and seated woman against a green wall	Two shot	Practical light	Day	Interior	Lotus Flower's home	Hands,Costume,Color contrast		Red,Green,Black
+toll	2545	Wide two-shot	Two women standing apart across a garden table	Layered framing	Hard light	Day	Exterior	Garden	Negative space,Prop,Costume		Green,Red,Brown
+toll	2591	Extreme wide shot	Three figures at a small garden table surrounded by trees	Landscape	Hard light	Day	Exterior	Garden	Scale,Foliage,Blocking		Green,Red,Black
+toll	2637	Medium close two-shot	Lotus Flower and her son beside a stone lantern	Layered framing	Soft light	Day	Exterior	Garden	Child,Costume,Expression		Red,Green,Cream
+toll	2844	Medium close two-shot	Lotus Flower holding a hand to her son's head	Two shot	Soft light	Day	Exterior	Garden	Hand,Child,Intimacy		Red,Green,Pink
+toll	2913	Medium wide shot	Two seated women reaching toward a child	Group shot	Soft light	Day	Exterior	Garden	Hands,Costume,Blocking		Cream,Green,Red
+toll	3051	Medium wide three-shot	The child held between the two women beneath a lantern	Group shot	Soft light	Day	Exterior	Garden	Lantern,Child,Blocking		Red,Cream,Green
+commandments	16	Extreme wide shot	An exodus procession winding across dunes	Landscape	Hard light	Day	Exterior	Desert dunes	Procession,Scale,Negative space		Pink,Green,Brown
+commandments	76	Low-angle medium wide shot	A rider beneath a sweeping pink canopy	Low angle	Hard light	Day	Exterior	Desert dunes	Canopy,Costume,Scale		Pink,Green,Brown
+commandments	32	Medium wide shot	A woman carrying supplies at the head of the procession	Layered framing	Hard light	Day	Exterior	Desert dunes	Costume,Procession,Depth		Pink,Brown,Green
+commandments	40	High-angle extreme wide shot	Cattle on a ridge above a long line of travelers	High angle	Hard light	Day	Exterior	Desert dunes	Animals,Depth,Scale		Pink,Green,Brown
+commandments	52	Wide shot	A herd moving past a line of travelers	Group shot	Hard light	Day	Exterior	Desert dunes	Animals,Procession,Blocking		Pink,Green,Brown
+commandments	64	Medium wide shot	A shield-bearer crossing the crowded road	Layered framing	Hard light	Day	Exterior	Desert dunes	Shield,Costume,Procession		Pink,Brown,Green
+commandments	72	Wide shot	Elevated riders behind a herd in the desert	Deep staging	Hard light	Day	Exterior	Desert dunes	Herd,Blocking,Procession		Pink,Green,Brown
+commandments	80	Medium wide shot	A woman in pink carrying a child ahead of the crowd	Layered framing	Hard light	Day	Exterior	Desert dunes	Child,Costume,Color contrast		Pink,White,Brown
+commandments	86	Wide shot	A seated traveler framed against donkeys and packs	Layered framing	Hard light	Day	Exterior	Desert dunes	Animals,Silhouette,Blocking		Pink,Green,Brown
+commandments	98	Wide shot	A child among the legs of pack animals	Layered framing	Hard light	Day	Exterior	Desert dunes	Child,Animals,Scale		Pink,Brown,Green
+commandments	104	Wide shot	Travelers and pack animals filling the desert path	Deep staging	Hard light	Day	Exterior	Desert dunes	Procession,Costume,Depth		Pink,Brown,Green
+phantom-ballet	196	Close-up	The Phantom in the skull mask and red hat	Single subject	Practical light	Night	Interior	Paris Opera staircase	Red Death,Mask,Costume		Red,Green,Black
+phantom-ballet	212	Extreme wide shot	The masquerade across the grand staircase and balconies	Symmetry	Practical light	Night	Interior	Paris Opera staircase	Architecture,Crowd,Scale		Green,Gold,Brown
+phantom-ballet	12	Extreme wide shot	A tiny ballet seen through the opera proscenium	Frame within a frame	Theatrical light	Night	Interior	Paris Opera stage	Stage,Scale,Performance		Green,Gold,Red
+phantom-ballet	36	Wide shot	Ballet dancers in rows beneath a green backdrop	Symmetry	Theatrical light	Night	Interior	Paris Opera stage	Dance,Choreography,Depth		Gold,Green,Pink
+phantom-ballet	72	Wide shot	A gown descending the stairs amid masked guests	Deep staging	Practical light	Night	Interior	Paris Opera staircase	Costume,Stairs,Blocking		Green,Gold,Brown
+phantom-ballet	88	Medium wide shot	Masked dancers crossing in front of the staircase	Layered framing	Practical light	Night	Interior	Paris Opera staircase	Costume,Dance,Movement		Gold,Green,Brown
+phantom-ballet	100	Medium shot	A masked dancer turning in a light-colored gown	Single subject	Practical light	Night	Interior	Paris Opera staircase	Mask,Costume,Movement		Green,Gold,Black
+phantom-ballet	112	Medium wide two-shot	A pale-gowned guest passing a figure in black	Layered framing	Practical light	Night	Interior	Paris Opera staircase	Costume contrast,Dance,Blocking		Gold,Black,Green
+phantom-ballet	124	Medium wide two-shot	A pair of masked guests by a curtained entrance	Frame within a frame	Practical light	Night	Interior	Paris Opera	Doorway,Mask,Costume		Gold,Black,Green
+phantom-ballet	152	High-angle wide shot	Crowds parting below the staircase	High angle	Practical light	Night	Interior	Paris Opera staircase	Stairs,Crowd,Geometry		Green,Gold,Black
+phantom-ballet	156	Medium shot	The Phantom in red beside the ballroom stairs	Single subject	Practical light	Night	Interior	Paris Opera staircase	Red Death,Costume,Color contrast		Red,Green,Black
+phantom-ballet	172	Extreme wide shot	The red-cloaked Phantom alone in the opening among guests	Negative space	Practical light	Night	Interior	Paris Opera staircase	Red Death,Crowd,Blocking		Red,Green,Black
+phantom-ballet	188	Wide shot	The Phantom looming over a fallen guest at the stairs	Layered framing	Practical light	Night	Interior	Paris Opera staircase	Red Death,Height contrast,Stairs		Red,Gold,Green
+phantom-ballet	204	Medium wide group shot	The Phantom amid guests in contrasting costumes	Group shot	Practical light	Night	Interior	Paris Opera staircase	Masks,Costume,Crowd		Red,Gold,Green

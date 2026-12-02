@@ -1,0 +1,116 @@
+# film key	source seconds	shot type	subject	composition	lighting	time of day	interior/exterior	location	tags[,tags]	optional description	colors[,colors]
+star-born	2844	Close-up	Esther at the makeup table among colored bottles	Single subject	Soft light	Day	Interior	Studio makeup room	Portrait,Makeup,Color contrast		Pink,Brown,Red
+star-born	590	High-angle wide shot	A film crew working beside a bright blue pool	High angle	Hard light	Day	Exterior	Studio backlot	Film crew,Pool,Color contrast		Blue,Cream,Pink
+star-born	3258	Extreme wide shot	A bright boxing ring surrounded by the dark audience	Negative space	Practical light	Night	Interior	Boxing arena	Ring,Spotlight,Scale		Cream,Black,Brown
+star-born	2453	Medium wide shot	Esther standing in a yellow hat on the set	Layered framing	Hard light	Day	Exterior	Studio set	Costume,Film set,Blocking		Yellow,Purple,Green
+star-born	2062	Close-up	Esther looking up with half her face in shadow	Single subject	Low-key lighting	Night	Interior	Car	Split light,Portrait,Negative space		Brown,Black,Purple
+star-born	659	Insert shot	A shoe hovering over an autograph and footprints in concrete	Object detail	Hard light	Day	Exterior	Hollywood theater forecourt	Feet,Autograph,Handprints		Yellow,Gray,Brown
+star-born	4086	Close-up	Esther smiling in a blue hat by the pool	Single subject	Soft light	Day	Exterior	Garden pool	Portrait,Costume,Shallow focus		Blue,Cream,Green
+star-born	5006	Over-the-shoulder close-up	Esther in a blue period gown and blond wig	Over the shoulder	Soft light	Day	Interior	Studio set	Period costume,Portrait,Color		Blue,Pink,Cream
+star-born	4822	Close-up	Esther at the microphone in an evening gown	Single subject	Soft light	Night	Interior	Banquet hall	Microphone,Costume,Portrait		Brown,Black,Cream
+star-born	6179	High-angle extreme wide shot	A crowd assembled below the church facade	High angle	Hard light	Day	Exterior	Church	Architecture,Crowd,Scale		Gray,Green,Black
+star-born	130	Wide shot	A family gathered in the warm parlor	Group shot	Practical light	Night	Interior	Blodgett farmhouse	Family,Blocking,Practical light		Brown,Amber,Black
+star-born	176	Medium wide shot	Esther seated in beige with two women behind her	Layered framing	Practical light	Night	Interior	Blodgett farmhouse	Depth,Family,Costume		Brown,Black,Amber
+star-born	222	Medium close-up	Esther in a brown sweater and red scarf	Single subject	Soft light	Night	Interior	Blodgett farmhouse	Portrait,Costume,Color accent		Red,Brown,Black
+star-born	314	Medium two-shot	Esther leaning toward her grandmother at the window	Two shot	Low-key lighting	Night	Interior	Blodgett farmhouse	Hands,Window,Depth		Brown,Cream,Black
+star-born	337	Medium close-up	Esther's grandmother beside the blue window light	Single subject	Side light	Night	Interior	Blodgett farmhouse	Portrait,Blue light,Costume		Blue,Brown,Black
+star-born	429	Close two-shot	Esther hugging her grandmother under warm light	Two shot	Soft light	Night	Interior	Blodgett farmhouse	Hug,Costume,Intimacy		Brown,Cream,Black
+star-born	475	Wide shot	A dark wagon beneath ice-blue branches	Silhouette	Backlight	Night	Exterior	Farmyard	Ice,Silhouette,Cold tones		Blue,Brown,Black
+star-born	613	Wide shot	The orange awning outside a film studio entrance	Landscape	Hard light	Day	Exterior	Hollywood street	Street,Awning,Color contrast		Orange,Cream,Gray
+star-born	636	Wide shot	Esther crossing the bright street with suitcases	Single subject	Hard light	Day	Exterior	Hollywood street	Suitcases,Costume,Architecture		Brown,Cream,Gray
+star-born	682	Wide two-shot	Esther and a clerk divided by a busy counter	Layered framing	Practical light	Day	Interior	Hotel lobby	Counter,Luggage,Depth		Brown,Blue,Cream
+star-born	751	Profile medium shot	Esther in a green dress backed by her own shadow	Profile	Hard light	Day	Interior	Casting office	Cast shadow,Profile,Costume		Green,Brown,Cream
+star-born	797	Rear medium shot	A clerk seen through the lobby opening	Frame within a frame	Practical light	Day	Interior	Office	Desk,Doorway,Costume		Brown,Gray,Black
+star-born	843	Wide shot	An amber lamp beside a shadow-filled room	Negative space	Practical light	Night	Interior	Hotel	Lamp,Negative space,Wallpaper		Amber,Brown,Black
+star-born	866	Wide two-shot	Esther and a seated man framed around the front desk	Layered framing	Practical light	Night	Interior	Hotel lobby	Desk,Stairs,Blocking		Brown,Amber,Black
+star-born	958	Over-the-shoulder close-up	Esther smiling into the light	Over the shoulder	Low-key lighting	Night	Interior	Hotel	Reaction,Portrait,Shallow focus		Brown,Green,Black
+star-born	1050	Insert shot	A handwritten notice lying on a magazine	Object detail	Soft light	Day	Interior	Hotel	Documents,Prop,Texture		Cream,Brown,Gray
+star-born	1211	Medium close two-shot	Esther and a companion in the dark theater audience	Layered framing	Low-key lighting	Night	Interior	Cinema auditorium	Audience,Reaction,Costume		Brown,Black,Blue
+star-born	1234	Low-angle medium close-up	A man looking back over the theater seat	Low angle	Low-key lighting	Night	Interior	Cinema auditorium	Audience,Greenish light,Costume		Black,Brown,Blue
+star-born	1372	Over-the-shoulder close-up	Esther looking down beside a soft wall lamp	Over the shoulder	Low-key lighting	Night	Interior	Hotel room	Reaction,Portrait,Practical light		Brown,Amber,Black
+star-born	1418	Wide shot	A server in shadow beyond a stone column	Layered framing	Practical light	Night	Interior	Party venue	Stonework,Depth,Service		Brown,Gray,Black
+star-born	1464	Medium shot	Esther balancing a serving tray above one shoulder	Single subject	Practical light	Night	Interior	Party venue	Tray,Blocking,Costume		Brown,Amber,Black
+star-born	1487	Wide shot	Tuxedoed men arranged along a curved staircase	Layered framing	Practical light	Night	Interior	Party venue	Stairs,Blocking,Geometry		Cream,Black,Brown
+star-born	1533	Medium shot	A tuxedo against a wall of icy glass blocks	Single subject	Soft light	Night	Interior	Party venue	Glass,Costume,Background pattern		Blue,Brown,Black
+star-born	1648	Wide shot	Party guests standing by a pool table	Deep staging	Practical light	Night	Interior	Party venue	Pool table,Geometry,Blocking		Green,Black,Brown
+star-born	1717	Wide two-shot	Two tuxedoed men flanking an open doorway	Frame within a frame	Practical light	Night	Interior	Party venue	Doorway,Costume,Depth		Green,Black,Gray
+star-born	1763	Over-the-shoulder medium close-up	Norman facing Esther against the party stairs	Over the shoulder	Soft light	Night	Interior	Party venue	Face,Eyeline,Costume		Brown,Black,Cream
+star-born	1832	Medium two-shot	Esther and Norman facing each other in the kitchen	Two shot	Soft light	Night	Interior	Party kitchen	Cookware,Blocking,Costume		Cream,Black,Gray
+star-born	1924	Wide three-shot	A gold dress at the edge of the white kitchen	Group shot	Soft light	Night	Interior	Party kitchen	Costume,Color contrast,Blocking		Gold,Cream,Black
+star-born	1947	Wide two-shot	Esther standing over Norman on the kitchen floor	Layered framing	Soft light	Night	Interior	Party kitchen	Height contrast,Blocking,White fixtures		Cream,Gray,Black
+star-born	1993	Wide two-shot	Esther at the door of a dark open-top car	Layered framing	Low-key lighting	Night	Exterior	Party entrance	Car,Edge light,Blocking		Brown,Black,Cream
+star-born	2108	Profile close-up	Norman emerging from darkness on one side of frame	Profile	Low-key lighting	Night	Interior	Car	Profile,Negative space,Half-light		Brown,Black,Blue
+star-born	2154	High-angle medium wide shot	Norman asleep under a blanket beside the clock	High angle	Practical light	Night	Interior	Norman's bedroom	Clock,Headboard,Costume		Purple,Brown,Amber
+star-born	2177	Extreme wide shot	A bed at the far end of a warm bedroom	Deep staging	Practical light	Night	Interior	Norman's bedroom	Furniture,Scale,Set design		Brown,Gold,Cream
+star-born	2246	Insert shot	A book and a clock on the bedside table	Object detail	Practical light	Night	Interior	Norman's bedroom	Book,Props,Texture		Brown,Blue,Cream
+star-born	2384	Medium close-up	Esther in a blue robe talking on the telephone	Single subject	Low-key lighting	Night	Interior	Hotel staircase	Telephone,Costume,Color contrast		Blue,Amber,Black
+star-born	2430	Insert shot	The film production call sheet in flat light	Object detail	Soft light	Day	Interior	Studio office	Call sheet,Paperwork,Typography		Cream,Gray,Black
+star-born	2499	Wide shot	Film crew and equipment grouped around the camera	Layered framing	Practical light	Day	Interior	Studio set	Film crew,Camera,Blocking		Brown,Gray,Black
+star-born	2522	Over-the-shoulder close-up	Esther smiling beneath the brim of a yellow hat	Over the shoulder	Soft light	Day	Exterior	Studio set	Portrait,Costume,Eyeline		Yellow,Brown,Black
+star-born	2545	Insert shot	A pen signing a studio document	Object detail	Soft light	Day	Interior	Studio office	Signature,Document,Hands		White,Blue,Brown
+star-born	2568	Wide two-shot	Esther and a studio executive across a desk	Layered framing	Soft light	Day	Interior	Studio office	Desk,Conversation,Depth		Brown,Blue,Cream
+star-born	2637	Wide two-shot	Two figures at a desk beside tall patterned curtains	Deep staging	Soft light	Day	Interior	Studio office	Curtains,Desk,Geometry		Purple,Brown,Black
+star-born	2729	Medium close-up	The executive in a sky-blue suit behind a desk lamp	Layered framing	Soft light	Day	Interior	Studio office	Desk lamp,Costume,Color contrast		Blue,Brown,Gray
+star-born	2752	Wide shot	A sound technician behind equipment in dim light	Layered framing	Practical light	Day	Interior	Studio sound booth	Equipment,Signal light,Framing		Blue,Black,Brown
+star-born	2775	Wide shot	A woman beside the rehearsal stairs and her mirror image	Layered framing	Practical light	Day	Interior	Studio rehearsal room	Mirror,Stairs,Blocking		Brown,Cream,Gray
+star-born	2821	Medium three-shot	Three makeup attendants gathered close together	Group shot	Soft light	Day	Interior	Studio makeup room	Makeup,Reaction,Group blocking		Pink,Brown,Cream
+star-born	2890	Wide two-shot	A man in a hat facing a woman in blue at the cafe	Two shot	Soft light	Day	Interior	Studio commissary	Table,Cup,Color contrast		Blue,Brown,Cream
+star-born	2913	Medium shot	Norman at a table in a checked jacket and fedora	Single subject	Soft light	Day	Interior	Studio commissary	Costume,Table,Hands		Brown,Blue,Cream
+star-born	2982	Medium two-shot	Esther leaning toward Norman across the lunch table	Two shot	Soft light	Day	Interior	Studio commissary	Table,Conversation,Costume		Gray,Blue,Brown
+star-born	3051	Insert shot	Clasped hands against a dark background	Object detail	Low-key lighting	Night	Interior	Cinema auditorium	Hands,Close detail,Negative space		Brown,Black,Purple
+star-born	3074	Extreme wide shot	A glowing movie screen floating in a dark auditorium	Frame within a frame	Practical light	Night	Interior	Cinema auditorium	Screen,Audience,Scale		Blue,Black,Cream
+star-born	3120	Medium close-up	A man in a brown hat looking above the crowd	Layered framing	Practical light	Night	Exterior	Cinema entrance	Costume,Crowd,Face		Brown,Black,Cream
+star-born	3189	Wide two-shot	Norman and Esther framed beside a dimly lit window	Layered framing	Low-key lighting	Night	Interior	House	Window,Costume,Depth		Green,Brown,Black
+star-born	3304	Close two-shot	Norman and Esther looking toward the boxing ring	Two shot	Low-key lighting	Night	Interior	Boxing arena	Reaction,Crowd,Costume		Brown,Black,Pink
+star-born	3373	Medium two-shot	Norman and Esther shoulder to shoulder in coats	Two shot	Soft light	Day	Interior	Studio office	Costume,Expression,Blocking		Brown,Gray,Cream
+star-born	3442	Wide two-shot	Norman and a studio executive framed across a large desk	Layered framing	Soft light	Day	Interior	Studio office	Desk,Costume,Blocking		Brown,Blue,Gray
+star-born	3511	Wide shot	Visitors seen beside a barred cell	Frame within a frame	Practical light	Day	Interior	Courthouse jail	Bars,Architecture,Blocking		Brown,Gray,Black
+star-born	3603	Wide shot	A party exiting a monumental stone doorway	Deep staging	Hard light	Day	Exterior	Courthouse entrance	Architecture,Columns,Scale		Brown,Gray,Black
+star-born	3649	Wide shot	A group gathered before the judge's raised bench	Layered framing	Practical light	Day	Interior	Courtroom	Desk,Blocking,Height contrast		Brown,Cream,Black
+star-born	3695	Extreme wide shot	A mountain view between dark trees and an empty foreground	Landscape	Hard light	Day	Exterior	Mountain campsite	Landscape,Negative space,Depth		Blue,Green,Brown
+star-born	3718	Medium wide shot	Esther cooking against the pale fabric of the trailer	Layered framing	Soft light	Day	Interior	Trailer	Cooking,Props,Window		White,Blue,Brown
+star-born	3741	Medium close-up	Norman isolated in the frame of the driver's window	Frame within a frame	Hard light	Day	Interior	Car	Car window,Portrait,Costume		Brown,Black,Gray
+star-born	3764	Medium close two-shot	Norman leaning close to seated Esther in the trailer	Layered framing	Soft light	Day	Interior	Trailer	Intimacy,Smile,Blocking		Gray,Blue,Brown
+star-born	3902	Wide two-shot	Two men tightly framed by the car windshield	Frame within a frame	Hard light	Day	Interior	Car	Windshield,Costume,Reactions		Brown,Cream,Black
+star-born	3948	Insert shot	A gossip column about Norman's career	Object detail	Soft light	Day	Interior	Newspaper	Newsprint,Typography,Portrait		Cream,Blue,Black
+star-born	3994	Medium two-shot	Esther and Norman standing close beside a garden table	Two shot	Hard light	Day	Exterior	Garden terrace	Costume,Intimacy,Foliage		White,Green,Brown
+star-born	4017	Wide shot	White swans across a shadowed garden pond	Landscape	Hard light	Day	Exterior	Garden pond	Reflection,Water,Negative space		Green,White,Brown
+star-born	4063	Wide shot	Poolside guests beneath a giant black umbrella	Layered framing	Hard light	Day	Exterior	Garden pool	Pool,Canopy,Blocking		Blue,Black,Cream
+star-born	4155	Wide two-shot	Norman speaking past a garden table between two columns	Frame within a frame	Soft light	Day	Exterior	Garden terrace	Conversation,Architecture,Depth		Green,Brown,Gray
+star-born	4247	Medium close-up	Norman holding a drink before the dark garden	Single subject	Soft light	Day	Exterior	Garden terrace	Drink,Hands,Shallow focus		Brown,Green,Black
+star-born	4270	Insert shot	A colorful studio invitation held up to read	Object detail	Soft light	Day	Interior	House	Invitation,Typography,Hands		Blue,Red,White
+star-born	4293	Insert shot	A letter slot filled with fan mail	Object detail	Soft light	Day	Interior	Studio mailroom	Paper,Typography,Prop		Cream,Brown,Gray
+star-born	4339	Medium close-up	Norman beside a warm lamp with the phone to his ear	Single subject	Practical light	Night	Interior	House	Telephone,Lampshade,Color contrast		Amber,Blue,Brown
+star-born	4362	Medium wide shot	A man taking a call under an emerald desk lamp	Layered framing	Practical light	Night	Interior	Office	Desk lamp,Telephone,Color accent		Green,Black,Brown
+star-born	4454	Medium shot	Esther reflected in her dressing-table mirror	Reflection	Practical light	Night	Interior	Dressing room	Mirror,Lamp,Costume		Blue,Amber,Brown
+star-born	4523	Close two-shot	Esther lifting her hand to Norman's cheek	Two shot	Soft light	Night	Interior	House	Intimacy,Hand,Portrait		Blue,Brown,Black
+star-born	4661	Wide two-shot	A seated Esther framed below a standing Norman	Layered framing	Practical light	Night	Interior	Living room	Height contrast,Furniture,Blocking		Blue,Brown,Amber
+star-born	4753	Wide shot	A tuxedo among tables arranged under the banquet lights	Layered framing	Practical light	Night	Interior	Banquet hall	Glassware,Crowd,Deep staging		Gold,Brown,Black
+star-born	4845	Extreme wide shot	A staircase between gathered guests at the banquet	Symmetry	Practical light	Night	Interior	Banquet hall	Stairs,Scale,Blocking		Blue,Brown,Black
+star-born	4937	Medium wide shot	Seated Esther surrounded by banquet guests	Layered framing	Practical light	Night	Interior	Banquet hall	Crowd,Costume,Height contrast		Blue,Brown,Black
+star-born	4960	Medium shot	Norman sinking into a chair beside the bedside lamp	Negative space	Low-key lighting	Night	Interior	Bedroom	Lamp,Costume,Shadows		Brown,Black,Blue
+star-born	5029	Medium wide two-shot	A blue period gown filling the light couch	Layered framing	Soft light	Day	Interior	Studio set	Costume contrast,Curtains,Blocking		Blue,Cream,Brown
+star-born	5236	Wide shot	Three men seated in a warm living room	Deep staging	Practical light	Night	Interior	Living room	Blocking,Practical light,Set design		Brown,White,Black
+star-born	5259	Wide shot	A man in white framed beside a window in darkness	Offset framing	Backlight	Day	Interior	Living room	Window,Costume,Negative space		Cream,Brown,Black
+star-born	5282	High-angle wide shot	Figures silhouetted under a diagonal wedge of blue light	High angle	Hard light	Night	Interior	Arena	Silhouette,Geometry,Blue light		Blue,Black
+star-born	5305	High-angle wide shot	A bar and its patrons viewed from above	High angle	Practical light	Night	Interior	Bar	Spatial layout,Stairs,Blocking		Brown,Cream,Black
+star-born	5374	Medium close-up	Norman turning in a blue suit and fedora	Single subject	Soft light	Night	Interior	Bar	Face,Costume,Portrait		Blue,Brown,Black
+star-born	5466	Rear wide shot	A crowd pressing toward a curtained stage	Deep staging	Practical light	Night	Interior	Banquet venue	Crowd,Curtains,Depth		Brown,Gold,Black
+star-born	5512	Medium two-shot	A man on the telephone beside Esther and a lit tree	Layered framing	Practical light	Night	Interior	Living room	Telephone,Practical light,Holiday		Amber,Green,Brown
+star-born	5604	Wide shot	A green desk lamp in a shadowed courtroom	Layered framing	Practical light	Day	Interior	Courtroom	Desk lamp,Blocking,Color accent		Green,Brown,Black
+star-born	5627	Medium shot	Norman with a white bandage against the dark benches	Single subject	Soft light	Day	Interior	Courtroom	Bandage,Costume,Negative space		White,Blue,Brown
+star-born	5788	Wide shot	Esther in a doorway beside the Christmas tree	Layered framing	Practical light	Night	Interior	Living room	Tree,Doorway,Color contrast		Green,Brown,Black
+star-born	5857	Medium close-up	Esther in a dark green velvet dress	Single subject	Soft light	Night	Interior	Living room	Portrait,Costume,Texture		Green,Brown,Black
+star-born	5880	Extreme wide shot	The living room framed through a series of archways	Deep staging	Practical light	Night	Interior	Living room	Archways,Depth,Set design		Gold,Green,Brown
+star-born	5949	High-angle medium close-up	Esther bowing her head amid flowers and cushions	High angle	Soft light	Night	Interior	Living room	Hands,Flowers,Reaction		Green,Cream,Brown
+star-born	6018	Medium close-up	Esther smiling up in the green dress	Single subject	Soft light	Night	Interior	Living room	Portrait,Reaction,Costume		Green,Brown,Cream
+star-born	6087	Medium wide shot	Esther standing between the open double doors	Frame within a frame	Practical light	Night	Interior	House entrance	Doors,Blocking,Costume		Green,Cream,Brown
+star-born	6110	Insert shot	A foot beside a long cast shadow	Object detail	Hard light	Day	Exterior	Outside the house	Feet,Shadow,Negative space		Brown,Black
+star-born	6225	Insert shot	A framed photograph on the tabletop	Object detail	Soft light	Day	Interior	House	Framed photograph,Prop,Memory		Brown,Blue,Cream
+star-born	6248	Medium close-up	Esther reading a letter under a dark hood	Single subject	Soft light	Day	Interior	House	Letter,Costume,Portrait		Brown,Black,Cream
+star-born	6340	Medium two-shot	Esther and her grandmother together on the couch	Layered framing	Soft light	Day	Interior	Living room	Costume,Intimacy,Blocking		Brown,Black,Cream
+star-born	6409	Wide two-shot	Esther in black across the room from her grandmother	Layered framing	Soft light	Day	Interior	Living room	Height contrast,Furniture,Blocking		Brown,Black,Pink
+star-born	6501	Extreme wide shot	The theater marquee lit above a packed street	Landscape	Practical light	Night	Exterior	Hollywood theater entrance	Marquee,Crowd,City lights		Brown,Gold,Black
+star-born	6524	Medium shot	Esther in a white evening wrap beside a dark window	Single subject	Soft light	Night	Interior	Car	Costume,Color contrast,Portrait		White,Brown,Black
+star-born	6570	Medium wide three-shot	Esther's grandmother flanked by two men at a microphone	Group shot	Practical light	Night	Exterior	Hollywood theater entrance	Microphone,Costume,Blocking		Brown,Black,Gray
+star-born	6616	Medium wide shot	Esther speaking into the microphone in white	Layered framing	Practical light	Night	Exterior	Hollywood theater entrance	Microphone,Costume,Portrait		White,Brown,Black

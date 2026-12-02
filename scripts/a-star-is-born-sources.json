@@ -1,0 +1,24 @@
+{
+  "star-born": {
+    "film": "A Star Is Born",
+    "year": "1937",
+    "director": "William A. Wellman",
+    "cinematographer": "W. Howard Greene",
+    "genre": "Drama",
+    "color": true,
+    "aspect_ratio": "1.33:1",
+    "edition": "1440 × 1080 archived Commons revision, transferred from a George Eastman Museum 35 mm nitrate Technicolor print",
+    "source_name": "Wikimedia Commons",
+    "source_url": "https://commons.wikimedia.org/wiki/File:A_Star_Is_Born_%281937%29.webm#filehistory",
+    "rights_url": "https://commons.wikimedia.org/wiki/File:A_Star_Is_Born_%281937%29.webm#Licensing",
+    "credit_source_url": "https://catalog.afi.com/Catalog/MovieDetails/5000",
+    "video_url": "https://upload.wikimedia.org/wikipedia/commons/archive/b/be/20251219173734%21A_Star_Is_Born_%281937%29.webm",
+    "local_filename": "star-born.webm",
+    "source_sha256": "6c089190f77beb5cc39e680871efe41aa0c483666c2e07111b33d0ff2dbe4468",
+    "rights_basis": "Commons identifies the 1937 Selznick film as U.S. public domain for nonrenewal.",
+    "territorial_note": "U.S. picture frames only. Commons flags possible copyright in territories without shorter-term treatment for U.S. works.",
+    "tags": [
+      "Three-color Technicolor"
+    ]
+  }
+}

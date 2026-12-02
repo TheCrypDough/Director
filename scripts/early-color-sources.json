@@ -1,0 +1,77 @@
+{
+  "toll": {
+    "film": "The Toll of the Sea",
+    "year": "1922",
+    "director": "Chester M. Franklin",
+    "cinematographer": "J. Arthur Ball",
+    "genre": "Melodrama",
+    "color": true,
+    "aspect_ratio": "1.33:1",
+    "edition": "640 × 480 NFPF-sourced transfer of the 35 mm two-color Technicolor print preserved by UCLA",
+    "source_name": "National Film Preservation Foundation via Wikimedia Commons",
+    "source_url": "https://commons.wikimedia.org/wiki/File:The_Toll_of_the_Sea_%281922%29.webm",
+    "rights_url": "https://commons.wikimedia.org/wiki/File:The_Toll_of_the_Sea_%281922%29.webm#Licensing",
+    "credit_source_url": "https://www.filmpreservation.org/preserved-films/screening-room/the-toll-of-the-sea-1922",
+    "video_url": "https://upload.wikimedia.org/wikipedia/commons/transcoded/5/5f/The_Toll_of_the_Sea_%281922%29.webm/The_Toll_of_the_Sea_%281922%29.webm.480p.vp9.webm",
+    "local_filename": "toll.webm",
+    "source_sha256": "d205154af8237c9e31418d90015d075a46f429f0b8342c3cb6db778bb10db700",
+    "rights_basis": "The 1922 U.S. film is out of copyright in its country of origin. The selects cover the original photography and exclude the 1985 sunset footage.",
+    "rights_scope": "United States (country of origin)",
+    "license": "Public domain (U.S. term expired)",
+    "territorial_note": "This applies to the original picture. Copyright terms in other jurisdictions may differ.",
+    "tags": [
+      "Two-color Technicolor",
+      "Silent film"
+    ]
+  },
+  "commandments": {
+    "film": "The Ten Commandments",
+    "year": "1923",
+    "director": "Cecil B. DeMille",
+    "cinematographer": "Bert Glennon, Peverel Marley, Archibald Stout, J. F. Westerberg",
+    "genre": "Epic",
+    "color": true,
+    "aspect_ratio": "1.33:1",
+    "edition": "1440 × 1080 Commons two-color Technicolor excerpt from the 1923 film",
+    "source_name": "Wikimedia Commons",
+    "source_url": "https://commons.wikimedia.org/wiki/File:The_Ten_Commandments_%281923%2C_technicolor_scene%29.webm",
+    "rights_url": "https://commons.wikimedia.org/wiki/File:The_Ten_Commandments_%281923%2C_technicolor_scene%29.webm#Licensing",
+    "credit_source_url": "https://catalog.afi.com/Film/12569-THE-TEN-COMMANDMENTS",
+    "video_url": "https://upload.wikimedia.org/wikipedia/commons/a/af/The_Ten_Commandments_%281923%2C_technicolor_scene%29.webm",
+    "local_filename": "commandments.webm",
+    "source_sha256": "2221fa3caf1528273e04aabe96dc8fc67b670d070a102f994174a02380748da7",
+    "rights_basis": "The 1923 U.S. film is out of copyright in its country of origin.",
+    "rights_scope": "United States (country of origin)",
+    "license": "Public domain (U.S. term expired)",
+    "territorial_note": "This applies to the original picture. Copyright terms in other jurisdictions may differ.",
+    "tags": [
+      "Two-color Technicolor",
+      "Silent film"
+    ]
+  },
+  "phantom-ballet": {
+    "film": "The Phantom of the Opera",
+    "year": "1925",
+    "director": "Rupert Julian",
+    "cinematographer": "Virgil E. Miller, Milton Bridenbecker, Charles Van Enger, Stephen S. Norton",
+    "genre": "Horror",
+    "color": true,
+    "aspect_ratio": "1.33:1",
+    "edition": "1440 × 1080 Eye Filmmuseum Technicolor archive fragment FLM7638",
+    "source_name": "Eye Filmmuseum via Wikimedia Commons",
+    "source_url": "https://commons.wikimedia.org/wiki/File:The_Phantom_of_the_Opera_%281925%29_Color_Ballet.webm",
+    "rights_url": "https://commons.wikimedia.org/wiki/File:The_Phantom_of_the_Opera_%281925%29_Color_Ballet.webm#Licensing",
+    "credit_source_url": "https://www.youtube.com/watch?v=M8HoMzh5jhY",
+    "video_url": "https://upload.wikimedia.org/wikipedia/commons/6/6b/The_Phantom_of_the_Opera_%281925%29_Color_Ballet.webm",
+    "local_filename": "phantom-ballet.webm",
+    "source_sha256": "d8e2c1090ad219c71855297aef0e87f89affbf90bce4442e162b1e327b4a1f70",
+    "rights_basis": "The 1925 U.S. film is out of copyright in its country of origin. This frame comes from the original picture material in the Eye fragment.",
+    "rights_scope": "United States (country of origin)",
+    "license": "Public domain (U.S. term expired)",
+    "territorial_note": "This applies to the original picture. Copyright terms in other jurisdictions may differ.",
+    "tags": [
+      "Two-color Technicolor",
+      "Silent film"
+    ]
+  }
+}

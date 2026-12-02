@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
+from . import __version__
 from .runtime import WorkspaceInUse, WorkspaceLock, default_data_dir
 from .catalog import Catalog
 from .chat import Conversations
@@ -153,7 +154,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(params, dict):
                 raise ValueError("Expected an object.")
         if path == "/api/session" and method == "GET":
-            return self.reply({"token": server.token, "version": "0.1.0"})
+            return self.reply({"token": server.token, "version": __version__})
         if path == "/api/shots" and method == "GET":
             return self.reply(server.catalog.search(params))
         if path == "/api/library-size" and method == "GET":

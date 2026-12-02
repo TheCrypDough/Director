@@ -85,6 +85,15 @@ async function detail(shot, ctx) {
       )}</dl><div class="chips">${(shot.tags || []).map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p><a download="${h(slug(shot.title))}" href="${h(shot.thumbnail_url)}">Download still</a>${clip ? `<form id="trim"><h3>Export clip</h3><div class="form-grid"><label>Start (seconds)<input type="number" name="start" min="0" value="0" step=".1"></label><label>Duration (seconds)<input type="number" name="duration" min=".1" max="30" value="3" step=".1"></label><label>Format<select name="format"><option>mp4</option><option>gif</option></select></label></div><button>Trim & export</button><output></output></form>` : ""}</div></div>`,
     true,
   );
+  const frameSource = safeLink(shot.frame_source);
+  if (frameSource && frameSource !== link) {
+    const original = document.createElement("a");
+    original.href = frameSource;
+    original.target = "_blank";
+    original.rel = "noreferrer";
+    original.textContent = "Original film or frame";
+    $(".credit", box).append(" · ", original);
+  }
   if (shot.colors?.length) {
     const palette = document.createElement("p");
     palette.className = "palette";
@@ -157,7 +166,7 @@ function editMetadata(shot, ctx) {
     `<form class="stack"><div class="form-grid">${Object.entries(fields)
       .map(
         ([k, n]) =>
-          `<label>${h(n)}<input name="${h(k)}" value="${h(Array.isArray(shot[k]) ? shot[k].join(", ") : shot[k] || "")}" ${k === "title" ? "required" : ""}></label>`,
+          `<label>${h(n)}<input name="${h(k)}" value="${h(k === "title" ? (shot.subject_title || shot.title) : Array.isArray(shot[k]) ? shot[k].join(", ") : shot[k] || "")}" ${k === "title" ? "required" : ""}></label>`,
       )
       .join(
         "",
@@ -209,7 +218,7 @@ async function mountLibrary(el, ctx) {
   const isFav = kind === "favorites";
   el.innerHTML = `<header class="page-head"><div><h1>${isFav ? "Favorites" : "Shot library"}</h1><p class="subhead">${isFav ? "References you’ve marked for another look." : "Find the frame for your next scene."}</p></div><button id="open-board">${icon("canvas")} Canvas</button></header>
   <form class="searchbar" role="search">${icon("search")}<input id="search" type="search" autocomplete="off" aria-label="Search shots" placeholder="Search light, subject, composition, or film…" value="${h(f.q || "")}"><button type="button" id="filters" aria-expanded="false">${icon("filter")} Filters</button></form>
-  <div class="filter-drawer" hidden></div><div class="query-chips chips"></div><div id="library-body" aria-live="polite"></div>`;
+  <div class="quick-filters"></div><div class="filter-drawer" hidden></div><div class="query-chips chips"></div><div id="library-body" aria-live="polite"></div>`;
   $("#open-board", el).onclick = () => {
     state.canvasOpen = !state.canvasOpen;
     ctx.sidebars();
@@ -281,6 +290,17 @@ async function mountLibrary(el, ctx) {
     const r = await api("/api/shots?" + new URLSearchParams(params));
     if (n !== request || !el.isConnected) return;
     facets = r.facets;
+    const quick = $(".quick-filters", el);
+    quick.innerHTML = [["film", "Film", "All films"], ["shot_size", "Shot type", "All shot types"]]
+      .map(([field, label, placeholder]) => `<label>${label}<select data-quick="${field}"><option value="">${placeholder}</option>${(facets[field] || []).map(({value}) => `<option value="${h(value)}" ${f[field] === value ? "selected" : ""}>${h(value)}</option>`).join("")}</select></label>`).join("");
+    $$("[data-quick]", quick).forEach(select => {
+      select.onchange = guard(async () => {
+        if (select.value) f[select.dataset.quick] = select.value;
+        else delete f[select.dataset.quick];
+        page = 1;
+        await load();
+      });
+    });
     knownSize = r.library_total;
     if (!filterBox.hidden) filterControls();
     $(".query-chips", el).innerHTML = Object.entries(f)
@@ -299,6 +319,7 @@ async function mountLibrary(el, ctx) {
         })),
     );
     body.innerHTML = `<div class="results-bar"><div class="result-name">${icon("grid")}<strong>Contact sheet</strong><span>${r.total} ${r.total === 1 ? "shot" : "shots"}</span></div><div class="row"><button class="quiet" id="multi">${selection ? "Done" : "Select"}</button><select id="sort" aria-label="Sort shots">${[
+      ["featured", "Featured frames"],
       ["relevance", "Relevance"],
       ["newest", "Recently added"],
       ["title", "Shot title"],
@@ -307,7 +328,7 @@ async function mountLibrary(el, ctx) {
     ]
       .map(
         ([v, k]) =>
-          `<option value="${v}" ${(f.sort || (!f.q ? "newest" : "relevance")) === v ? "selected" : ""}>${k}</option>`,
+          `<option value="${v}" ${(f.sort || (!f.q ? "featured" : "relevance")) === v ? "selected" : ""}>${k}</option>`,
       )
       .join(
         "",
@@ -425,7 +446,7 @@ async function mountLibrary(el, ctx) {
 function importShot(ctx) {
   const box = modal(
     "Import a shot",
-    `<form class="stack"><label>Reference image or clip<input name="file" type="file" accept="image/jpeg,image/png,image/webp,video/mp4" required></label><label>Shot title<input name="title" placeholder="Give the frame a name" required maxlength="180"></label><div class="form-grid"><label>Film or project<input name="film"></label><label>Credit<input name="attribution"></label></div><label>License or usage permission<input name="license" placeholder="Personal reference"></label><label>Tags<input name="tags" placeholder="Night, close-up, street"></label><label>Notes<textarea name="description" rows="2"></textarea></label><p class="muted">Images up to 16 MiB. MP4 clips up to 32 MiB.</p><button class="primary">Import into library</button><output></output></form>`,
+    `<form class="stack"><label>Reference image or clip<input name="file" type="file" accept="image/jpeg,image/png,image/webp,video/mp4" required></label><label>Shot title<input name="title" placeholder="Describe the subject or action" required maxlength="180"></label><div class="form-grid"><label>Shot type<input name="shot_size" list="shot-type-options" placeholder="Select or enter a shot type"><datalist id="shot-type-options">${["Extreme wide shot", "Wide shot", "Full shot", "Medium wide shot", "Medium shot", "Medium close-up", "Close-up", "Extreme close-up", "Insert shot", "Two shot", "Over-the-shoulder shot"].map(type => `<option value="${type}"></option>`).join("")}</datalist></label><label>Film or project<input name="film"></label><label>Credit<input name="attribution"></label></div><label>License or usage permission<input name="license" placeholder="Personal reference"></label><label>Tags<input name="tags" placeholder="Night, close-up, street"></label><label>Notes<textarea name="description" rows="2"></textarea></label><p class="muted">Images up to 16 MiB. MP4 clips up to 32 MiB.</p><button class="primary">Import into library</button><output></output></form>`,
   );
   const form = $("form", box);
   form.file.onchange = () => {
@@ -463,7 +484,7 @@ function importShot(ctx) {
 }
 async function mountSources(el, ctx) {
   const status = await ctx.api("/api/sources");
-  el.innerHTML = `<header class="page-head"><div><h1>Shot sources</h1><p class="subhead">New references arrive while Director is running.</p></div><button class="primary" id="sync">Refresh now</button></header><p role="status" id="sync-status">${status.scheduler_running ? "Automatic refresh is on." : "Background refresh is off for this session."}</p><div class="sources">${status.sources.map((s) => `<section class="source-row"><div><h2>${h(s.name)}</h2><p>${h(s.status)}${s.last_success ? " / " + h(new Date(s.last_success).toLocaleString()) : ""}</p>${s.last_error ? `<p>${h(s.last_error)}</p>` : ""}</div><label>Every <input type="number" min="1" max="720" aria-label="Refresh interval in hours" value="${h(s.interval_hours)}" data-interval="${h(s.id)}"> hours</label><label><input type="checkbox" data-feed="${h(s.id)}" ${s.enabled ? "checked" : ""}> Enabled</label></section>`).join("")}</div><form id="add-feed" class="stack"><h2>Add a shot feed</h2><label>Name<input name="name" required></label><label>Public HTTPS JSON feed<input name="url" type="url" required placeholder="https://…"></label><button>Add feed</button></form>`;
+  el.innerHTML = `<header class="page-head"><div><h1>Shot sources</h1><p class="subhead">New references arrive while Director is running.</p></div><button class="primary" id="sync">Refresh now</button></header><p role="status" id="sync-status">${status.scheduler_running ? "Automatic refresh is on." : "Background refresh is off for this session."}</p>${(status.collection_errors || []).map(message => `<p role="alert">Film collection: ${h(message)}</p>`).join("")}<div class="sources">${status.sources.map((s) => `<section class="source-row"><div><h2>${h(s.name)}</h2><p>${h(s.status)}${s.last_success ? " / " + h(new Date(s.last_success).toLocaleString()) : ""}</p>${s.last_error ? `<p>${h(s.last_error)}</p>` : ""}</div><label>Every <input type="number" min="1" max="720" aria-label="Refresh interval in hours" value="${h(s.interval_hours)}" data-interval="${h(s.id)}"> hours</label><label><input type="checkbox" data-feed="${h(s.id)}" ${s.enabled ? "checked" : ""}> Enabled</label></section>`).join("")}</div><form id="add-feed" class="stack"><h2>Add a shot feed</h2><label>Name<input name="name" required></label><label>Public HTTPS JSON feed<input name="url" type="url" required placeholder="https://…"></label><button>Add feed</button></form>`;
   $("#sync", el).onclick = guard(async (e) => {
     e.currentTarget.disabled = true;
     $("#sync-status", el).textContent = "Checking sources…";

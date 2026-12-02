@@ -1,0 +1,475 @@
+{
+  "captured_utc": "2026-12-02T13:46:20.692Z",
+  "library_total": 802,
+  "page_size": 24,
+  "application_route": "#library",
+  "viewport": [
+    1680,
+    1284
+  ],
+  "rea_version": "7.0.0",
+  "operation": "inspect_web_page",
+  "evidence_id": "ev_59e19b05be917ce4854d8f1fbe9a0ba20e6e59e5148c073ac2a52e9bb8906151",
+  "raw_evidence_sha256": "ca26a109d5e3899bb2191bb19e3416ce26a728614eb62d01bfd084423fb4eb6f",
+  "dom_nodes": 820,
+  "matched_rea_image_elements": 24,
+  "note": "REA observed the library image elements. Chromium measured rendered sizes and hashed the locally served bytes. Publisher-original JPEG matches are identified using the separate Registry evidence; all other listed frames were independently chosen from the films.",
+  "shots": [
+    {
+      "id": "shot-33902563a2dc5641203c",
+      "title": "Close-up · Esther at the makeup table among colored bottles",
+      "original_pixels": [
+        1440,
+        1080
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 113532,
+      "sha256": "33902563a2dc5641203cbc1878ca7d858d6ed286d5f596c7950c89b39402bdfe",
+      "media_path": "/media/shot-33902563a2dc5641203c",
+      "film": "A Star Is Born",
+      "shot_size": "Close-up",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/archive/b/be/20251219173734%21A_Star_Is_Born_%281937%29.webm#t=2844"
+    },
+    {
+      "id": "shot-ba935382d59f15962d57",
+      "title": "Close-up · A bar of light across Al's eyes under his hat",
+      "original_pixels": [
+        1480,
+        1080
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 55165,
+      "sha256": "ba935382d59f15962d575eb707998a5cd251b6540761febc076270150c2f75c3",
+      "media_path": "/media/shot-ba935382d59f15962d57",
+      "film": "Detour",
+      "shot_size": "Close-up",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/transcoded/b/b7/Detour_%281945%29_by_Edgar_G._Ulmer.webm/Detour_%281945%29_by_Edgar_G._Ulmer.webm.1080p.vp9.webm#t=245"
+    },
+    {
+      "id": "shot-255d5d458e7f2f0a4ce0",
+      "title": "Medium two-shot · Walter and Hildy shoulder to shoulder by the desk",
+      "original_pixels": [
+        968,
+        720
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 101965,
+      "sha256": "255d5d458e7f2f0a4ce0f32f38bf6b84c1430b6b6a5513b66530407a4e57411b",
+      "media_path": "/media/shot-255d5d458e7f2f0a4ce0",
+      "film": "His Girl Friday",
+      "shot_size": "Medium two-shot",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/1/15/His_Girl_Friday.webm#t=360"
+    },
+    {
+      "id": "shot-6d3b38c8fb516faaf612",
+      "title": "Close-up · Ben with two points of light behind him",
+      "original_pixels": [
+        1440,
+        1080
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 64313,
+      "sha256": "6d3b38c8fb516faaf612ff39e067b1af1f508df7479ddfdaea107b9e744c5252",
+      "media_path": "/media/shot-6d3b38c8fb516faaf612",
+      "film": "Night of the Living Dead",
+      "shot_size": "Close-up",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/transcoded/2/24/Night_of_the_Living_Dead_%281968%29.webm/Night_of_the_Living_Dead_%281968%29.webm.1080p.vp9.webm#t=820"
+    },
+    {
+      "id": "shot-3c5a5aaf4c5918ded694",
+      "title": "Wide shot · The Count's shadow climbs the stairs",
+      "original_pixels": [
+        640,
+        480
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 27790,
+      "sha256": "3c5a5aaf4c5918ded6943ef7475fecb9843fcddea2e6d0b9a66351ec05055543",
+      "media_path": "/media/shot-3c5a5aaf4c5918ded694",
+      "film": "Nosferatu",
+      "shot_size": "Wide shot",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/0/02/Nosferatu_%281922%2C_English_titles_1947%29.webm#t=4786"
+    },
+    {
+      "id": "shot-b189a22427ff0f11a6d2",
+      "title": "Close-up · Reggie in a red coat and leopard-print hat",
+      "original_pixels": [
+        1920,
+        1038
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 108294,
+      "sha256": "b189a22427ff0f11a6d23900f1e115f9de4223bdd48e697968263a5924d81200",
+      "media_path": "/media/shot-b189a22427ff0f11a6d2",
+      "film": "Charade",
+      "shot_size": "Close-up",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/transcoded/e/ef/Charade_%28Stanley_Donen%2C_1963%29.webm/Charade_%28Stanley_Donen%2C_1963%29.webm.1080p.vp9.webm#t=1441"
+    },
+    {
+      "id": "shot-26422c91f46724cf9a20",
+      "title": "Wide shot · The Boy dangles from the clock hand",
+      "original_pixels": [
+        986,
+        720
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 114362,
+      "sha256": "26422c91f46724cf9a201e83c313e068587437d18fd49aef4a90e6c4f66eddc9",
+      "media_path": "/media/shot-26422c91f46724cf9a20",
+      "film": "Safety Last!",
+      "shot_size": "Wide shot",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/d/d0/Safety_Last_%281923%29.webm#t=3820"
+    },
+    {
+      "id": "shot-c6ba80b0e065c652992c",
+      "title": "Extreme wide shot · Keaton steps into the projected picture",
+      "original_pixels": [
+        1440,
+        1080
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 140423,
+      "sha256": "c6ba80b0e065c652992cbe0506e28fb56f58dcdfaae50ad0aae4e695e0b38cc4",
+      "media_path": "/media/shot-c6ba80b0e065c652992c",
+      "film": "Sherlock Jr.",
+      "shot_size": "Extreme wide shot",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/9/95/Sherlock_Jr._%281924%29.webm#t=1168"
+    },
+    {
+      "id": "shot-2001730a014d393ee2f8",
+      "title": "Wide shot · The house front falls toward Willie",
+      "original_pixels": [
+        1426,
+        1080
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 156010,
+      "sha256": "2001730a014d393ee2f8c1a4a8da49f91dc1e8bffac66ab359832e636b69cbf3",
+      "media_path": "/media/shot-2001730a014d393ee2f8",
+      "film": "Steamboat Bill, Jr.",
+      "shot_size": "Wide shot",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/transcoded/9/92/Steamboat_Bill_Jr._%281928%29_by_Charles_Riesner.webm/Steamboat_Bill_Jr._%281928%29_by_Charles_Riesner.webm.1080p.vp9.webm#t=3542.625"
+    },
+    {
+      "id": "shot-7bcdae241d25e3ca71b8",
+      "title": "Close-up · The Phantom in the skull mask and red hat",
+      "original_pixels": [
+        1440,
+        1080
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 59681,
+      "sha256": "7bcdae241d25e3ca71b88df3be9cfe4b818e85292925dff1dc15f0f3610e897b",
+      "media_path": "/media/shot-7bcdae241d25e3ca71b8",
+      "film": "The Phantom of the Opera",
+      "shot_size": "Close-up",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/6/6b/The_Phantom_of_the_Opera_%281925%29_Color_Ballet.webm#t=196"
+    },
+    {
+      "id": "shot-a672129ca78a050ce328",
+      "title": "Extreme wide shot · The locomotive drops through the collapsing bridge",
+      "original_pixels": [
+        640,
+        480
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 43935,
+      "sha256": "a672129ca78a050ce328aef4db68e5270e58871bfe12e7172c50167c41703ed8",
+      "media_path": "/media/shot-a672129ca78a050ce328",
+      "film": "The General",
+      "shot_size": "Extreme wide shot",
+      "provenance": "Director-selected film frame",
+      "source": "https://archive.org/download/The_General_Buster_Keaton/The_General.mp4#t=4104"
+    },
+    {
+      "id": "shot-377e2361fcdbad98f327",
+      "title": "Extreme close-up · Myers's open eye in the dark",
+      "original_pixels": [
+        1504,
+        1080
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 106700,
+      "sha256": "377e2361fcdbad98f3279d0cffa09e55b85723c6478997f4f48b59e32daffa64",
+      "media_path": "/media/shot-377e2361fcdbad98f327",
+      "film": "The Hitch-Hiker",
+      "shot_size": "Extreme close-up",
+      "provenance": "Director-selected film frame",
+      "source": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00047382/00047382.mp4#t=2729"
+    },
+    {
+      "id": "shot-95c63808893786d2f2c2",
+      "title": "Medium close-up · The Tramp catches the Kid in an embrace",
+      "original_pixels": [
+        1440,
+        1080
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 195507,
+      "sha256": "95c63808893786d2f2c2320da0a6b9d9e21ac401883f8cef8232e89e3de0a56d",
+      "media_path": "/media/shot-95c63808893786d2f2c2",
+      "film": "The Kid",
+      "shot_size": "Medium close-up",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/transcoded/e/ea/The_Kid_%281921%29.webm/The_Kid_%281921%29.webm.1080p.vp9.webm#t=3193"
+    },
+    {
+      "id": "shot-e43fe4b926b2726298dc",
+      "title": "Extreme wide shot · An exodus procession winding across dunes",
+      "original_pixels": [
+        1440,
+        1080
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 98536,
+      "sha256": "e43fe4b926b2726298dcf8bc05ebc8ce3a9c84932fc6f25e16ab104d34f6c1cb",
+      "media_path": "/media/shot-e43fe4b926b2726298dc",
+      "film": "The Ten Commandments",
+      "shot_size": "Extreme wide shot",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/a/af/The_Ten_Commandments_%281923%2C_technicolor_scene%29.webm#t=16"
+    },
+    {
+      "id": "shot-5f8dc823e420b210d6ff",
+      "title": "Extreme close-up · Two silhouetted faces about to meet",
+      "original_pixels": [
+        958,
+        720
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 12174,
+      "sha256": "5f8dc823e420b210d6ff79c5d681875a12d4f3c61e61dad617754de167f47bde",
+      "media_path": "/media/shot-5f8dc823e420b210d6ff",
+      "film": "The Stranger",
+      "shot_size": "Extreme close-up",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/transcoded/9/94/The_Stranger_%281946%29_by_Orson_Welles.webm/The_Stranger_%281946%29_by_Orson_Welles.webm.720p.vp9.webm#t=2913"
+    },
+    {
+      "id": "shot-e928bb15dfa60fc458b1",
+      "title": "Medium close-up · The outlaw aims at the audience",
+      "original_pixels": [
+        1920,
+        1080
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 50806,
+      "sha256": "e928bb15dfa60fc458b1a682cb7caf701fa1a0e5abca3fe007968769c11eca7c",
+      "media_path": "/media/shot-e928bb15dfa60fc458b1",
+      "film": "The Great Train Robbery",
+      "shot_size": "Medium close-up",
+      "provenance": "Library of Congress publisher JPEG",
+      "source": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00000765/00000765.jpg"
+    },
+    {
+      "id": "shot-6d17bb296950c3df4534",
+      "title": "Wide shot · An outstretched hand across the room",
+      "original_pixels": [
+        1920,
+        1080
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 85165,
+      "sha256": "6d17bb296950c3df4534d04f19155891b91257611f06a6d3438536307e7759d9",
+      "media_path": "/media/shot-6d17bb296950c3df4534",
+      "film": "St. Louis Blues",
+      "shot_size": "Wide shot",
+      "provenance": "Library of Congress publisher JPEG",
+      "source": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00063365/00063365.jpg"
+    },
+    {
+      "id": "shot-b3f1a0d100229974c702",
+      "title": "Medium shot · Lotus Flower amid bright pink blossoms",
+      "original_pixels": [
+        640,
+        480
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 45543,
+      "sha256": "b3f1a0d100229974c7022733a0e8b3e0a1ea52e98815c8e9ecd4acd74a23a53d",
+      "media_path": "/media/shot-b3f1a0d100229974c702",
+      "film": "The Toll of the Sea",
+      "shot_size": "Medium shot",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/transcoded/5/5f/The_Toll_of_the_Sea_%281922%29.webm/The_Toll_of_the_Sea_%281922%29.webm.480p.vp9.webm#t=429"
+    },
+    {
+      "id": "shot-12a77802b6c7e3b3d9be",
+      "title": "Medium close-up · Sinatra addresses the group",
+      "original_pixels": [
+        720,
+        480
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 22410,
+      "sha256": "12a77802b6c7e3b3d9beb235fc58b30c097dc50e9163526c19a78c3047d58962",
+      "media_path": "/media/shot-12a77802b6c7e3b3d9be",
+      "film": "The House I Live In",
+      "shot_size": "Medium close-up",
+      "provenance": "Library of Congress publisher JPEG",
+      "source": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00009167/00009167.jpg"
+    },
+    {
+      "id": "shot-451900abb84c5c52aecb",
+      "title": "Medium close-up · Roy Rogers at the microphone",
+      "original_pixels": [
+        1920,
+        1080
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 62771,
+      "sha256": "451900abb84c5c52aecb634d2734e69dfa7c07c52d01b32570254ac0d53e455c",
+      "media_path": "/media/shot-451900abb84c5c52aecb",
+      "film": "Under Western Stars",
+      "shot_size": "Medium close-up",
+      "provenance": "Library of Congress publisher JPEG",
+      "source": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/02023537/02023537.jpg"
+    },
+    {
+      "id": "shot-ed8036a6a34c3bb8bd42",
+      "title": "Medium close-up · Irwin and Rice lean together",
+      "original_pixels": [
+        1920,
+        1080
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 41436,
+      "sha256": "ed8036a6a34c3bb8bd42cb1af3573ba834dd9d8441803db603f7ff5a0518cad2",
+      "media_path": "/media/shot-ed8036a6a34c3bb8bd42",
+      "film": "May Irwin Kiss",
+      "shot_size": "Medium close-up",
+      "provenance": "Library of Congress publisher JPEG",
+      "source": "https://tile.loc.gov/storage-services/service/mbrs/ntscrm/00047798/00047798.jpg"
+    },
+    {
+      "id": "shot-e0c38aa51f067810e779",
+      "title": "High-angle wide shot · A film crew working beside a bright blue pool",
+      "original_pixels": [
+        1440,
+        1080
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 200305,
+      "sha256": "e0c38aa51f067810e77984df84e8a0e173622be240824795ed4b95441d9cb588",
+      "media_path": "/media/shot-e0c38aa51f067810e779",
+      "film": "A Star Is Born",
+      "shot_size": "High-angle wide shot",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/archive/b/be/20251219173734%21A_Star_Is_Born_%281937%29.webm#t=590"
+    },
+    {
+      "id": "shot-14a536c1c1a4368bc7ea",
+      "title": "Wide shot · A singer alongside giant silhouettes of horn players",
+      "original_pixels": [
+        1480,
+        1080
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 69323,
+      "sha256": "14a536c1c1a4368bc7eaf9c52cabe1e552c2a6415ad8f861c290e320d35869e8",
+      "media_path": "/media/shot-14a536c1c1a4368bc7ea",
+      "film": "Detour",
+      "shot_size": "Wide shot",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/transcoded/b/b7/Detour_%281945%29_by_Edgar_G._Ulmer.webm/Detour_%281945%29_by_Edgar_G._Ulmer.webm.1080p.vp9.webm#t=1349"
+    },
+    {
+      "id": "shot-55cd5645f7d6a6d8515e",
+      "title": "Medium two-shot · Hildy interviewing Earl through the jail screen",
+      "original_pixels": [
+        968,
+        720
+      ],
+      "rendered_css_pixels": [
+        348,
+        218
+      ],
+      "byte_count": 138293,
+      "sha256": "55cd5645f7d6a6d8515ef1a68d38bf0b701f6673e1e8d1153277de2f48069bfc",
+      "media_path": "/media/shot-55cd5645f7d6a6d8515e",
+      "film": "His Girl Friday",
+      "shot_size": "Medium two-shot",
+      "provenance": "Director-selected film frame",
+      "source": "https://upload.wikimedia.org/wikipedia/commons/1/15/His_Girl_Friday.webm#t=1993"
+    }
+  ]
+}

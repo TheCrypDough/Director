@@ -55,6 +55,30 @@ const check = text => {checks.push(text); console.log('PASS ' + text);};
     if (!response.ok) throw Error(data.error || response.status);
     return data;
   }, {route, payload, method});
+  async function selectQuickFilter(name, field, value) {
+    const select = page.getByRole('combobox', {name, exact: true});
+    await select.waitFor({state: 'visible'});
+    await Promise.all([
+      page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname === '/api/shots' && url.searchParams.get(field) === (value || null) && response.ok();
+      }),
+      select.selectOption(value)
+    ]);
+    const chip = page.locator(`.query-chips [data-clear="${field}"]`);
+    await chip.waitFor({state: value ? 'visible' : 'hidden'});
+  }
+  await selectQuickFilter('Film', 'film', 'Nosferatu');
+  await selectQuickFilter('Shot type', 'shot_size', 'Wide shot');
+  const filtered = page.locator('.shot-card');
+  await filtered.first().waitFor({state: 'visible'});
+  const captions = await filtered.locator('.caption p').allTextContents();
+  assert(captions.length > 1 && captions.every(caption => caption.startsWith('Nosferatu ')));
+  const typedTitles = await filtered.locator('.shot-title').allTextContents();
+  assert(typedTitles.every(title => title.startsWith('Wide shot · ') && !title.startsWith('Wide shot · Wide shot · ')));
+  check('visible Film and Shot type filters compose and render a single type prefix on each title');
+  await selectQuickFilter('Shot type', 'shot_size', '');
+  await selectQuickFilter('Film', 'film', '');
   const originalBoard = (await api('/api/studio/boards')).boards[0];
   const firstShot = await page.locator('.shot-card').first().getAttribute('data-shot');
   const detail = await api('/api/shots/' + firstShot);
@@ -91,19 +115,28 @@ const check = text => {checks.push(text); console.log('PASS ' + text);};
   assert(await page.locator('#right-panel').isHidden());
   await page.locator('#open-board').click();
   await page.locator('#right-panel:not([hidden])').waitFor();
+  await page.locator('#nav a[href="#library"]').click();
+  await page.locator('.shot-card').first().waitFor({state: 'visible'});
   if (process.env.DIRECTOR_README_SCREENSHOT) {
-    await page.locator('#nav a[href="#library"]').click();
-    await page.getByLabel('Search shots', {exact: true}).fill('Tears of Steel');
-    await page.waitForResponse(response => response.url().includes('/api/shots?') && response.url().includes('q=Tears'));
-    await page.locator('.shot-card img').first().waitFor();
-    await page.waitForFunction(() => [...document.querySelectorAll('.shot-card img')].every(image => image.complete));
+    assert.equal(await page.getByRole('combobox', {name: 'Sort shots'}).inputValue(), 'featured');
+    const firstPicks = await page.locator('.shot-card .caption p').allTextContents();
+    assert(new Set(firstPicks.slice(0, 6)).size >= 4, 'Featured shelf should show several films');
+    await page.waitForFunction(() => [...document.querySelectorAll('.shot-card img')].filter(image => {
+      const bounds = image.getBoundingClientRect();
+      return bounds.bottom > 0 && bounds.top < innerHeight;
+    }).every(image => image.complete && image.naturalWidth > 0));
     await page.locator('#notice.visible').waitFor({state: 'hidden'});
-    await page.getByRole('heading', {name: 'Shot library', exact: true}).click();
     fs.mkdirSync(path.dirname(process.env.DIRECTOR_README_SCREENSHOT), {recursive: true});
     await page.screenshot({path: process.env.DIRECTOR_README_SCREENSHOT, animations: 'disabled'});
   }
-  await page.locator('.shot-card').first().dragTo(page.locator('#right-panel .drawer-drop'));
+  // Use the known CC BY 3.0 seed when exercising the public-sharing path.
+  await selectQuickFilter('Film', 'film', 'Sintel');
+  const licensedCard = page.locator('.shot-card').first();
+  const licensedShot = await licensedCard.getAttribute('data-shot');
+  assert.equal((await api('/api/shots/' + licensedShot)).license, 'CC BY 3.0');
+  await licensedCard.dragTo(page.locator('#right-panel .drawer-drop'));
   await page.waitForFunction(() => document.querySelectorAll('#right-panel .mini-frame').length === 2);
+  await selectQuickFilter('Film', 'film', '');
   check('pin, retractable canvas drawer and drag-to-pin work');
   await page.locator('a[href="#canvas"]').click();
   await page.locator('.stage-frame').first().waitFor();
@@ -149,7 +182,9 @@ const check = text => {checks.push(text); console.log('PASS ' + text);};
   check('portable project and printable contact sheet download with the selected board, images, notes and credit');
   assert.equal(await shareForm.locator('input:checked').count(), 0);
   assert.deepEqual(fs.readdirSync(hosted), []);
-  await shareForm.locator('[name=share-frame]').first().check();
+  const licensedFrame = afterReload.frames.find(frame => frame.shot_id === licensedShot);
+  assert(licensedFrame, 'The board must contain the selected CC BY reference');
+  await shareForm.locator(`[name=share-frame][value="${licensedFrame.id}"]`).check();
   const publish = shareForm.getByRole('button', {name: 'Publish selected snapshot'});
   await publish.click();
   assert.deepEqual(fs.readdirSync(hosted), []);

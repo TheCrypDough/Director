@@ -4,7 +4,9 @@ Current version: 2026-12-02 UTC. This is the canonical source, attribution, and 
 
 ## Offline starter library
 
-Director includes **24 real movie frames**: 12 from *Sintel* (2010) and 12 from *Tears of Steel* (2012). The bundled JPEGs are 960 pixels wide and total approximately 1.16 MiB. They are usable without an account or an Internet connection. These are film frames, not generated images or stock-photo stand-ins.
+The U.S. film edition of Director includes **328 offline stills from 11 films**. Director preserves the complete image composition when showing references in the contact sheet. The live-action collections contain 234 individually selected and labeled frames from six silent classics, and 70 frames from three early Technicolor films. The underlying films have different copyright terms abroad. For example, the exact [*The Kid* file record](https://commons.wikimedia.org/wiki/File:The_Kid_(1921).webm#Licensing) identifies continuing protection in several countries. The collection pages identify the exact source editions, timestamps and rights. [Silent classics](silent-classics.md) · [Early color](early-color.md)
+
+The two Blender films supply an additional 24 frames, 12 from *Sintel* (2010) and 12 from *Tears of Steel* (2012). Their 960-pixel JPEGs total approximately 1.16 MiB.
 
 `director/seeds/shots.json` is the asset index and reproduction manifest. Each entry records the original frame URL, original frame number, JPEG filename, SHA-256, film credit, license, and attribution. The retained binary images are the optimized offline viewing assets. Full-resolution PNG originals and contact sheets are not required at runtime and are not bundled.
 
@@ -50,6 +52,12 @@ Run the native executable with `--sync` for a single refresh without opening a w
 | Python source installation | Your Python executable with the repository as its working directory | `-m director --sync --data-dir "/path/to/Director workspace"` |
 
 Each command checks enabled sources and respects retry delays. A single process lock coordinates the app's scheduler, manual refresh and the headless command for each data folder. If another refresh owns the lock, the command reports `already_running` and leaves that refresh in progress. The native executable exits `0` for a completed check or a lock skip, `1` for an incomplete refresh or startup failure, and `2` for invalid arguments. It writes the result as JSON when a console stream is available. On Windows Task Scheduler, inspect **Last Run Result** for the exit code. Director's **Sources** view shows the saved per-source status and retry information.
+
+## Maintained film collections
+
+Director checks the [public editions index](https://github.com/TheCrypDough/Director/blob/main/director/collections/index.json) on the same schedule as its other sources. It fetches changed data packs from the Director repository, verifies the archive, manifest and frame checksums, and installs the frames locally. An unchanged manifest requires no image download. Earlier pins and local metadata edits survive a refresh. Maintainers run `python scripts/index_collections.py` after changing public packs. Workspace-only packs and their media are excluded from the public index.
+
+A film’s page and the shot’s original source link identify the print or image used. Descriptive titles combine the recorded shot size with the editor’s subject caption. For an imported image, set **Shot type** when adding the shot or use **Edit shot metadata** afterward. Camera equipment and unreviewed shot types can be left blank.
 
 ## Optional JSON feeds
 
