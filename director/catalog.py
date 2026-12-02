@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import base64
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import errno
 import hashlib
 import html
@@ -14,12 +14,14 @@ import socket
 import sqlite3
 import threading
 import time
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from .shotdeck import INBOX_NAME, RIGHTS_FIELDS, check_jpeg, inbox_status, reference_metadata, refresh_inbox
 
 SEED_DIR = Path(__file__).parent / "seeds"
 MAX_IMAGE = 16 * 1024 * 1024
@@ -35,6 +37,14 @@ def now():
 
 def clean(value, limit=4000):
     return html.unescape(re.sub(r"<[^>]*>", "", str(value or "")))[:limit].strip()
+
+
+def visible_shot(shot):
+    if shot.get("provenance_kind") == "shotdeck_reference":
+        shot["subject_title"] = shot["title"]
+        if shot["shot_size"]:
+            shot["title"] = shot["shot_size"] + " · " + shot["title"]
+    return shot
 
 
 def image_extension(data):
@@ -140,9 +150,18 @@ class Catalog:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS shots (id TEXT PRIMARY KEY, digest TEXT UNIQUE,
                     origin TEXT UNIQUE, payload TEXT NOT NULL, media TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS shots_provenance ON shots(json_extract(payload, '$.provenance_kind'));
                 CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS shot_origins (origin TEXT PRIMARY KEY, shot TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS shotdeck_inbox (
+                    name TEXT PRIMARY KEY, signature TEXT NOT NULL, checked REAL NOT NULL,
+                    failures INTEGER NOT NULL, retry_at REAL NOT NULL, error TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS shotdeck_inbox_status (id INTEGER PRIMARY KEY, error TEXT NOT NULL);
             """)
+            try:
+                (self.data_dir / INBOX_NAME).mkdir(exist_ok=True)
+            except OSError as error:
+                db.execute("INSERT OR REPLACE INTO shotdeck_inbox_status VALUES (1,?)", (error.strerror or "Inbox unavailable",))
             for sid, category in (("commons-screenshots", "Film screenshots"), ("commons-stills", "Film stills")):
                 source = dict(id=sid, name="Wikimedia Commons · " + category, kind="commons",
                               category=category, enabled=True, interval_hours=6, cursor={},
@@ -166,17 +185,21 @@ class Catalog:
         finally:
             db.close()
 
-    def _store(self, payload, data, seed_path=None, source=None):
+    def _store(self, payload, data, seed_path=None, source=None, *, shotdeck=False, transaction=None, rollback=None):
         if not isinstance(payload, dict):
             raise ValueError("A shot must be a JSON object.")
         if len(data) > MAX_IMAGE:
             raise ValueError("Images must be 16 MB or smaller.")
         extension = image_extension(data)
         digest = hashlib.sha256(data).hexdigest()
-        origin = str(payload.get("origin") or payload.get("image_url") or "")[:2000] or None
-        with self._lock, self._db() as db:
+        if shotdeck:
+            check_jpeg(data)
+            payload = reference_metadata(payload)
+        origin = None if shotdeck else (str(payload.get("origin") or payload.get("image_url") or "")[:2000] or None)
+        with self._lock, (nullcontext(transaction) if transaction is not None else self._db()) as db:
             # Serialize lookup + insert across Catalog instances/processes too.
-            db.execute("BEGIN IMMEDIATE")
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
             current = self._source_current(db, source) if source else None
             existing = db.execute("""
                 SELECT payload FROM shots WHERE id=COALESCE(
@@ -188,7 +211,22 @@ class Catalog:
                 shot = json.loads(existing[0])
                 if origin:
                     db.execute('INSERT OR IGNORE INTO shot_origins VALUES (?,?)', (origin, shot['id']))
-                return shot, False
+                if shotdeck and shot.get("provenance_kind") != "shotdeck_reference":
+                    # Keep existing board pins, descriptive edits and the earlier credit record.
+                    shot["prior_provenance"] = dict(shot.get("original_provenance", {}))
+                    shot["prior_provenance"]["provenance_kind"] = shot.get("provenance_kind", "personal_import")
+                    shot.update({key: payload[key] for key in RIGHTS_FIELDS})
+                    shot.update(provenance_kind="shotdeck_reference", original_sha256=digest,
+                                original_filename=payload["original_filename"])
+                    shot["original_provenance"] = {key: shot[key] for key in RIGHTS_FIELDS}
+                    for key in ("film", "year", "shot_size"):
+                        if not shot.get(key):
+                            shot[key] = clean(payload.get(key), 300)
+                    if not shot.get("title") or shot["title"] == "Untitled still":
+                        shot["title"] = clean(payload.get("title"), 300) or shot["original_filename"]
+                    db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
+                    return visible_shot(shot), True
+                return visible_shot(shot), False
             sid = "shot-" + digest[:20]
             shot = {key: clean(payload.get(key), 300) for key in FIELDS}
             for key in LIST_FIELDS:
@@ -206,18 +244,35 @@ class Catalog:
                         added_at=now(), thumbnail_url="/media/" + sid,
                         image_url="/media/" + sid, metadata_origin=clean(payload.get("metadata_origin"), 300) or "User supplied",
                         provenance_kind="licensed_source" if seed_path or source else "personal_import")
+            if shotdeck:
+                shot.update(provenance_kind="shotdeck_reference", original_sha256=digest,
+                            original_filename=payload["original_filename"])
             shot["original_provenance"] = {key: shot[key] for key in ("source_name", "source_url", "license", "license_url", "attribution", "metadata_origin")}
             media = "seed:" + seed_path if seed_path else sid + extension
             if not seed_path:
                 # This filename is content-derived; no user supplied path reaches disk.
-                (self.media_dir / media).write_bytes(data)
+                destination = self.media_dir / media
+                if destination.exists():
+                    if destination.read_bytes() != data:
+                        raise ValueError("Existing media does not match its image identity.")
+                else:
+                    fd, staged = tempfile.mkstemp(dir=self.media_dir, prefix=".new-")
+                    try:
+                        with os.fdopen(fd, "wb") as output:
+                            output.write(data)
+                        # A stopped process cannot leave a truncated image at a catalog ID.
+                        os.replace(staged, destination)
+                        if rollback is not None:
+                            rollback.callback(destination.unlink, missing_ok=True)
+                    finally:
+                        Path(staged).unlink(missing_ok=True)
             db.execute("INSERT INTO shots VALUES (?,?,?,?,?)", (sid, digest, origin, json.dumps(shot), media))
             if origin:
                 db.execute('INSERT OR IGNORE INTO shot_origins VALUES (?,?)', (origin, sid))
             if current is not None:
                 current["imported"] = current.get("imported", 0) + 1
                 self._write_source(db, current)
-            return shot, True
+            return visible_shot(shot), True
 
     def import_shot(self, payload: dict):
         encoded = payload.get("image_base64") or payload.get("data_url") or ""
@@ -229,23 +284,34 @@ class Catalog:
             data = base64.b64decode(encoded, validate=True)
         except (ValueError, TypeError) as exc:
             raise ValueError("The image data is not valid base64.") from exc
-        shot, _ = self._store(payload, data)
+        restricted = payload.get("provenance_kind") == "shotdeck_reference"
+        if restricted:
+            subject = clean(payload.get("subject_title") or payload.get("title"), 300)
+            framing = clean(payload.get("shot_size"), 300)
+            if framing and "subject_title" not in payload:
+                subject = subject.removeprefix(framing + " · ")
+            payload = dict(payload, title=subject or payload.get("original_filename") or "ShotDeck reference")
+        shot, _ = self._store(payload, data, shotdeck=restricted)
         return shot
 
     def get(self, sid):
         with self._db() as db:
             row = db.execute("SELECT payload FROM shots WHERE id=?", (sid,)).fetchone()
-        return json.loads(row[0]) if row else None
+        return visible_shot(json.loads(row[0])) if row else None
 
     def count(self):
         with self._db() as db:
             return db.execute('SELECT COUNT(*) FROM shots').fetchone()[0]
 
+    def shotdeck_count(self):
+        with self._db() as db:
+            return db.execute("SELECT count(*) FROM shots WHERE json_extract(payload, '$.provenance_kind') = 'shotdeck_reference'").fetchone()[0]
+
     def update_shot(self, sid, payload):
         """Edit local descriptive metadata without rewriting provider provenance/media."""
         if not isinstance(payload, dict):
             raise ValueError("Shot metadata must be an object.")
-        rights_fields = ("source_name", "source_url", "license", "license_url", "attribution", "metadata_origin")
+        rights_fields = RIGHTS_FIELDS
         with self._lock, self._db() as db:
             row = db.execute("SELECT payload,origin FROM shots WHERE id=?", (sid,)).fetchone()
             if row is None:
@@ -253,11 +319,17 @@ class Catalog:
             shot = json.loads(row[0])
             # Older saved libraries predate provenance_kind. A retained source
             # identity makes those rows conservatively immutable as well.
-            sourced = shot.get("provenance_kind") == "licensed_source" or ("provenance_kind" not in shot and bool(row[1]))
-            immutable = ("id", "image_url", "thumbnail_url", "added_at", "provenance_kind", "original_provenance")
+            restricted = shot.get("provenance_kind") == "shotdeck_reference"
+            sourced = restricted or shot.get("provenance_kind") == "licensed_source" or ("provenance_kind" not in shot and bool(row[1]))
+            immutable = ("id", "image_url", "thumbnail_url", "added_at", "provenance_kind", "original_provenance", "original_sha256", "original_filename", "prior_provenance")
             for key in immutable + (rights_fields if sourced else ()):
                 if key in payload and payload[key] != shot.get(key):
                     raise ValueError("Original source licensing, credit, provenance and image identity are read-only.")
+            if restricted and ("title" in payload or "subject_title" in payload):
+                subject = clean(payload.get("subject_title", payload.get("title")), 300)
+                if "subject_title" not in payload and shot["shot_size"]:
+                    subject = subject.removeprefix(shot["shot_size"] + " · ")
+                payload = dict(payload, title=subject)
             for key in FIELDS + ("title", "description") + (() if sourced else rights_fields):
                 if key in payload:
                     shot[key] = clean(payload[key], 4000 if key == "description" else 2000 if key in rights_fields else 300)
@@ -275,7 +347,7 @@ class Catalog:
             shot.setdefault("provenance_kind", "licensed_source" if sourced else "personal_import")
             shot["metadata_edited_at"] = now()
             db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), sid))
-            return shot
+            return visible_shot(shot)
 
     def media_path(self, sid):
         with self._db() as db:
@@ -287,8 +359,11 @@ class Catalog:
         return path if path.is_file() else None
 
     def search(self, params: dict):
+        query = "SELECT payload FROM shots"
+        if params.get("collection") == "shotdeck":
+            query += " WHERE json_extract(payload, '$.provenance_kind') = 'shotdeck_reference'"
         with self._db() as db:
-            all_shots = [json.loads(row[0]) for row in db.execute("SELECT payload FROM shots ORDER BY rowid DESC")]
+            all_shots = [visible_shot(json.loads(row[0])) for row in db.execute(query + " ORDER BY rowid DESC")]
         q = str(params.get("q", "")).casefold().strip()
         stopwords = set("a an the and of with in on at to for from by is are some looking find me show shots shot still stills scene scenes cinematic film films frame frames image images".split())
         synonym_groups = (
@@ -380,7 +455,8 @@ class Catalog:
         probe = SyncLease(self.data_dir)
         syncing = self._sync_lock.locked() or not probe.acquire()
         probe.release()
-        return {"sources": self._sources(), "scheduler_running": bool(self._thread and self._thread.is_alive()),
+        return {"sources": self._sources(), "shotdeck_inbox": inbox_status(self),
+                "scheduler_running": bool(self._thread and self._thread.is_alive()),
                 "syncing": syncing, "privacy": "Only public source requests leave this computer. Personal stills stay local."}
 
     @staticmethod
@@ -588,6 +664,12 @@ class Catalog:
             if not self._sync_lease.acquire():
                 return {"status": "already_running", "imported": 0, "sources": []}
             result = {"status": "complete", "imported": 0, "sources": []}
+            inbox = refresh_inbox(self)
+            if inbox["attempted"] or inbox["queued"] or inbox["last_error"]:
+                result["shotdeck_inbox"] = inbox
+                result["imported"] += inbox["imported"]
+                if inbox["last_error"]:
+                    result["status"] = "partial"
             for source in self._sources():
                 if not source.get("enabled") or (due_only and source.get("next_run", 0) > time.time()):
                     continue

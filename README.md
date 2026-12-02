@@ -2,13 +2,13 @@
 
 A local filmmaking workspace for Windows, macOS and Linux. Search a library of film stills, pin references to a canvas, direct a sequence with your own AI subscription, and render a film on your computer.
 
-![Director's contact sheet filtered to Tears of Steel, with references pinned to the right-hand canvas](docs/screenshots/workspace.png)
+**The shot library opens on your own ShotDeck deck exports.** Import a deck ZIP to see its original JPEGs and set the framing beneath each image. Projects, reference pixels and captions stay in your local workspace.
 
-Film images from *Tears of Steel*, © Blender Foundation, used under CC BY 3.0. [Film and source credits](docs/sources.md)
+To get a deck ZIP in ShotDeck, open the deck’s menu, choose **Export**, then choose **ZIP**. Director imports the files you select. It has no live entitlement to ShotDeck’s subscription catalog. [Official export guide](https://help.shotdeck.com/decks/export-a-deck/) · [ShotDeck image-use guidance](https://help.shotdeck.com/content/how-can-i-use-the-images-on-shotdeck/)
 
 ## Get Director
 
-Download Director 0.1.0 for Windows x64, Apple Silicon macOS or Linux x64 from [GitHub Releases](https://github.com/TheCrypDough/Director/releases/tag/v0.1.0). Extract the archive and open Director. The launcher opens your system browser and keeps the workspace running. Each download includes Python. Install FFmpeg to edit clips or render movies. [Installation and build guide](docs/install.md)
+Download Director 0.2.0 for Windows x64, Apple Silicon macOS or Linux x64 from [GitHub Releases](https://github.com/TheCrypDough/Director/releases/tag/v0.2.0). Extract the archive and open Director. The launcher opens your system browser and keeps the workspace running. Each download includes Python. Install FFmpeg to edit clips or render movies. [Installation and build guide](docs/install.md)
 
 To run from source, install Python 3.11 or later, then run these commands in a terminal.
 
@@ -22,7 +22,7 @@ Use `py -3 -m director` on Windows or `python3 -m director` on macOS and Linux i
 
 ## Make a first sequence
 
-1. Open **Shot library** and try `warm interior`. Use **Filters** to narrow by title, subject, color, camera angle, movement, lighting or composition. Open a frame for its original credit, visual notes and a full-size view. **Import shot** accepts your own stills and short MP4s.
+1. Open **Shot library**, choose **Import a ShotDeck deck** and select your exported ZIP. A private import preserves the original JPEG bytes. Set the shot type under a frame, then search or filter the collection. **All references** opens your other imports and sample sources.
 2. Open **Projects** to create a film. Click **Canvas** at the right of the library header. Drag a shot into the drawer or use its pin button. Use **Select** to add multiple shots at once.
 3. Choose **Open full canvas** to move references, add notes and edit sequence position, duration or motion prompts. Each project keeps its own canvas. Export an editable project or a standalone contact sheet that opens in any browser and prints to PDF.
 4. Open **AI chat** on the left, or **Ask Director** at the bottom. Both views use the same conversation for the current project. Choose a production skill if useful. Sending uses your selected, signed-in Codex or Claude Code CLI and shares the stated project context with that host.
@@ -30,7 +30,7 @@ Use `py -3 -m director` on Windows or `python3 -m director` on macOS and Linux i
 
 ## What updates
 
-Director starts with **24 credited, offline frames** from *Sintel* and *Tears of Steel*. Two enabled Wikimedia Commons sources check for reusable film imagery every six hours while Director is open. New references appear in the library after refresh. Failed requests preserve the last successful checkpoint and retry. You can pause a source, refresh immediately, or add an authorized HTTPS JSON feed. To keep updating while the interface is closed, schedule the native Director executable with `--sync` or run `python -m director --sync` with a source installation. Shot updates and application releases are independent. [Sources and scheduler commands](docs/sources.md#refresh-with-the-interface-closed)
+Save new personal deck ZIPs in `shotdeck-inbox` inside your Director data folder. Director checks the folder while open and imports new frames automatically. Running the native `--sync` command checks it with the interface closed. Repeat exports preserve your pins and framing edits. **New on ShotDeck** opens the publisher’s current releases. Other configured feeds refresh under **All references**. [Source settings and scheduling](docs/sources.md#refresh-with-the-interface-closed)
 
 ## Field guide and skills
 

@@ -2,6 +2,14 @@
 
 Current version: 2026-12-02 UTC. This is the canonical source, attribution, and refresh reference for the shot library.
 
+## ShotDeck references
+
+The opening library view reads only JPEGs imported into this workspace through **Import a ShotDeck deck** or previously exported Director projects carrying that provenance. To use specific contemporary film frames, export the corresponding personal deck as a ZIP in ShotDeck. The importer preserves the original JPEG bytes and filenames. Duplicate imports keep the existing IDs. An export with no supplied framing shows **Set shot type** until a reviewer enters it. Director does not have an official live catalog feed. [Export guide](https://help.shotdeck.com/decks/export-a-deck/) · [Use of images](https://help.shotdeck.com/content/how-can-i-use-the-images-on-shotdeck/)
+
+Save subsequent exports in `shotdeck-inbox` in your Director data folder. The normal scheduler checks the inbox on its 15-second cycle, alongside manual refresh and the native `--sync` command. With scheduled refresh disabled, use a manual refresh. Each pass checks up to two ZIPs. Incomplete copies stay in place and are retried. A completed replacement becomes eligible on the next pass. Director keeps the ZIPs, stores each unique frame once and retains framing edits and canvas pins. **New on ShotDeck** opens the publisher’s [Tuesday Drops](https://community.shotdeck.com/tuesday-drops/) for contemporary titles.
+
+The sample collection and feeds below appear under **All references**.
+
 ## Offline starter library
 
 Director includes **24 real movie frames**: 12 from *Sintel* (2010) and 12 from *Tears of Steel* (2012). The bundled JPEGs are 960 pixels wide and total approximately 1.16 MiB. They are usable without an account or an Internet connection. These are film frames, not generated images or stock-photo stand-ins.

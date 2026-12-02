@@ -1,5 +1,6 @@
 """PyInstaller entry point: native lifecycle controls, local browser workspace."""
 import argparse
+import io
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import tempfile
 import threading
 import urllib.request
 import webbrowser
+import zipfile
 
 from director.runtime import WorkspaceInUse, configure_frozen_certificates, default_data_dir
 from director.server import LocalServer, ROOT
@@ -32,6 +34,20 @@ def self_test(output):
                 assert shots["total"] >= 24, "Bundled seed library missing"
                 assert b"<html" in page.lower(), "Bundled web interface missing"
                 assert len(media) > 1000, "Bundled image missing"
+                scoped = "/api/shots?collection=shotdeck&page_size=1"
+                assert json.loads(get(scoped))["total"] == 0, "Sample data entered the ShotDeck view"
+                # Exercise the real ZIP route using a bundled test image in this temporary workspace.
+                archive = io.BytesIO()
+                with zipfile.ZipFile(archive, "w") as bundle:
+                    bundle.writestr("test-frame.jpg", media)
+                request = urllib.request.Request(server.origin + "/api/shotdeck/import?shot_size=Wide+shot",
+                    data=archive.getvalue(), headers={"Content-Type": "application/zip", "Origin": server.origin,
+                    "X-Director-Token": session["token"]})
+                with urllib.request.urlopen(request, timeout=10) as reply:
+                    assert reply.status == 201
+                scoped_shots = json.loads(get(scoped))
+                assert scoped_shots["total"] == 1 and scoped_shots["shots"][0]["shot_size"], "Framing missing"
+                assert get(scoped_shots["shots"][0]["image_url"]) == media, "Reference pixels changed"
                 assert (ROOT / "skills" / "director-reference-workflow" / "SKILL.md").is_file(), "Public workflow skill missing"
                 assert (ROOT / "docs" / "sources.md").is_file(), "Attribution documentation missing"
                 assert b"PolyForm Noncommercial License 1.0.0" in (ROOT / "LICENSE").read_bytes(), "Director license missing"
@@ -48,7 +64,8 @@ def self_test(output):
                             package = row.split("\t", 1)[0].split(":", 1)[0]
                             assert (inventory.parent / package / "copyright").is_file(), "Bundled license missing: " + package
                 result = {"status": "ok", "frozen": bool(getattr(sys, "frozen", False)),
-                          "shots": shots["total"], "static_bytes": len(page), "image_bytes": len(media)}
+                          "shots": shots["total"], "static_bytes": len(page), "image_bytes": len(media),
+                          "private_fixture_import": "byte-identical"}
             finally:
                 server.shutdown()
                 thread.join(timeout=3)

@@ -1,12 +1,12 @@
 # Install and distribute Director
 
-Current version: 0.1.0, 2026-12-01 UTC. This is the canonical desktop installation and build guide.
+Current version: 0.2.0, 2026-12-02 UTC. This is the canonical desktop installation and build guide.
 
 ## Desktop download
 
-The native build packages Python, Director's interface, 24 licensed offline movie stills, public workflow skills, source attribution and documentation. No Python installation or paid API key is needed to open the app. Director uses the system browser as its workspace and a small native window to control its lifetime. Director’s original code and production skills use the [PolyForm Noncommercial License 1.0.0](../LICENSE). The packaged interpreter, libraries, font and images retain their own [third-party notices](third-party.md).
+The native build packages Python, Director's interface, 24 licensed sample stills under All references, public workflow skills, source attribution and documentation. No Python installation or paid API key is needed to open the app. Director uses the system browser as its workspace and a small native window to control its lifetime. Director’s original code and production skills use the [PolyForm Noncommercial License 1.0.0](../LICENSE). The packaged interpreter, libraries, font and images retain their own [third-party notices](third-party.md).
 
-Get the archive and matching `.sha256` file for your system from the [Director 0.1.0 release](https://github.com/TheCrypDough/Director/releases/tag/v0.1.0). The public release downloads work without a GitHub account. Development builds are also available from the **Artifacts** section of each successful [desktop workflow](https://github.com/TheCrypDough/Director/actions/workflows/desktop.yml).
+Get the archive and matching `.sha256` file for your system from the [Director 0.2.0 release](https://github.com/TheCrypDough/Director/releases/tag/v0.2.0). The public release downloads work without a GitHub account. Development builds are also available from the **Artifacts** section of each successful [desktop workflow](https://github.com/TheCrypDough/Director/actions/workflows/desktop.yml).
 
 | System | Native download | Open |
 | --- | --- | --- |
@@ -56,7 +56,7 @@ python -m director --sync
 python -m director --no-browser
 ```
 
-The server binds to loopback only. `--offline` disables scheduled public-source updates; the bundled images remain available. `--sync` refreshes configured feeds once and exits. No cloud account is required for local library work.
+The server binds to loopback. The default scheduler checks the workspace’s `shotdeck-inbox` folder for new personal deck exports and refreshes configured sources when due. `--offline` disables the scheduler. `--sync` checks both the inbox and configured feeds once and exits. Source installations use Python’s SQLite module with JSON support, included in the native downloads.
 
 ## Build a native app
 

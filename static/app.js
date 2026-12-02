@@ -21,6 +21,7 @@ const state = {
   board: null,
   boards: [],
   desk: null,
+  libraryCollection: "shotdeck",
   filters: {},
   selected: new Set(),
   canvasOpen: false,
@@ -78,12 +79,16 @@ async function pin(ids, position) {
   );
   for (const [i, shot] of shots.entries()) {
     const n = board.frames.length;
+    const type = shot.shot_size || "";
+    const normalizedTitle = shot.title.toLowerCase();
+    const framedTitle = type && normalizedTitle !== type.toLowerCase() && !normalizedTitle.startsWith(type.toLowerCase() + " · ")
+      ? `${type} · ${shot.title}` : shot.title;
     board.frames.push({
       id: crypto.randomUUID(),
       type: "shot",
       shot_id: shot.id,
       image_url: shot.thumbnail_url,
-      title: shot.title,
+      title: framedTitle,
       notes: "",
       prompt: "",
       duration: 3,

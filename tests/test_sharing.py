@@ -118,6 +118,22 @@ class SharingTests(unittest.TestCase):
         self.assertNotIn('onclick="bad', text)
         self.assertNotIn(b"trailing-private", (self.hosted / record["token"] / "frame-001.jpg").read_bytes())
 
+    def test_shotdeck_reference_blocks_public_snapshot_even_with_edited_rights(self):
+        shot = self.catalog.get(self.shots[1]["id"])
+        shot.update(provenance_kind="shotdeck_reference", license="CC0 1.0")
+        with self.catalog._db() as db:
+            db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
+
+        for selected in (["unselected"], ["chosen", "unselected"]):
+            with self.subTest(selected=selected):
+                with self.assertRaisesRegex(SharingError, "ShotDeck"):
+                    self.sharing.publish(self.board["id"], {**self.payload(), "frame_ids": selected})
+                self.assertEqual([], list(self.hosted.iterdir()))
+                self.assertEqual([], self.sharing.board_shares(self.board["id"])["shares"])
+
+        record = self.sharing.publish(self.board["id"], self.payload())
+        self.assertEqual(1, record["frame_count"])
+
     def test_embedded_jpeg_metadata_is_removed_without_modifying_original(self):
         original = (SEED_DIR / "tos-01.jpg").read_bytes()
         marker = b"Exif\0\0PRIVATE GPS METADATA"
