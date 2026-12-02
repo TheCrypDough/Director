@@ -1,6 +1,6 @@
 # Director shot sources
 
-Current version: 2026-12-01 UTC. This is the canonical source, attribution, and refresh reference for the shot library.
+Current version: 2026-12-02 UTC. This is the canonical source, attribution, and refresh reference for the shot library.
 
 ## Offline starter library
 
@@ -30,13 +30,26 @@ These are public, changing community categories accessed through the [official C
 
 Each Commons page requests up to six files in category timestamp order, newest first, along with thumbnails and rights metadata. Director accepts PNG, JPEG, and WebP files with explicit CC BY, CC BY-SA, CC0, or public-domain labels and a file-description link. CC BY and CC BY-SA entries also require a creator credit and license link. Published credits and source links stay with the local image. Check the linked Commons page for applicable terms and attribution before reusing an image. [Wikimedia Commons reuse guidance](https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia)
 
-The in-app scheduler checks every 15 seconds and refreshes enabled sources at their configured intervals, initially six hours. Opening the app refreshes sources that are due. Refresh now requests another batch. To refresh with Director closed, schedule `python -m director --sync --data-dir <workspace>` in your OS and use the same data directory as the app. This command checks all enabled sources each time it runs, subject to retry delays. The scheduler, manual refresh, and command share a process lock in that directory. An overlapping request returns `already_running` and the next scheduled check can try again. Community content changes according to upstream availability.
+The in-app scheduler checks every 15 seconds and refreshes enabled sources at their configured intervals, initially six hours. Opening the app refreshes sources that are due. Refresh now requests another batch. Community content changes according to upstream availability.
 
 Every refresh starts at the current first page. After the initial refresh, a run may also read one continuation from a newer batch and one page from the saved historical position, for up to three pages per source. Fresh discovery and the historical sweep keep separate positions in SQLite. An older sweep restarts at the current first page after reaching the end. This picks up new additions and gives older entries another pass. Cinematic metadata for community images is unreviewed.
 
 Page positions advance after processing completes. If a request fails, committed images remain usable and the failed page can be retried. Director records each new image and its source count in the same database transaction. Content hashes and saved source identities deduplicate repeated images, including byte-identical copies from different URLs. Failed sources record the error and a persistent exponential delay between one minute and six hours. An HTTP 429 or 503 `Retry-After` header can extend that delay up to one day. Manual and scheduled refreshes both respect it. Network requests use a 12-second timeout, and response limits are 16 MiB for images and 2 MiB for feed documents. Images, credits, and progress persist in the local data directory.
 
 An online verification on 2026-12-01 UTC started with 24 bundled images. The first refresh imported 11 Commons images. After restarting the catalog, a due-only check found both sources were current. A second manual refresh checked both first pages, advanced both historical positions, and added 11 images, for 46 entries. All 22 imports had a local media file, source link, credit, and license label. The temporary catalog and downloads were removed after verification.
+
+## Refresh with the interface closed
+
+Run the native executable with `--sync` for a single refresh without opening a window or browser. Use your OS scheduler if you want it to repeat. The packaged command uses Director's bundled Python. Use the same data folder shown by **Open my data folder** in the native window. Omit `--data-dir` to use the native default or the scheduler's `DIRECTOR_DATA_DIR` environment value.
+
+| Installation | Program or script | Arguments |
+| --- | --- | --- |
+| Windows Task Scheduler | `C:\Apps\Director\Director.exe` | `--sync --data-dir "C:\Director workspace"` |
+| macOS launchd | `/Applications/Director.app/Contents/MacOS/Director` | `--sync`, `--data-dir`, `/path/to/Director workspace` as separate `ProgramArguments` entries after the executable |
+| Linux cron or systemd | `/opt/director/Director/Director` | `--sync --data-dir "/path/to/Director workspace"` |
+| Python source installation | Your Python executable with the repository as its working directory | `-m director --sync --data-dir "/path/to/Director workspace"` |
+
+Each command checks enabled sources and respects retry delays. A single process lock coordinates the app's scheduler, manual refresh and the headless command for each data folder. If another refresh owns the lock, the command reports `already_running` and leaves that refresh in progress. The native executable exits `0` for a completed check or a lock skip, `1` for an incomplete refresh or startup failure, and `2` for invalid arguments. It writes the result as JSON when a console stream is available. On Windows Task Scheduler, inspect **Last Run Result** for the exit code. Director's **Sources** view shows the saved per-source status and retry information.
 
 ## Optional JSON feeds
 

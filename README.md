@@ -30,7 +30,7 @@ Use `py -3 -m director` on Windows or `python3 -m director` on macOS and Linux i
 
 ## What updates
 
-Director starts with **24 credited, offline frames** from *Sintel* and *Tears of Steel*. Two enabled Wikimedia Commons sources check for reusable film imagery every six hours while Director is open. New references appear in the library after refresh. Failed requests preserve the last successful checkpoint and retry. You can pause a source, refresh immediately, or add an authorized HTTPS JSON feed. Run `python -m director --sync` from an OS scheduler if updates must continue while the interface is closed. Shot updates and application releases are independent. [Sources, licenses and feed format](docs/sources.md)
+Director starts with **24 credited, offline frames** from *Sintel* and *Tears of Steel*. Two enabled Wikimedia Commons sources check for reusable film imagery every six hours while Director is open. New references appear in the library after refresh. Failed requests preserve the last successful checkpoint and retry. You can pause a source, refresh immediately, or add an authorized HTTPS JSON feed. To keep updating while the interface is closed, schedule the native Director executable with `--sync` or run `python -m director --sync` with a source installation. Shot updates and application releases are independent. [Sources and scheduler commands](docs/sources.md#refresh-with-the-interface-closed)
 
 ## Field guide and skills
 

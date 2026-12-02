@@ -230,6 +230,8 @@ def main():
     try:
         server = LocalServer(options.port, options.data_dir.resolve(), not options.offline)
     except WorkspaceInUse as error:
+        if error.url and not options.no_browser and webbrowser.open(error.url):
+            return
         parser.exit(2, str(error) + "\n")
     with server:
         print(f"Director is ready at {server.origin}/  |  Ctrl+C to close", flush=True)

@@ -40,6 +40,13 @@ def self_test(output):
                 if getattr(sys, "frozen", False):
                     for pattern in ("third-party/python/LICENSE*", "certifi-*.dist-info/licenses/LICENSE*", "pyinstaller-*.dist-info/licenses/COPYING.txt"):
                         assert any(p.is_file() for p in ROOT.glob(pattern)), "Bundled license missing: " + pattern
+                    for notice in ("tcl/license.terms", "tk/license.terms", "openssl/LICENSE.txt", "libmpdec/COPYRIGHT.txt"):
+                        assert (ROOT / "third-party" / notice).is_file(), "Bundled license missing: " + notice
+                    inventory = ROOT / "third-party/linux/package-versions.tsv"
+                    if inventory.is_file():
+                        for row in inventory.read_text(encoding="utf-8").splitlines()[1:]:
+                            package = row.split("\t", 1)[0].split(":", 1)[0]
+                            assert (inventory.parent / package / "copyright").is_file(), "Bundled license missing: " + package
                 result = {"status": "ok", "frozen": bool(getattr(sys, "frozen", False)),
                           "shots": shots["total"], "static_bytes": len(page), "image_bytes": len(media)}
             finally:
@@ -100,15 +107,32 @@ def desktop():
 
 def main():
     parser = argparse.ArgumentParser(description="Director desktop launcher")
-    parser.add_argument("--self-test-output", type=Path, help=argparse.SUPPRESS)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--self-test-output", type=Path, help=argparse.SUPPRESS)
+    mode.add_argument("--sync", action="store_true", help="Refresh enabled shot sources once without opening Director")
+    parser.add_argument("--data-dir", type=Path, help="Workspace for --sync (defaults to the desktop workspace)")
     options = parser.parse_args()
+    if options.data_dir is not None and not options.sync:
+        parser.error("--data-dir requires --sync; use DIRECTOR_DATA_DIR to choose a desktop workspace")
     try:
         configure_frozen_certificates()
-        if options.self_test_output:
+        if options.sync:
+            from director.catalog import Catalog
+
+            workspace = (options.data_dir or default_data_dir(ROOT)).resolve()
+            result = Catalog(workspace).sync()
+            if sys.stdout is not None:
+                print(json.dumps(result, indent=2))
+            return 0 if result["status"] in {"complete", "already_running"} else 1
+        elif options.self_test_output:
             self_test(options.self_test_output)
         else:
             desktop()
     except Exception as error:
+        if options.sync:
+            if sys.stderr is not None:
+                print("Director source refresh failed: " + str(error), file=sys.stderr)
+            return 1
         if options.self_test_output:
             options.self_test_output.write_text(json.dumps({"status": "failed", "error": str(error)}), encoding="utf-8")
             raise SystemExit(1)
@@ -123,4 +147,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

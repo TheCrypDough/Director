@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -10,6 +11,40 @@ from director.runtime import WorkspaceInUse, WorkspaceLock, default_data_dir
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_native_sync_uses_existing_workspace_and_shared_refresh_lease(self):
+        from director.catalog import Catalog, SyncLease
+        from director.server import LocalServer
+
+        launcher = Path(__file__).resolve().parents[1] / "desktop_launcher.py"
+        with tempfile.TemporaryDirectory() as directory:
+            data_dir = Path(directory) / "chosen workspace"
+            catalog = Catalog(data_dir)
+            catalog.configure_sources({"sources": [{"id": source["id"], "enabled": False} for source in catalog.source_status()["sources"]]})
+            command = [sys.executable, str(launcher), "--sync"]
+            with LocalServer(0, data_dir, schedule=False):
+                completed = subprocess.run([*command, "--data-dir", str(data_dir)], cwd=directory, capture_output=True, text=True, timeout=15)
+                self.assertEqual(0, completed.returncode, completed.stderr)
+                self.assertEqual({"status": "complete", "imported": 0, "sources": []}, json.loads(completed.stdout))
+                lease = SyncLease(data_dir)
+                self.assertTrue(lease.acquire())
+                try:
+                    overlapping = subprocess.run(command, cwd=directory, env={**os.environ, "DIRECTOR_DATA_DIR": str(data_dir)}, capture_output=True, text=True, timeout=15)
+                    self.assertEqual(0, overlapping.returncode, overlapping.stderr)
+                    self.assertEqual("already_running", json.loads(overlapping.stdout)["status"])
+                finally:
+                    lease.release()
+
+    def test_native_sync_reports_exit_status_without_gui_or_console_streams(self):
+        import desktop_launcher
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "not a workspace"
+            path.write_text("fixture", encoding="utf-8")
+            command = ["Director", "--sync", "--data-dir", str(path)]
+            with patch.object(sys, "argv", command), patch.object(sys, "stdout", None), patch.object(sys, "stderr", None), patch.object(desktop_launcher, "desktop") as gui:
+                self.assertEqual(1, desktop_launcher.main())
+                gui.assert_not_called()
+
     def test_frozen_data_is_outside_application_on_each_os(self):
         with patch.dict(os.environ, {}, clear=True), patch("sys.frozen", True, create=True), patch("director.runtime.Path.home", return_value=Path(tempfile.gettempdir()) / "test-home"):
             for platform in ("win32", "darwin", "linux"):
@@ -35,10 +70,23 @@ class RuntimeTests(unittest.TestCase):
             finally:
                 first.release()
             self.assertTrue(second.acquire())
-            second.release()
+            try:
+                self.assertIsNone(first.existing_url())
+                second.record("http://127.0.0.1:12346")
+                self.assertEqual("http://127.0.0.1:12346", first.existing_url())
+            finally:
+                second.release()
             # The lock record is retained; the kernel lock, not file presence,
             # determines ownership and stale records cannot block a restart.
             self.assertTrue(Path(directory, "desktop.lock").exists())
+
+    def test_source_launcher_reopens_the_running_workspace(self):
+        from director.server import LocalServer, main
+        with tempfile.TemporaryDirectory() as directory:
+            with LocalServer(0, directory, schedule=False) as first:
+                with patch.object(sys, "argv", ["director", "--data-dir", directory]), patch("director.server.webbrowser.open", return_value=True) as open_browser:
+                    main()
+                open_browser.assert_called_once_with(first.origin)
 
     def test_lock_file_cannot_open_an_arbitrary_url(self):
         with tempfile.TemporaryDirectory() as directory:

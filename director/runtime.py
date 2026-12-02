@@ -56,6 +56,14 @@ class WorkspaceLock:
         except OSError:
             stream.close()
             return False
+        try:
+            # A previous process may have left its port in this file. Publish the
+            # new owner's URL only after its server is ready.
+            stream.truncate(1)
+            stream.flush()
+        except OSError:
+            stream.close()
+            raise
         self.stream = stream
         return True
 
