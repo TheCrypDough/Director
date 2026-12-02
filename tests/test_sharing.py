@@ -139,10 +139,15 @@ class SharingTests(unittest.TestCase):
         def pixels(data):
             return subprocess.run(ffmpeg + ["-i", "pipe:0", "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"],
                                   input=data, capture_output=True, check=True, timeout=20).stdout
-        for ext, codec in ((".png", "png"), (".webp", "libwebp"), (".jpg", "mjpeg")):
+        for ext, codec in ((".png", "png"), (".webp", None), (".jpg", "mjpeg")):
             with self.subTest(ext=ext):
-                original = subprocess.run(ffmpeg + ["-i", str(source), "-vf", "scale=32:24", "-frames:v", "1", "-c:v", codec, "-f", "image2pipe", "pipe:1"],
-                                          capture_output=True, check=True, timeout=20).stdout
+                if ext == ".webp":
+                    # A 4x4 solid red lossless WebP. FFmpeg's native decoder
+                    # works on builds that omit the optional libwebp encoder.
+                    original = base64.b64decode("UklGRhwAAABXRUJQVlA4TA8AAAAvA8AAAAcQ9Y/+ByKi/wEA")
+                else:
+                    original = subprocess.run(ffmpeg + ["-i", str(source), "-vf", "scale=32:24", "-frames:v", "1", "-c:v", codec, "-f", "image2pipe", "pipe:1"],
+                                              capture_output=True, check=True, timeout=20).stdout
                 if ext == ".png":
                     chunk = b"tEXt" + secret
                     metadata = len(secret).to_bytes(4, "big") + chunk + zlib.crc32(chunk).to_bytes(4, "big")

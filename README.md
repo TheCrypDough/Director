@@ -8,7 +8,7 @@ Film images from *Tears of Steel*, © Blender Foundation, used under CC BY 3.0. 
 
 ## Get Director
 
-Download the archive for your operating system from [GitHub Releases](https://github.com/TheCrypDough/Director/releases) when available, or from the artifacts of a [successful desktop build](https://github.com/TheCrypDough/Director/actions/workflows/desktop.yml). Extract the archive and open Director. It opens your system browser and keeps a small launcher window running. Native packages include Python. FFmpeg is a separate prerequisite for clip editing and rendering. The [install guide](docs/install.md) lists supported architectures, workspace locations and build instructions.
+Download Director 0.1.0 for Windows x64, Apple Silicon macOS or Linux x64 from [GitHub Releases](https://github.com/TheCrypDough/Director/releases/tag/v0.1.0). Extract the archive and open Director. The launcher opens your system browser and keeps the workspace running. Each download includes Python. Install FFmpeg to edit clips or render movies. [Installation and build guide](docs/install.md)
 
 To run from source, install Python 3.11 or later, then run these commands in a terminal.
 

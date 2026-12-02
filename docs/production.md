@@ -4,7 +4,7 @@ Current version: 1.0 · 2026-12-01. Canonical implementation: `director/studio.p
 
 ## Saved canvases
 
-The local data directory contains one current `studio.json`. Writes replace that file atomically; revisions reject stale browser saves. Up to 100 boards retain ordered frames, spatial positions and sizes, shot links, prompts, notes and durations. Board export/import uses version 1 JSON. Import creates a new board ID, preserving the original board. JSON does not bundle image bytes: transfer the corresponding library images as well when moving between computers.
+The local data directory holds the current `studio.json`. Atomic saves and revision checks protect changes made in another window. Up to 100 boards retain ordered frames, spatial positions and sizes, shot links, prompts, notes and durations. Choose **Editable Director project** in the canvas export menu to move a board between computers. This portable JSON includes reference images and imported clips up to a combined 210 MiB. Import creates a new board ID and preserves the original board. The underlying board API also supports a lightweight version 1 JSON document that refers to media already present in the receiving library.
 
 `GET /api/studio/boards`, `POST /api/studio/boards`, `GET|PUT|DELETE /api/studio/boards/{id}`, `GET /api/studio/boards/{id}/export`, and `POST /api/studio/import` implement this contract. GET/PUT/POST return `{board: ...}` except the list route, which returns `{boards: [...], active_board_id: ...}`. A PUT accepts `{board, expected_revision}`. Frame order is array order; `x`, `y`, `width`, `height` preserve layout independently. Notes use `type: "note"`; film frames use the library `shot_id`.
 

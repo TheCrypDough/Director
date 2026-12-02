@@ -6,12 +6,12 @@ Current version: 0.1.0, 2026-12-01 UTC. This is the canonical desktop installati
 
 The native build packages Python, Director's interface, 24 licensed offline movie stills, public workflow skills, source attribution and documentation. No Python installation or paid API key is needed to open the app. Director uses the system browser as its workspace and a small native window to control its lifetime. Director’s original code and production skills use the [PolyForm Noncommercial License 1.0.0](../LICENSE). The packaged interpreter, libraries, font and images retain their own [third-party notices](third-party.md).
 
-Download the archive matching your operating system and CPU from the **Artifacts** section of a successful GitHub Actions “Test and build desktop apps” run. Builds appear after the workflow completes on the repository's main branch or a pull request. A maintainer can also run it manually. GitHub may require sign-in for workflow-artifact downloads; a release maintainer can attach these same archives and checksum files to a public GitHub Release for account-free downloads. This repository does not publish or sign a release automatically.
+Get the archive and matching `.sha256` file for your system from the [Director 0.1.0 release](https://github.com/TheCrypDough/Director/releases/tag/v0.1.0). The public release downloads work without a GitHub account. Development builds are also available from the **Artifacts** section of each successful [desktop workflow](https://github.com/TheCrypDough/Director/actions/workflows/desktop.yml).
 
 | System | Native download | Open |
 | --- | --- | --- |
 | Windows x64 | `Director-windows-x64.zip` | Extract the entire archive, then double-click `Director/Director.exe`. Keep its `_internal` folder beside the executable. |
-| macOS | `Director-macos-arm64.zip` or `Director-macos-x64.zip`, according to the runner CPU | Extract and move `Director.app` to Applications or another chosen folder, then open it. |
+| macOS Apple Silicon | `Director-macos-arm64.zip` | Extract and move `Director.app` to Applications or another chosen folder, then open it. Intel Macs can run from source using a compatible Python installation. |
 | Linux | `Director-linux-x64.tar.gz` | Extract, then run `Director/Director` in a desktop session. The tar archive preserves executable permissions. |
 
 The builds are unsigned development distributions. Normal operating-system trust checks still apply. Code signing and Apple notarization require the owner or release maintainer's separate credentials and release process; no signing credentials are included or requested here. The Linux target is Ubuntu 24.04 and newer compatible desktops; older glibc distributions may need a native rebuild. A build is specific to its OS and architecture, not a universal executable.
