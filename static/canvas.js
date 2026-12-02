@@ -1,5 +1,7 @@
 import {mountSharing} from "./sharing.js";
 import { dragPin, movePin, pinDrag, shotDrag } from "./canvas-dock.js";
+import { projectOptions } from "./project-folders.js";
+import { mountContactSheet } from "./contact-sheet.js";
 import {
   $,
   $$,
@@ -32,16 +34,16 @@ async function save(ctx, board, redraw = true) {
   }
   return updated;
 }
-function newProject(ctx, edit = false) {
-  const board = ctx.state.board;
+function newProject(ctx, edit = false, board = ctx.state.board) {
   const b = modal(
     edit ? "Project settings" : "New project",
-    `<form class="stack"><label>Project title<input name="title" maxlength="200" required value="${edit ? h(board.title) : ""}" placeholder="Untitled film"></label><label>Folder<input name="folder" maxlength="100" value="${edit ? h(board.folder || "") : ""}" placeholder="Optional"></label><label>Director’s brief<textarea name="notes" rows="3">${edit ? h(board.notes || "") : ""}</textarea></label><button class="primary">${edit ? "Save project" : "Create project"}</button></form>`,
+    `<form class="stack"><label>Project title<input name="title" maxlength="200" required value="${edit ? h(board.title) : ""}" placeholder="Untitled film"></label><label><span id="project-location-label">Location</span><select name="parent_id" aria-labelledby="project-location-label">${projectOptions(ctx.state, { selected: edit ? board.parent_id : null, exclude: edit ? board.id : null })}</select></label><label>Director’s brief<textarea name="notes" rows="3">${edit ? h(board.notes || "") : ""}</textarea></label><button class="primary">${edit ? "Save project" : "Create project"}</button></form>`,
   );
   $("form", b).onsubmit = guard(async (e) => {
     e.preventDefault();
     const data = formValues(e.target);
     data.title = data.title.trim();
+    data.parent_id ||= null;
     if (!data.title) throw Error("Give the project a title.");
     if (edit) {
       await save(ctx, { ...board, ...data });
@@ -210,52 +212,37 @@ async function portable(ctx, b, includeClips) {
 async function share(ctx, b) {
   const box = modal(
     "Export canvas",
-    `<div class="stack"><p>Downloads include original stills, canvas notes and source credits. The editable project also includes pinned clips.</p><button data-json>Editable Director project</button><button data-html>Printable contact sheet (HTML / PDF)</button><button data-zip>Still deck (ZIP)</button><output></output></div>`,
+    `<div class="stack"><p>The editable project includes original stills, clips, notes and source credits.</p><button data-json>Editable Director project</button><button data-zip>Still deck (ZIP)</button><output data-export-status></output><fieldset data-contact-sheet></fieldset></div>`,
   );
-  async function write(fmt, button) {
+  mountContactSheet($("[data-contact-sheet]", box), b, () => portable(ctx, b, false));
+  const exportStatus = $("[data-export-status]", box);
+  async function exportProject(button) {
     button.disabled = true;
     try {
-      const pack = await portable(ctx, b, fmt === "json");
-      if (fmt === "json") {
-        download(slug(b.title) + ".director.json", JSON.stringify(pack));
-      } else {
-        const lookup = new Map(pack.shots.map((s) => [s.id, s]));
-        const frames = b.frames
-          .map((f, i) => {
-            const s = lookup.get(f.shot_id);
-            return `<article>${s ? `<img alt="" src="${s.data_url}">` : ""}<h2>${i + 1}. ${h(f.title)}</h2><p>${h(f.notes || "")}</p>${s ? `<p>${h(s.film)} / ${h(f.duration)} seconds</p><small>${h(s.attribution)} ${h(s.license)} ${h(s.source_url)}</small>` : ""}</article>`;
-          })
-          .join("");
-        download(
-          slug(b.title) + ".html",
-          `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${h(b.title)}</title><style>body{max-width:1100px;margin:3rem auto;padding:0 2rem;font:16px/1.4 system-ui}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:1.5rem}img{width:100%}article{break-inside:avoid}small{overflow-wrap:anywhere}@media print{main{grid-template-columns:1fr 1fr}header{break-after:avoid}}</style><header><h1>${h(b.title)}</h1><p>${h(b.notes)}</p></header><main>${frames}</main></html>`,
-          "text/html",
-        );
-      }
-      $("output", box).textContent =
-        fmt === "html"
-          ? "Open the downloaded sheet and print to PDF."
-          : "Project downloaded.";
+      const pack = await portable(ctx, b, true);
+      const { board, parent_path } = await ctx.api(`/api/studio/boards/${b.id}/export`);
+      if (board.revision !== b.revision) throw Error("This board changed. Reopen the export dialog and try again.");
+      pack.parent_path = parent_path;
+      download(slug(b.title) + ".director.json", JSON.stringify(pack));
+      exportStatus.textContent = "Project downloaded.";
     } finally {
       button.disabled = false;
     }
   }
-  $("[data-json]", box).onclick = guard((e) => write("json", e.currentTarget));
-  $("[data-html]", box).onclick = guard((e) => write("html", e.currentTarget));
+  $("[data-json]", box).onclick = guard((e) => exportProject(e.currentTarget));
   $("[data-zip]", box).onclick = async (event) => {
     const button = event.currentTarget;
-    const output = $("output", box);
     button.disabled = true;
-    output.textContent = "Preparing still deck…";
+    exportStatus.textContent = "Preparing still deck…";
     try {
       const query = new URLSearchParams({revision: b.revision});
       const url = "/api/studio/boards/" + encodeURIComponent(b.id) + "/deck.zip?" + query;
       const response = await fetch(url);
       if (!response.ok) throw Error((await response.json()).error || "Could not export the still deck.");
       download(slug(b.title) + ".zip", await response.blob(), "application/zip");
-      output.textContent = "Still deck downloaded.";
+      exportStatus.textContent = "Still deck downloaded.";
     } catch (error) {
-      output.textContent = error.message;
+      exportStatus.textContent = error.message;
     } finally {
       button.disabled = false;
     }
@@ -302,7 +289,7 @@ function importProject(ctx) {
       if (ids.has(f.shot_id)) f.shot_id = ids.get(f.shot_id);
       if (f.shot_id) f.image_url = source(f);
     }
-    const r = await ctx.api("/api/studio/import", { board: pack.board });
+    const r = await ctx.api("/api/studio/import", { board: pack.board, parent_path: pack.parent_path });
     await ctx.refreshDesk();
     await ctx.updateBoards();
     await ctx.selectBoard(r.board.id);

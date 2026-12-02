@@ -11,6 +11,8 @@ import {
   formValues,
   slug,
 } from "./ui.js";
+import {openVisualSearch} from "./visual-search.js";
+import {mountTitles} from "./titles.js";
 
 const labels = {
   film: "Film",
@@ -106,7 +108,7 @@ function card(shot, ctx) {
   const showSource = shot.film && collectionForShot(shot) === originalsCollection;
   return `<article class="shot-card${selected ? " selected" : ""}" draggable="true" data-shot="${h(shot.id)}"><div class="still"><button data-inspect aria-label="Inspect ${h(shot.title)}"><img src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}" loading="lazy"></button><label class="select-shot"><input type="checkbox" aria-label="Select ${h(shot.title)}" ${selected ? "checked" : ""}></label><button class="pin" data-pin title="Pin to canvas" aria-label="Pin ${h(shot.title)} to canvas">${icon("plus")}</button></div><div class="caption"><div><button class="bare shot-type${shot.shot_size ? "" : " missing-type"}" data-edit-type>${h(shot.shot_size || "Set shot type")}</button>${subject ? `<button class="bare shot-title" data-inspect>${h(subject)}</button>` : ""}<p>${h(shot.film || shot.source_name)}${shot.year ? ` <span>(${h(shot.year)})</span>` : ""}${showSource ? ` · ${h(shot.source_name)}` : ""}</p></div><button class="icon-btn favorite ${saved ? "active" : ""}" aria-pressed="${saved}" data-fave aria-label="Favorite ${h(shot.title)}">${icon("star")}</button></div></article>`;
 }
-async function detail(shot, ctx) {
+function detail(shot, ctx, sequence = [], index = -1) {
   const clip = ctx.state.desk.clips[shot.id];
   const link = safeLink(shot.source_url);
   const original = collectionForShot(shot) === originalsCollection;
@@ -122,6 +124,30 @@ async function detail(shot, ctx) {
       )}</dl><div class="chips">${(shot.tags || []).map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p><a download="${h(slug(shot.title))}" href="${h(shot.thumbnail_url)}">Download still</a>${clip ? `<form id="trim"><h3>Export clip</h3><div class="form-grid"><label>Start (seconds)<input type="number" name="start" min="0" value="0" step=".1"></label><label>Duration (seconds)<input type="number" name="duration" min=".1" max="30" value="3" step=".1"></label><label>Format<select name="format"><option>mp4</option><option>gif</option></select></label></div><button>Trim & export</button><output></output></form>` : ""}</div></div>`,
     true,
   );
+  if (sequence.length > 1 && index >= 0) {
+    const browse = document.createElement("nav");
+    browse.setAttribute("aria-label", "Browse shots");
+    browse.className = "shot-inspection-nav";
+    browse.innerHTML = `<button type="button" data-step="-1" ${index === 0 ? "disabled" : ""}>Previous shot</button>
+      <span>${index + 1} of ${sequence.length}</span>
+      <button type="button" data-step="1" ${index + 1 === sequence.length ? "disabled" : ""}>Next shot</button>`;
+    $(".detail-view", box).before(browse);
+    function step(offset) {
+      const next = index + offset;
+      if (!sequence[next]) return;
+      const body = detail(sequence[next], ctx, sequence, next);
+      const button = $("[data-step='" + offset + "']:enabled", body) || $("[data-step]:enabled", body);
+      button?.focus();
+    }
+    for (const button of $$("[data-step]", browse)) {
+      button.onclick = () => step(Number(button.dataset.step));
+    }
+    browse.onkeydown = event => {
+      if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+      event.preventDefault();
+      step(event.key === "ArrowLeft" ? -1 : 1);
+    };
+  }
   const still = $(".detail-image", box);
   if (still) {
     still.draggable = true;
@@ -153,6 +179,18 @@ async function detail(shot, ctx) {
     ctx.go("library");
   };
   edit.after(related);
+  const similar = document.createElement("button");
+  similar.type = "button";
+  similar.textContent = "Find visually similar stills";
+  similar.onclick = () => openVisualSearch(
+    ctx, collectionForShot(shot), (match, matches, position) => detail(match, ctx, matches, position), shot,
+  );
+  related.after(similar);
+  const addElsewhere = document.createElement("button");
+  addElsewhere.type = "button";
+  addElsewhere.textContent = "Add to project…";
+  addElsewhere.onclick = () => ctx.addToProject([shot.id]);
+  similar.after(addElsewhere);
   $("[data-add]", box).onclick = guard(async () => {
     await ctx.pin([shot.id]);
     closeModal();
@@ -183,6 +221,7 @@ async function detail(shot, ctx) {
         out.textContent = err.message;
       }
     });
+  return box;
 }
 function editMetadata(shot, ctx, framingOnly = false) {
   const fields = framingOnly ? { shot_size: "Shot type", title: "Shot title", film: "Film" } : {
@@ -249,26 +288,7 @@ async function mountLibrary(el, ctx) {
   }
   let f = state.filters;
   if (kind === "titles") {
-    const result = await api("/api/shots?" + referenceQuery({ page_size: 1 }));
-    const films = result.facets.film || [];
-    const group = isOriginals() ? "project" : "film";
-    el.innerHTML = `<header class="page-head"><h1>Titles</h1><span class="count">${films.length} ${group}${films.length === 1 ? "" : "s"}</span></header><div class="title-grid"></div>`;
-    for (const item of films) {
-      const r = await api(
-        "/api/shots?" + referenceQuery({ film: item.value, page_size: 1 }),
-      );
-      const s = r.shots[0];
-      if (!s) continue;
-      const b = document.createElement("button");
-      b.className = "film-tile";
-      b.innerHTML = `<img src="${h(s.thumbnail_url)}" alt=""><strong>${h(item.value)}</strong><span>${item.count} ${item.count === 1 ? "shot" : "shots"}</span>`;
-      b.onclick = () => {
-        state.filters = { film: item.value };
-        ctx.go("library");
-      };
-      $(".title-grid", el).append(b);
-    }
-    return;
+    return mountTitles(el, ctx, collection(), isOriginals() ? "project" : "film", isCurrent);
   }
   el.innerHTML = `<header class="page-head"><div><h1>${isFav ? "Favorites" : "Shot library"}</h1>${isFav ? '<p class="subhead">References you’ve marked for another look.</p>' : ""}</div></header>
   ${isFav ? "" : `<div class="reference-toolbar">
@@ -278,7 +298,7 @@ async function mountLibrary(el, ctx) {
       <button type="button" id="import-deck" hidden>${icon("plus")} Import ShotDeck deck</button>
     </div>
   </div>`}
-  <form class="searchbar" role="search">${icon("search")}<input id="search" type="search" autocomplete="off" aria-label="Search shots" placeholder="Search light, subject, composition, or film…" value="${h(f.q || "")}"><button type="button" id="filters" aria-expanded="false">${icon("filter")} Filters</button></form>
+  <form class="searchbar" role="search">${icon("search")}<input id="search" type="search" autocomplete="off" aria-label="Search shots" placeholder="Search light, subject, composition, or film…" value="${h(f.q || "")}">${isFav ? "" : '<button type="button" id="visual-search">Find by image</button>'}<button type="button" id="filters" aria-expanded="false">${icon("filter")} Filters</button></form>
   <div class="quick-filters" hidden></div><div class="filter-drawer" hidden></div><div class="query-chips chips"></div><div id="library-body" aria-live="polite"></div>`;
 
   let knownSize = 0;
@@ -297,6 +317,9 @@ async function mountLibrary(el, ctx) {
     shotDeckActions = $("#shotdeck-actions", el),
     importDeck = $("#import-deck", el);
   const filterLabel = field => isOriginals() && field === "film" ? "Project" : labels[field];
+  if (!isFav) $("#visual-search", el).onclick = () => openVisualSearch(
+    ctx, collection(), (match, matches, position) => detail(match, ctx, matches, position),
+  );
   const facetRows = field => facets[field === "tag" ? "tags" : field === "color" ? "colors" : field] || [];
   function facetOptions(field, placeholder, showCount = false) {
     const selected = facetValues(f[field]);
@@ -462,7 +485,7 @@ async function mountLibrary(el, ctx) {
       )
       .join(
         "",
-      )}</select></div></div><div class="multi-actions" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button></div><div class="shot-grid ${selection ? "selecting" : ""}">${r.shots.map((s) => card(s, ctx)).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : "No matching shots"}</h2><p>${isFav ? "Star a shot in the library to keep it here." : "Try a broader search, clear a filter, or import a reference."}</p></div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
+      )}</select></div></div><div class="multi-actions row" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button><button id="add-many">Add selected to project…</button></div><div class="shot-grid ${selection ? "selecting" : ""}">${r.shots.map((s) => card(s, ctx)).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : "No matching shots"}</h2><p>${isFav ? "Star a shot in the library to keep it here." : "Try a broader search, clear a filter, or import a reference."}</p></div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
     $("#sort", body).onchange = guard(async (e) => {
       f.sort = e.target.value;
       await applyFilters();
@@ -479,6 +502,13 @@ async function mountLibrary(el, ctx) {
       selection = false;
       await load();
     });
+    $("#add-many", body).onclick = () => {
+      if (!state.selected.size) return toast("Select a shot first");
+      ctx.addToProject([...state.selected], () => {
+        selection = false;
+        return load();
+      });
+    };
     $$("[data-page]", body).forEach(
       (b) =>
         (b.onclick = guard(async () => {
@@ -513,7 +543,7 @@ async function mountLibrary(el, ctx) {
         $(".still", node).append(preview);
       }
       $$("[data-inspect]", node).forEach(
-        (b) => (b.onclick = guard(() => detail(shot, ctx))),
+        (b) => (b.onclick = guard(() => detail(shot, ctx, r.shots, i))),
       );
       $("[data-edit-type]", node).onclick = () => editMetadata(shot, ctx, true);
       $("[data-pin]", node).onclick = guard(async () => {
@@ -709,4 +739,4 @@ async function mountSources(el, ctx) {
   });
 }
 
-export { mountLibrary, importShot, mountSources, collectionForShot, originalsCollection, libraryFilterParams, readLibraryFilters };
+export { mountLibrary, importShot, mountSources, collectionForShot, originalsCollection, libraryFilterParams, readLibraryFilters, detail };

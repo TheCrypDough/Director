@@ -212,7 +212,7 @@ class Studio:
         if self.path.exists():
             try:
                 self.state = json.loads(self.path.read_text(encoding="utf-8"))
-                if self.state.get("version") != 1 or not isinstance(self.state.get("boards"), list):
+                if self.state.get("version") != 1 or not isinstance(self.state.get("boards"), list) or not isinstance(self.state.get("folders", []), list):
                     raise ValueError("unsupported studio data")
             except (ValueError, OSError) as error:
                 raise StudioError(f"Cannot load {self.path.name}; preserve this file and repair it before continuing: {error}", 500) from error
@@ -221,6 +221,11 @@ class Studio:
                 job.update(status="interrupted", error="Director stopped before recording completion. Remote submission outcome may be unknown; check provider status before retrying.")
         if not self.state["boards"]:
             self.state["boards"].append(self._board({"title": "Untitled film"}))
+        folders = self.state.setdefault("folders", [])
+        for board in self.state["boards"]:
+            label = board.pop("folder", None)
+            if "parent_id" not in board:
+                board["parent_id"] = self._restore_parent_path([str(label)], folders) if label else None
         self._save()
 
     @contextmanager
@@ -235,6 +240,117 @@ class Studio:
         temporary = self.path.with_suffix(".json.tmp")
         temporary.write_text(json.dumps(self.state, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
         os.replace(temporary, self.path)
+
+    def _save_projects(self, boards, folders):
+        previous = self.state["boards"], self.state["folders"]
+        self.state["boards"], self.state["folders"] = boards, folders
+        try:
+            self._save()
+        except (OSError, ValueError):
+            self.state["boards"], self.state["folders"] = previous
+            raise
+
+    def _projects(self):
+        return {item["id"]: item for item in (*self.state["folders"], *self.state["boards"])}
+
+    def _validate_parent(self, parent_id, moving_id=None):
+        if parent_id is None:
+            return None
+        projects = self._projects()
+        if not isinstance(parent_id, str) or parent_id not in projects:
+            raise StudioError("Choose an existing project or folder.")
+        ancestor = parent_id
+        visited = set()
+        while ancestor in projects:
+            if ancestor == moving_id or ancestor in visited:
+                raise StudioError("A project or folder cannot be moved inside itself.")
+            visited.add(ancestor)
+            ancestor = projects[ancestor].get("parent_id")
+        return parent_id
+
+    def _restore_parent_path(self, path, folders, include_boards=False):
+        if not isinstance(path, list) or len(path) > 300 or any(not isinstance(title, str) or not title for title in path):
+            raise StudioError("Invalid project folder path.")
+        if sum(len(title) for title in path) > 2_000_000:
+            raise StudioError("Project folder path exceeds the 2 MB limit.")
+        parent_id = None
+        for title in path:
+            candidates = folders + self.state["boards"] if include_boards else folders
+            match = next((item for item in candidates if item["title"] == title and item.get("parent_id") == parent_id), None)
+            if match is None:
+                match = self._new_folder(title, parent_id, folders)
+            parent_id = match["id"]
+        return parent_id
+
+    def _new_folder(self, title, parent_id, folders):
+        if len(folders) >= 200:
+            raise StudioError("Folder limit reached (200). Remove an empty folder before adding more.")
+        folder = {"id": uuid.uuid4().hex, "title": title, "parent_id": parent_id}
+        folders.append(folder)
+        return folder
+
+    def _parent_path(self, item):
+        projects = self._projects()
+        path = []
+        visited = set()
+        parent_id = item.get("parent_id")
+        while parent_id in projects:
+            if parent_id in visited:
+                raise StudioError("This project's folder hierarchy contains a cycle.", 409)
+            visited.add(parent_id)
+            parent = projects[parent_id]
+            path.append(parent["title"] or "Untitled film")
+            parent_id = parent.get("parent_id")
+        return list(reversed(path))
+
+    def _create_board(self, data, parent_path=None, importing=False):
+        boards = self.state["boards"]
+        if len(boards) >= 100:
+            raise StudioError("Board limit reached (100). Export and archive a board before adding more.")
+        board = self._board(data)
+        folders = self.state["folders"].copy()
+        label = board.pop("folder", None)
+        source_parent = board.get("parent_id")
+        if importing and isinstance(source_parent, str) and source_parent in self._projects():
+            board["parent_id"] = self._validate_parent(source_parent)
+        elif parent_path is not None:
+            board["parent_id"] = self._restore_parent_path(parent_path, folders, include_boards=True)
+        elif label and (importing or "parent_id" not in board):
+            board["parent_id"] = self._restore_parent_path([str(label)], folders)
+        elif importing:
+            board["parent_id"] = None
+        else:
+            board["parent_id"] = self._validate_parent(board.get("parent_id"))
+        self._save_projects([*boards, board], folders)
+        return {"board": copy.deepcopy(board)}
+
+    def _require_no_children(self, item_id):
+        if any(item.get("parent_id") == item_id for item in self._projects().values()):
+            raise StudioError("Move its projects and folders before removing it.", 409)
+
+    def _handle_folders(self, method, parts, payload):
+        boards = self.state["boards"]
+        folders = self.state["folders"].copy()
+        existing = next((folder for folder in folders if len(parts) == 2 and folder["id"] == parts[1]), None)
+        if (len(parts) == 1 and method == "POST") or (existing and method == "PUT"):
+            title = payload.get("title", existing["title"] if existing else "")
+            if not isinstance(title, str) or not title.strip() or len(title.strip()) > 200:
+                raise StudioError("Give the folder a title of up to 200 characters.")
+            parent_id = payload.get("parent_id", existing["parent_id"] if existing else None)
+            self._validate_parent(parent_id, existing["id"] if existing else None)
+            if existing:
+                folder = {**existing, "title": title.strip(), "parent_id": parent_id}
+                folders[folders.index(existing)] = folder
+            else:
+                folder = self._new_folder(title.strip(), parent_id, folders)
+            self._save_projects(boards, folders)
+            return {"folder": copy.deepcopy(folder)}
+        if existing and method == "DELETE":
+            self._require_no_children(existing["id"])
+            folders.remove(existing)
+            self._save_projects(boards, folders)
+            return {"deleted": existing["id"]}
+        raise StudioError("Folder not found", 404)
 
     def _board(self, data, existing=None):
         if not isinstance(data, dict):
@@ -302,17 +418,14 @@ class Studio:
                 raise StudioError("This Director workspace has closed.", 409)
             if parts == ["boards"]:
                 if method == "GET":
-                    return {"boards": copy.deepcopy(self.state["boards"]), "active_board_id": self.state["boards"][0]["id"] if self.state["boards"] else None}
+                    return {"boards": copy.deepcopy(self.state["boards"]), "folders": copy.deepcopy(self.state["folders"]), "active_board_id": self.state["boards"][0]["id"] if self.state["boards"] else None}
                 if method == "POST":
-                    if len(self.state["boards"]) >= 100:
-                        raise StudioError("Board limit reached (100). Export and archive a board before adding more.")
-                    board = self._board(payload.get("board", payload))
-                    self.state["boards"].append(board)
-                    self._save()
-                    return {"board": copy.deepcopy(board)}
+                    return self._create_board(payload.get("board", payload))
+            if parts and parts[0] == "folders":
+                return self._handle_folders(method, parts, payload)
             if parts == ["import"] and method == "POST":
                 data = payload.get("board", payload)
-                return self.handle("POST", "/api/studio/boards", {"board": data})
+                return self._create_board(data, payload.get("parent_path"), importing=True)
             if parts == ["production", "status"] and method == "GET":
                 jobs = self.state["jobs"]
                 if payload.get("board_id"):
@@ -334,19 +447,30 @@ class Studio:
                         return {"board": copy.deepcopy(board)}
                     if method == "PUT":
                         data = payload.get("board", payload)
+                        if not isinstance(data, dict):
+                            raise StudioError("A board must be an object")
                         revision = payload.get("expected_revision", data.get("revision"))
                         if revision is not None and revision != board["revision"]:
                             raise StudioError("This board changed in another window. Reload before saving.", 409)
                         replacement = self._board(data, board)
-                        self.state["boards"][self.state["boards"].index(board)] = replacement
-                        self._save()
+                        folders = self.state["folders"].copy()
+                        label = replacement.pop("folder", None)
+                        if "parent_id" not in data and "folder" in data:
+                            replacement["parent_id"] = self._restore_parent_path([str(label)], folders) if label else None
+                        else:
+                            replacement["parent_id"] = self._validate_parent(data.get("parent_id", board.get("parent_id")), board["id"])
+                        boards = self.state["boards"].copy()
+                        boards[boards.index(board)] = replacement
+                        self._save_projects(boards, folders)
                         return {"board": copy.deepcopy(replacement)}
                     if method == "DELETE":
-                        self.state["boards"].remove(board)
-                        self._save()
+                        self._require_no_children(board["id"])
+                        boards = self.state["boards"].copy()
+                        boards.remove(board)
+                        self._save_projects(boards, self.state["folders"])
                         return {"deleted": board["id"]}
                 if len(parts) == 3 and parts[2] == "export" and method == "GET":
-                    return {"format": "director-board", "version": 1, "board": copy.deepcopy(board)}
+                    return {"format": "director-board", "version": 1, "board": copy.deepcopy(board), "parent_path": self._parent_path(board)}
                 if len(parts) == 3 and parts[2] == "handoff" and method == "POST":
                     return self.handoff(board, payload)
                 if len(parts) == 3 and parts[2] == "render" and method == "POST":

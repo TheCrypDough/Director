@@ -28,6 +28,10 @@ Use `py -3 -m director` on Windows or `python3 -m director` on macOS and Linux i
 4. Open **AI chat** on the left, or **Ask Director** at the bottom. Both views use the same conversation for the current project. Choose a production skill if useful. Sending uses your selected, signed-in Codex or Claude Code CLI and shares the stated project context with that host. Choose **Use in production** on a saved reply to review it and save it to the project brief or an individual shot’s motion prompt.
 5. Choose **Production** to render an MP4 locally with FFmpeg. For generated footage, connect the official Higgsfield MCP in your own host, review the model and its quote, and approve generation there. The advanced direct-MCP route supports live discovery, quotes, submission and job status with an authorized token. [Production guide](docs/production.md)
 
+Use **Find by image** or **Find visually similar stills** to compare colors and light placement with local FFmpeg. **Discover** shows recent references and cinematography studies. **Titles** lets you search by title, genre, or crew when those annotations are present. [Source and matching guide](docs/sources.md#visual-matching-and-title-discovery)
+
+Use **Projects → New folder** to organize projects and sub-decks. From a still or a selection, **Add to project** can use an existing deck or create one. Canvas contact sheets support portrait or landscape layouts, one to four columns, optional notes, and PDF through browser printing.
+
 ## What updates
 
 Your workspace has a private feed of imported ShotDeck references. It lists the original images and their saved framing labels, and updates when another export arrives. [Private feed and pagination](docs/sources.md#private-shotdeck-feed)

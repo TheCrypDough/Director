@@ -447,6 +447,7 @@ dialog.with-canvas > .drawer.right {
   background: none;
   border: 0;
   flex: 1;
+  min-width: 0;
   padding: 6px 0;
 }
 .searchbar button {
@@ -690,11 +691,27 @@ dialog.with-canvas > .drawer.right {
 .film-tile span {
   padding: 0 12px;
 }
+.title-tools {
+  flex-wrap: wrap;
+  margin-bottom: 1.25rem;
+}
+.title-entry .film-tile {
+  width: 100%;
+}
+.title-detail {
+  margin-top: .25rem;
+}
 .study-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:24px 16px}
 .study-card{display:block;text-align:left;background:transparent;border:none;padding:0}
 .study-card img{width:100%;aspect-ratio:2.2;object-fit:cover;display:block}
 .study-card span{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:8px 0}
 .study-card strong{font:normal 24px var(--serif)}.study-card small{color:var(--muted);font-size:12px}
+.discovery-shelf {
+  margin-block: 1.25rem 2rem;
+}
+.discovery-shelf h2 {
+  margin-bottom: .7rem;
+}
 .film-tile span {
   font-size: 13px;
   color: var(--muted);
@@ -927,6 +944,21 @@ dialog.wide {
   max-height: 51vh;
   object-fit: contain;
   background: var(--shade);
+}
+.shot-inspection-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.shot-inspection-nav span {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.visual-query {
+  max-width: 28rem;
 }
 .detail-info {
   padding-top: 14px;

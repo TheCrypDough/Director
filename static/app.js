@@ -2,6 +2,7 @@ import { $, $$, h, icon, api, toast, guard } from "./ui.js";
 import { mountLibrary, mountSources, importShot, originalsCollection, libraryFilterParams, readLibraryFilters } from "./library.js";
 import { mountCanvas, mountCanvasDrawer, newProject } from "./canvas.js";
 import { mountChat } from "./chat.js";
+import { addToProject, mountProjectSidebar } from "./project-folders.js";
 import { installCanvasDock } from "./canvas-dock.js";
 import { mountDiscover } from "./discover.js";
 import { mountKnowledge } from "./knowledge.js";
@@ -23,6 +24,7 @@ const state = {
   page: "library",
   board: null,
   boards: [],
+  folders: [],
   desk: null,
   libraryCollection: "shotdeck",
   filters: {},
@@ -41,6 +43,8 @@ const ctx = {
   updateBoards,
   selectBoard,
   pin,
+  addToProject: (ids, onAdded) => addToProject(ctx, ids, onAdded),
+  createBoardWithShots,
   openCanvas,
   sidebars,
   route,
@@ -71,6 +75,7 @@ async function refreshDesk() {
 async function updateBoards() {
   const data = await api("/api/studio/boards");
   state.boards = data.boards;
+  state.folders = data.folders;
   const saved = state.board?.id || localStorage.getItem("director.project");
   const choice =
     state.boards.find((x) => x.id === saved) ||
@@ -82,23 +87,22 @@ async function updateBoards() {
 }
 async function selectBoard(id) {
   state.board = (await api("/api/studio/boards/" + id)).board;
+  rememberBoard(state.board);
   localStorage.setItem("director.project", id);
   await sidebars();
   if (["film", "canvas"].includes(state.page)) await route();
 }
-async function pin(ids, position) {
-  const boardId = state.board.id;
-  const board = (await api("/api/studio/boards/" + boardId)).board;
+async function shotPins(ids, start = 0, position) {
   const shots = await Promise.all(
     ids.map((id) => api("/api/shots/" + encodeURIComponent(id))),
   );
-  for (const [i, shot] of shots.entries()) {
-    const n = board.frames.length;
+  return shots.map((shot, i) => {
+    const n = start + i;
     const type = shot.shot_size || "";
     const normalizedTitle = shot.title.toLowerCase();
     const framedTitle = type && normalizedTitle !== type.toLowerCase() && !normalizedTitle.startsWith(type.toLowerCase() + " · ")
       ? `${type} · ${shot.title}` : shot.title;
-    board.frames.push({
+    return {
       id: crypto.randomUUID(),
       type: "shot",
       shot_id: shot.id,
@@ -113,15 +117,32 @@ async function pin(ids, position) {
         : 40 + Math.floor(n / 4) * 235,
       width: 300,
       height: 170,
-    });
-  }
-  const result = await api("/api/studio/boards/" + board.id, board, "PUT");
-  if (state.board.id === board.id) state.board = result.board;
+    };
+  });
+}
+function rememberBoard(board) {
+  const index = state.boards.findIndex(item => item.id === board.id);
+  if (index < 0) state.boards.push(board);
+  else state.boards[index] = board;
+  if (state.board.id === board.id) state.board = board;
+}
+async function finishPin(board, count) {
+  rememberBoard(board);
   state.selected.clear();
   await sidebars();
-  toast(
-    `${shots.length === 1 ? "Shot" : shots.length + " shots"} pinned to ${board.title}`,
-  );
+  toast(`${count === 1 ? "Shot" : `${count} shots`} pinned to ${board.title}`);
+}
+async function pin(ids, position, boardId = state.board.id) {
+  const path = "/api/studio/boards/" + boardId;
+  const { board } = await api(path);
+  board.frames.push(...await shotPins(ids, board.frames.length, position));
+  const result = await api(path, board, "PUT");
+  await finishPin(result.board, ids.length);
+}
+async function createBoardWithShots(data, ids) {
+  const frames = await shotPins(ids);
+  const { board } = await api("/api/studio/boards", { ...data, frames });
+  await finishPin(board, ids.length);
 }
 function openCanvas() {
   state.canvasOpen = true;
@@ -164,34 +185,7 @@ async function sidebars() {
   floating.hidden = !state.chatFloat;
   document.body.classList.toggle("left-open", !left.hidden);
   document.body.classList.toggle("right-open", !right.hidden);
-  if (state.left === "projects") {
-    left.innerHTML = `<header class="panel-head"><h2>Projects</h2><button class="icon-btn shut" aria-label="Close projects">${icon("close")}</button></header><button id="new-project">${icon("plus")} New project</button><div class="project-list">${state.boards.map((b) => `<button data-project="${h(b.id)}" class="${b.id === state.board.id ? "chosen" : ""}">${icon("canvas")}${h(b.id === state.board.id ? state.board.title : b.title)}</button>`).join("")}</div>`;
-    const list = $(".project-list", left);
-    const projects = Array.from(list.children);
-    const grouped = new Map();
-    state.boards.forEach((board, index) => {
-      const folder = String(board.folder || "");
-      if (!grouped.has(folder)) grouped.set(folder, []);
-      grouped.get(folder).push(projects[index]);
-    });
-    list.replaceChildren();
-    for (const [name, items] of grouped) {
-      if (!name) {
-        list.append(...items);
-        continue;
-      }
-      const folder = document.createElement("details");
-      folder.open = true;
-      const summary = document.createElement("summary");
-      summary.textContent = name;
-      folder.append(summary, ...items);
-      list.append(folder);
-    }
-    $("#new-project").onclick = () => newProject(ctx);
-    $$("[data-project]", left).forEach(
-      (b) => (b.onclick = guard(() => selectBoard(b.dataset.project))),
-    );
-  }
+  if (state.left === "projects") mountProjectSidebar(left, ctx, newProject);
   if (state.left === "chat") mountChat(left, ctx, "sidebar");
   if (state.left)
     $(".shut", left).onclick = () => {
