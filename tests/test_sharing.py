@@ -13,9 +13,10 @@ import urllib.request
 from unittest.mock import patch
 import zlib
 
-from director.catalog import Catalog, SEED_DIR
+from director.catalog import Catalog
 from director.sharing import Sharing, SharingError, public_base, public_image, safe_link
 from director.studio import Studio
+from media_fixtures import JPEG, PATTERN_JPEG
 
 
 class QuietStaticHandler(SimpleHTTPRequestHandler):
@@ -32,11 +33,22 @@ class SharingTests(unittest.TestCase):
         self.hosted.mkdir()
         self.catalog = Catalog(self.private)
         self.studio = Studio(self.private, self.catalog)
-        shots = self.catalog.search({})["shots"]
-        self.shots = shots
+        fixtures = (
+            (PATTERN_JPEG, "Selected chart", "Synthetic test chart"),
+            (JPEG, "Other chart", "Unselected synthetic test chart"),
+        )
+        self.shots = [
+            self.catalog.import_shot({
+                "image_base64": base64.b64encode(image).decode(),
+                "title": title,
+                "attribution": credit,
+                "license": "CC BY 3.0",
+            })
+            for image, title, credit in fixtures
+        ]
         board = self.studio.handle("GET", "/api/studio/boards")["boards"][0]
         board.update(title="Public title <script>alert(1)</script>", notes="PRIVATE BOARD SECRET")
-        board["frames"] = [{"id": "chosen", "shot_id": shots[0]["id"], "title": '<img src=x onerror="alert(1)">', "notes": "EXPLICIT NOTE <script>bad</script>", "prompt": "PRIVATE PROMPT SECRET"}, {"id": "unselected", "shot_id": shots[1]["id"], "title": "UNSELECTED SECRET", "notes": "NEVER SHARE THIS"}]
+        board["frames"] = [{"id": "chosen", "shot_id": self.shots[0]["id"], "title": '<img src=x onerror="alert(1)">', "notes": "EXPLICIT NOTE <script>bad</script>", "prompt": "PRIVATE PROMPT SECRET"}, {"id": "unselected", "shot_id": self.shots[1]["id"], "title": "UNSELECTED SECRET", "notes": "NEVER SHARE THIS"}]
         self.board = self.studio.handle("PUT", "/api/studio/boards/" + board["id"], board)["board"]
         self.sharing = Sharing(self.private, self.catalog, self.studio, self.hosted, "https://shares.example.org/director/")
 
@@ -65,7 +77,7 @@ class SharingTests(unittest.TestCase):
         self.assertIn("&lt;img", text)
         self.assertIn("&lt;script&gt;bad&lt;/script&gt;", text)
         self.assertNotIn("<script>", text)
-        for secret in ("PRIVATE PROMPT SECRET", "PRIVATE BOARD SECRET", "UNSELECTED SECRET", "NEVER SHARE THIS", str(self.private), self.shots[1]["attribution"] + "_not_selected"):
+        for secret in ("PRIVATE PROMPT SECRET", "PRIVATE BOARD SECRET", "UNSELECTED SECRET", "NEVER SHARE THIS", str(self.private), self.shots[1]["attribution"]):
             self.assertNotIn(secret, text)
         self.assertIn(self.shots[0]["attribution"], text)
         self.assertIn("CC BY 3.0", text)
@@ -105,8 +117,7 @@ class SharingTests(unittest.TestCase):
         self.assertEqual("https://credits.example.org/work", safe_link("https://credits.example.org/work"))
         for private_url in ("https://credits.example.org/work?signature=private", "https://credits.example.org/#access", "https://user@credits.example.org/work"):
             self.assertIsNone(safe_link(private_url))
-        image = (SEED_DIR / "tos-01.jpg").read_bytes()
-        shot = self.catalog.import_shot({"title": "Personal still", "image_base64": base64.b64encode(image + b"trailing-private").decode(), "attribution": "Owner credit"})
+        shot = self.catalog.import_shot({"title": "Personal still", "image_base64": base64.b64encode(PATTERN_JPEG + b"trailing-private").decode(), "attribution": "Owner credit"})
         self.board["frames"][0]["shot_id"] = shot["id"]
         self.board = self.studio.handle("PUT", "/api/studio/boards/" + self.board["id"], self.board)["board"]
         with self.assertRaises(SharingError):
@@ -135,7 +146,8 @@ class SharingTests(unittest.TestCase):
         self.assertEqual(1, record["frame_count"])
 
     def test_embedded_jpeg_metadata_is_removed_without_modifying_original(self):
-        original = (SEED_DIR / "tos-01.jpg").read_bytes()
+        source = self.catalog.media_path(self.shots[0]["id"])
+        original = source.read_bytes()
         marker = b"Exif\0\0PRIVATE GPS METADATA"
         preview = b"JFXX\0PRIVATE THUMBNAIL"
         app0 = b"\xff\xe0" + (len(preview) + 2).to_bytes(2, "big") + preview
@@ -145,11 +157,10 @@ class SharingTests(unittest.TestCase):
         self.assertNotIn(marker, cleaned)
         self.assertNotIn(preview, cleaned)
         self.assertNotIn(b"TRAILING PRIVATE DATA", cleaned)
-        self.assertEqual(original, (SEED_DIR / "tos-01.jpg").read_bytes())
+        self.assertEqual(original, source.read_bytes())
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg required to verify independent still decoding")
     def test_real_png_webp_and_jpeg_keep_decoded_pixels_without_metadata(self):
-        source = SEED_DIR / "tos-01.jpg"
         secret = b"comment\0Private location"
         ffmpeg = [shutil.which("ffmpeg"), "-nostdin", "-v", "error"]
         def pixels(data):
@@ -162,8 +173,8 @@ class SharingTests(unittest.TestCase):
                     # works on builds that omit the optional libwebp encoder.
                     original = base64.b64decode("UklGRhwAAABXRUJQVlA4TA8AAAAvA8AAAAcQ9Y/+ByKi/wEA")
                 else:
-                    original = subprocess.run(ffmpeg + ["-i", str(source), "-vf", "scale=32:24", "-frames:v", "1", "-c:v", codec, "-f", "image2pipe", "pipe:1"],
-                                              capture_output=True, check=True, timeout=20).stdout
+                    original = subprocess.run(ffmpeg + ["-i", "pipe:0", "-vf", "scale=32:24", "-frames:v", "1", "-c:v", codec, "-f", "image2pipe", "pipe:1"],
+                                              input=PATTERN_JPEG, capture_output=True, check=True, timeout=20).stdout
                 if ext == ".png":
                     chunk = b"tEXt" + secret
                     metadata = len(secret).to_bytes(4, "big") + chunk + zlib.crc32(chunk).to_bytes(4, "big")

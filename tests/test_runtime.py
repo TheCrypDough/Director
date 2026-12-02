@@ -19,7 +19,8 @@ class RuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             data_dir = Path(directory) / "chosen workspace"
             catalog = Catalog(data_dir)
-            catalog.configure_sources({"sources": [{"id": source["id"], "enabled": False} for source in catalog.source_status()["sources"]]})
+            self.assertEqual(catalog.source_status()["sources"], [])
+            catalog.configure_sources({"sources":[{"id":"owner-feed", "kind":"json", "url":"https://example.org/my-feed", "enabled":False}]})
             command = [sys.executable, str(launcher), "--sync"]
             with LocalServer(0, data_dir, schedule=False):
                 completed = subprocess.run([*command, "--data-dir", str(data_dir)], cwd=directory, capture_output=True, text=True, timeout=15)
@@ -113,7 +114,7 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(before, {p.relative_to(first_dir): p.read_bytes() for p in first_dir.rglob("*.json")})
                 # --sync uses Catalog directly: its SQLite updates can coexist,
                 # while a second Studio/server cannot overwrite the same boards.
-                self.assertEqual(24, Catalog(first_dir).search({})["total"])
+                self.assertEqual(0, Catalog(first_dir).search({})["total"])
                 with LocalServer(0, Path(directory) / "isolated", schedule=False):
                     pass
             with LocalServer(0, first_dir, schedule=False):

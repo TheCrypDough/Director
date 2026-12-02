@@ -6,9 +6,10 @@ from threading import RLock
 
 
 class Conversations:
-    def __init__(self, directory, studio):
+    def __init__(self, directory, studio, knowledge):
         self.db = directory / "chat.sqlite3"
         self.studio = studio
+        self.knowledge = knowledge
         self.lock = RLock()
         self.skill_root = Path(__file__).resolve().parents[1] / "skills"
         with closing(sqlite3.connect(self.db)) as db:
@@ -57,9 +58,14 @@ class Conversations:
             selected = payload.get("skill")
             prompt = question
             if selected:
-                if selected not in self.skills():
-                    raise ValueError("Choose a bundled production skill.")
-                guidance = (self.skill_root / selected / "SKILL.md").read_text(encoding="utf-8")
+                if not isinstance(selected, str) or len(selected) > 100:
+                    raise ValueError("Choose an available production skill.")
+                if selected in self.skills():
+                    guidance = (self.skill_root / selected / "SKILL.md").read_text(encoding="utf-8")
+                else:
+                    if payload.get("confirm_private_skill") is not True:
+                        raise ValueError("Confirm that the selected private skill’s instructions may be shared with your AI host.")
+                    guidance = self.knowledge.private_skill_guidance(selected)
                 prompt = "Use this Director workflow for my request.\n\n" + guidance[:16000] + "\n\nMy request:\n" + question
             messages.append({"role": "user", "content": prompt})
             host = payload.get("host", "codex")

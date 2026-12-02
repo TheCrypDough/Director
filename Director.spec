@@ -10,10 +10,9 @@ from PyInstaller.utils.hooks import copy_metadata
 
 root = Path(SPECPATH)
 datas = [(str(root / "static"), "static"),
-         (str(root / "director" / "seeds"), "director/seeds"),
          (str(root / "skills"), "skills"),
-         (str(root / "docs"), "docs"),
          (str(root / "LICENSE"), ".")]
+datas += [(str(document), "docs") for document in sorted((root / "docs").glob("*.md"))]
 datas += [(str(root / "licenses" / component), "third-party/" + component)
           for component in ("libmpdec", "openssl", "tcl", "tk")]
 datas += copy_metadata("certifi") + copy_metadata("pyinstaller")

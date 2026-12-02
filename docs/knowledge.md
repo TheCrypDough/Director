@@ -1,10 +1,12 @@
 # Private production knowledge library
 
-Current implementation: 2026-12-01. The canonical runtime location is `userdata/knowledge/` inside the checkout. This directory is private and must remain ignored by Git. Public code and the general skill under `skills/director-reference-workflow/` contain no imported source excerpts.
+Knowledge lives under `knowledge/` inside the current Director workspace. In the source checkout this defaults to `userdata/knowledge/`, which is private and ignored by Git. Public code and the general skill under `skills/director-reference-workflow/` contain no imported source excerpts.
 
 ## Import and verify
 
-Run from the repository root:
+In the desktop window, use **Open existing workspace…** to see already imported references and private skills. To import into the active workspace, choose **Import reference folders…** and select `13_Cinematography_and_Production`. Choose **Yes** to also select `14_AI_Meta_Tokens_and_Resources`, then choose **No** to import both. Director reports the result and opens Knowledge.
+
+From the repository root, the CLI supports the same import:
 
 ```powershell
 python -m director.knowledge import --source 'C:/path/to/13_Cinematography_and_Production' --source 'C:/path/to/14_AI_Meta_Tokens_and_Resources'
@@ -27,7 +29,7 @@ Imported model names, tool capabilities, prices, token-effectiveness rankings an
 
 ## Server integration
 
-Construct `Knowledge(data_dir)` where `data_dir` is the shared `userdata` directory. Route `/api/knowledge...` to `knowledge.handle(method, path, payload)`; it returns JSON-compatible values or `None` for a missing resource. Mutations are deliberately CLI-only. Route `/knowledge-files/<opaque-document-id>` through `knowledge.file(path)` and serve only the returned indexed path. Reject `None`, send `X-Content-Type-Options: nosniff`, and force attachment for formats other than safe raster images/plain text. Do not expose the entire data directory as a static directory.
+Construct `Knowledge(data_dir)` where `data_dir` is the active workspace directory. The desktop chooser and CLI call the local importer directly. Browser APIs are read-only. Route `/api/knowledge...` to `knowledge.handle(method, path, payload)`; it returns JSON-compatible values or `None` for a missing resource. Route `/knowledge-files/<opaque-document-id>` through `knowledge.file(path)` and serve only the returned indexed path. Reject `None`, send `X-Content-Type-Options: nosniff`, and force attachment for formats other than safe raster images/plain text. Do not expose the entire data directory as a static directory.
 
 Endpoints:
 
@@ -37,7 +39,7 @@ Endpoints:
 - `GET /api/knowledge/documents/<id>`: complete text, headings, source path, hash and original-file URL.
 - `GET /api/knowledge/skills` and `GET /api/knowledge/skills/<id>`: private generated skills and source IDs.
 
-`mountKnowledge(container, api)` in `static/knowledge.js` mounts the browser UI, starting with the bundled skills. They remain browseable, readable and usable on a fresh install with no private imports. Public skill details offer **Use in AI chat**, dispatching `window` event `director:use-skill` with `{name: '<canonical-skill-folder>'}`. Private topic guides do not dispatch that event. Imported source references are linked without replacing public skill text with private excerpts. `api(path, payload?, method?)` should return parsed JSON. Its returned cleanup function cancels pending UI updates when unmounting.
+The browser starts in **Production skills**. Use **Skill edition** to show bundled skills or the complete private set of task editions and topic guides. Bundled skills work on a fresh install. **Use in AI chat** selects the edition you opened. To send private instructions, check **Share this private skill’s instructions with the selected host** and click **Send**. Director sends that guide’s instructions, conversation and canvas notes. Original documents, visual maps, and the guide’s local filenames, hashes, and source links stay in the workspace.
 
 A running `Knowledge` instance notices atomic index changes from the CLI and refreshes on its next request. Native bundles must include `skills/manifest.json` and the complete bundled skill folders next to the static resources. See [skill-evaluation.md](skill-evaluation.md) for actual upstream NVIDIA checks, reproducible commands and the limits of static evaluation.
 

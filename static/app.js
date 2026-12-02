@@ -2,6 +2,7 @@ import { $, $$, h, icon, api, toast, guard } from "./ui.js";
 import { mountLibrary, mountSources, importShot } from "./library.js";
 import { mountCanvas, mountCanvasDrawer, newProject } from "./canvas.js";
 import { mountChat } from "./chat.js";
+import { installCanvasDock } from "./canvas-dock.js";
 import { mountDiscover } from "./discover.js";
 import { mountKnowledge } from "./knowledge.js";
 import { mountProduction } from "./studio.js";
@@ -46,6 +47,7 @@ document.body.insertAdjacentHTML(
   "beforeend",
   `<aside id="left-panel" class="drawer left" hidden aria-label="Workspace panel"></aside><aside id="right-panel" class="drawer right" hidden aria-label="Canvas drawer"></aside><button id="float-chat" class="float-chat">${icon("film")} Ask Director</button><aside id="chat-float-panel" class="chat-float-panel" aria-label="Floating AI chat" hidden></aside>`,
 );
+const updateDock = installCanvasDock(ctx);
 function go(page) {
   if (location.hash === "#" + page) route();
   else location.hash = page;
@@ -137,7 +139,8 @@ async function sidebars() {
     right = $("#right-panel"),
     floating = $("#chat-float-panel");
   left.hidden = !state.left;
-  right.hidden = !state.canvasOpen || state.page === "canvas";
+  right.hidden = !state.canvasOpen;
+  updateDock();
   floating.hidden = !state.chatFloat;
   document.body.classList.toggle("left-open", !left.hidden);
   document.body.classList.toggle("right-open", !right.hidden);

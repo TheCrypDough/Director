@@ -79,6 +79,16 @@ On December 2, the inbox flow passed on Windows with Python 3.12.10 and 3.14.2. 
 
 The eight existing runtime checks passed locally, including the empty native `--sync` response. The existing desktop CI workflow discovers the inbox test on Windows, macOS and Ubuntu with Python 3.11 and 3.13. [Desktop CI workflow](../.github/workflows/desktop.yml)
 
+## Empty library and private project verification
+
+On December 2, all 24 Chromium journeys passed against a fresh loopback workspace. Both library views started with zero shots and the source list started with zero feeds. The test generated its own JPEGs and exercised local ZIP upload, scheduled inbox import, framing immediately below the still, and editable project JSON export and import. The restored project preserved the JPEG bytes, ShotDeck provenance and **Wide shot** framing. [Chromium journeys](../tests/browser_smoke.cjs)
+
+A pointer drag from the Field guide drawer removed a pin from the restored project while preserving the library image and the original project's pin. Dropping a favorite onto the collapsed masthead **Canvas** button opened the drawer and saved a new pin. The drawer also accepted a still dragged from an open detail dialog. Dropping a pin into the unsent AI chat draft appended the title and preserved the canvas pins and chat history. The masthead Canvas control worked at desktop width and at 390 CSS pixels. The test observed zero chat sends and zero outbound browser requests. [Chromium journeys](../tests/browser_smoke.cjs)
+
+**Use in production** applied reviewed text from a synthetic saved reply to the project brief and one shot’s motion prompt. A concurrent edit caused a revision conflict and preserved the reviewed draft without overwriting the project. After reopening the preview, both reviewed fields appeared in the saved handoff. [Chromium journeys](../tests/browser_smoke.cjs)
+
+The 102-test Python suite passed on Windows with Python 3.12.10 and 3.14.2. The local media and workspace tests use synthetic fixtures in temporary directories. [Inbox flow test](../tests/test_export_inbox_flow.py)
+
 ## What the artifacts establish
 
 Both tools recognized the application's shared `api(path)` request wrapper. REA represented its fetch target as unresolved `path`; Craft represented it as `{path}`. They also found the literal `/api/session` request. Consequently their endpoint totals do not inventory every application's dynamic API call. We confirmed this by reading `static/ui.js` and the explicit `api('/api/studio/...')` call sites. The correct follow-up is affected API/browser tests, not an inference that only two application endpoints exist.
@@ -91,7 +101,7 @@ The full intermediate outputs remain available to explain the earlier measuremen
 | --- | --- |
 | Find visual references using descriptive search and craft filters | A local library searches supplied metadata and provides cinematography facets, including camera movement. This is bounded local matching rather than proof of the reference's semantic engine. |
 | Inspect and work with moving references | The owned-media path supports importing clips and trimming MP4/GIF output; its library detail view exposes the controls. No protected movie clips are supplied. |
-| Discover titles and save collections | Title browsing, favorites and selection operate over Director's own catalog. The starter collection is explicitly licensed open-film media. |
+| Discover titles and save collections | Title browsing, favorites and selection operate on the references imported into the workspace. A fresh library is empty, and the default ShotDeck view shows only privately imported deck images. |
 | Organize and share reference decks | Persisted multi-board canvas supports shot order, spatial arrangement, notes, timing and JSON transfer. Optional static publishing makes a deliberately selected read-only snapshot and supports revocation. It requires an already configured host and carries the attribution for selected images. |
 | Take inspiration into production | Director adds an actual local motion-storyboard renderer and an official-Higgsfield-MCP host handoff, with live schema/quote/status support for an already authorized remote connection. No AI video generation was run. |
 | Use on mobile | Responsive browser access is a separate implementation concern; these static analysis runs do not verify native iOS/Android delivery. |

@@ -1,4 +1,5 @@
 import {mountSharing} from "./sharing.js";
+import { dragPin, movePin, pinDrag, shotDrag } from "./canvas-dock.js";
 import {
   $,
   $$,
@@ -87,9 +88,9 @@ function frameEditor(ctx, id) {
 }
 function droppable(node, ctx, coordinates) {
   node.ondragover = (e) => {
-    if (e.dataTransfer.types.includes("application/x-director-shot")) {
+    if (e.dataTransfer.types.includes(shotDrag)) {
       e.preventDefault();
-      e.dataTransfer.dropEffect = "copy";
+      e.dataTransfer.dropEffect = e.dataTransfer.types.includes(pinDrag) ? "move" : "copy";
       node.classList.add("drop-active");
     }
   };
@@ -99,7 +100,13 @@ function droppable(node, ctx, coordinates) {
   node.ondrop = guard(async (e) => {
     e.preventDefault();
     node.classList.remove("drop-active");
-    const id = e.dataTransfer.getData("application/x-director-shot");
+    if (e.dataTransfer.types.includes(pinDrag)) {
+      e.stopPropagation();
+      document.body.classList.remove("dragging-pin");
+      if (coordinates) await movePin(ctx, e.dataTransfer, coordinates(e));
+      return;
+    }
+    const id = e.dataTransfer.getData(shotDrag);
     if (id) {
       await ctx.pin([id], coordinates?.(e));
       if (ctx.state.page === "canvas") await ctx.route();
@@ -110,7 +117,7 @@ function miniFrames(frames) {
   return frames
     .map(
       (f, i) =>
-        `<button class="mini-frame" data-edit="${h(f.id)}">${source(f) ? `<img src="${h(source(f))}" alt="">` : icon("book")}<span><small>${f.type === "note" ? "Note" : String(i + 1).padStart(2, "0") + " / " + h(f.duration) + "s"}</small><strong>${h(f.title)}</strong></span></button>`,
+        `<button class="mini-frame" data-edit="${h(f.id)}">${source(f) ? `<img draggable="false" src="${h(source(f))}" alt="">` : icon("book")}<span><small>${f.type === "note" ? "Note" : String(i + 1).padStart(2, "0") + " / " + h(f.duration) + "s"}</small><strong>${h(f.title)}</strong></span></button>`,
     )
     .join("");
 }
@@ -127,11 +134,12 @@ function mountCanvasDrawer(el, ctx) {
     ctx.state.canvasOpen = false;
     ctx.sidebars();
   };
-  $("[data-expand]", el).onclick = () => ctx.go("canvas");
-  $("[data-produce]", el).onclick = () => ctx.go("film");
-  $$("[data-edit]", el).forEach(
-    (b) => (b.onclick = () => frameEditor(ctx, b.dataset.edit)),
-  );
+  $("[data-expand]", el).onclick = () => { closeModal(); ctx.go("canvas"); };
+  $("[data-produce]", el).onclick = () => { closeModal(); ctx.go("film"); };
+  $$("[data-edit]", el).forEach((button, index) => {
+    button.onclick = () => frameEditor(ctx, button.dataset.edit);
+    dragPin(button, b, b.frames[index]);
+  });
   droppable(el, ctx);
   if (b.frames.length) {
     const map = document.createElement("div");
@@ -152,10 +160,12 @@ function mountCanvasDrawer(el, ctx) {
       if (source(f)) {
         const img = document.createElement("img");
         img.src = source(f);
+        img.draggable = false;
         img.alt = "";
         item.append(img);
       }
       item.onclick = () => frameEditor(ctx, f.id);
+      dragPin(item, b, f);
       map.append(item);
     });
     droppable(map, ctx, (e) => {

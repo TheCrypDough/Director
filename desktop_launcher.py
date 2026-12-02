@@ -1,5 +1,6 @@
 """PyInstaller entry point: native lifecycle controls, local browser workspace."""
 import argparse
+import base64
 import io
 import json
 import os
@@ -11,49 +12,166 @@ import threading
 import urllib.request
 import webbrowser
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 
 from director.runtime import WorkspaceInUse, configure_frozen_certificates, default_data_dir
 from director.server import LocalServer, ROOT
 
 
+def existing_workspace(folder):
+    path = Path(folder).expanduser().resolve()
+    markers = ("catalog.sqlite3", "studio.json", "desk.sqlite3", "knowledge/index.json")
+    if not path.is_dir() or not any((path / marker).is_file() for marker in markers):
+        raise ValueError("Choose an existing Director data folder, such as userdata.")
+    return path
+
+
+def remembered_workspace(default):
+    if os.environ.get("DIRECTOR_DATA_DIR"):
+        return default
+    try:
+        choice = json.loads((default / "desktop-workspace.json").read_text(encoding="utf-8"))
+        return existing_workspace(choice)
+    except (OSError, TypeError, ValueError, RuntimeError):
+        return default
+
+
+def remember_workspace(default, selected):
+    if os.environ.get("DIRECTOR_DATA_DIR"):
+        return
+    default.mkdir(parents=True, exist_ok=True)
+    stream = tempfile.NamedTemporaryFile(dir=default, mode="w", encoding="utf-8", delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            json.dump(str(selected), stream)
+        os.replace(temporary, default / "desktop-workspace.json")
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+class WorkspaceServer:
+    def __init__(self, *, schedule=True):
+        self.schedule = schedule
+        self.path = self.server = self.thread = None
+
+    def open(self, folder):
+        path = Path(folder).resolve()
+        if self.server is not None and path == self.path:
+            return self.server.origin
+        # Acquire the replacement before releasing the current workspace lock.
+        switch = self.server.studio.switching_workspace() if self.server else nullcontext()
+        with switch:
+            server = LocalServer(0, path, schedule=self.schedule)
+        thread = threading.Thread(target=server.serve_forever, name="director-desktop-http", daemon=True)
+        try:
+            self.close()
+            thread.start()
+        except BaseException:
+            server.server_close()
+            raise
+        self.path, self.server, self.thread = path, server, thread
+        return server.origin
+
+    def close(self):
+        if self.server is not None:
+            self.server.shutdown()
+            self.thread.join()
+            self.server.server_close()
+            self.server = self.thread = None
+
+
+def self_test_jpeg():
+    """A synthetic 2-by-2 teal JPEG for isolated verification."""
+    return base64.b64decode(
+        "/9j/4AAQSkZJRgABAgAAAQABAAD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcI"
+        "CAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABMAAEBAAAAAAAAAAAAAAAA"
+        "AAAABgEBAQAAAAAAAAAAAAAAAAAABQcQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAA"
+        "AAAAAAD/wAARCAACAAIDASIAAhEAAxEA/9oADAMBAAIRAxEAPwCZAKp+/9k="
+    )
+
+
+def verify_workspace_reopen(directory, client):
+    workspace = WorkspaceServer(schedule=False)
+    sources = [directory / "Camera references", directory / "Prompt references"]
+    source_bytes = [b"# Camera\nChoose the lens and lighting for the frame.\n",
+                    b"# Prompt\nKeep the prompt linked to the production scene.\n"]
+    for folder, content in zip(sources, source_bytes):
+        folder.mkdir()
+        (folder / "guide.md").write_bytes(content)
+    try:
+        previous = directory / "Previous workspace"
+        workspace.open(previous)
+        imported = workspace.server.knowledge.import_sources(sources)
+        assert imported["ok"] and imported["documents"] == 2 and imported["skills"] > 0, "Native reference import failed"
+        studio = workspace.server.studio
+        board = studio.handle("POST", "/api/studio/boards", {"title": "Existing project"})["board"]
+        workspace.open(directory / "New workspace")
+        assert workspace.server.knowledge.verify()["documents"] == 0, "Workspaces mix reference content"
+        origin = workspace.open(existing_workspace(previous))
+        with client.open(origin + "/api/knowledge/status", timeout=10) as response:
+            knowledge = json.load(response)
+        with client.open(origin + "/api/knowledge/skills", timeout=10) as response:
+            skills = json.load(response)["skills"]
+        with client.open(origin + "/api/studio/boards", timeout=10) as response:
+            boards = json.load(response)["boards"]
+        assert knowledge["documents"] == 2 and knowledge["private_skills"] == imported["skills"], "Reopened knowledge is missing"
+        assert sum(skill["scope"] == "private" for skill in skills) == imported["skills"], "Private skill editions are missing"
+        assert any(saved["id"] == board["id"] for saved in boards), "Reopened project is missing"
+        assert [(folder / "guide.md").read_bytes() for folder in sources] == source_bytes, "Reference source files changed"
+        return {"documents": 2, "private_skills": knowledge["private_skills"], "existing_project": "reopened"}
+    finally:
+        workspace.close()
+
+
 def self_test(output):
-    """Exercise bundled resources and a real loopback server without a GUI/network."""
+    """Exercise bundled resources and a real loopback server without a GUI."""
     with tempfile.TemporaryDirectory(prefix="director-bundle-check-") as directory:
         with LocalServer(0, Path(directory), schedule=False) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
+                client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
                 def get(path):
-                    with urllib.request.urlopen(server.origin + path, timeout=10) as response:
+                    with client.open(server.origin + path, timeout=10) as response:
                         return response.read()
+
                 session = json.loads(get("/api/session"))
                 shots = json.loads(get("/api/shots?page_size=1"))
+                sources = json.loads(get("/api/sources"))["sources"]
                 page = get("/")
-                media = get(shots["shots"][0]["thumbnail_url"])
                 assert session.get("token"), "Session token unavailable"
-                assert shots["total"] >= 24, "Bundled seed library missing"
+                assert shots["total"] == 0, "Pristine workspace contains reference shots"
+                assert not any(source["enabled"] for source in sources), "Pristine workspace has enabled feeds"
                 assert b"<html" in page.lower(), "Bundled web interface missing"
-                assert len(media) > 1000, "Bundled image missing"
+                assert json.loads(get("/api/shotdeck/status"))["total"] == 0, "Pristine ShotDeck view contains shots"
                 scoped = "/api/shots?collection=shotdeck&page_size=1"
-                assert json.loads(get(scoped))["total"] == 0, "Sample data entered the ShotDeck view"
-                # Exercise the real ZIP route using a bundled test image in this temporary workspace.
+                original = self_test_jpeg()
                 archive = io.BytesIO()
                 with zipfile.ZipFile(archive, "w") as bundle:
-                    bundle.writestr("test-frame.jpg", media)
+                    bundle.writestr("test-frame.jpg", original)
                 request = urllib.request.Request(server.origin + "/api/shotdeck/import?shot_size=Wide+shot",
                     data=archive.getvalue(), headers={"Content-Type": "application/zip", "Origin": server.origin,
                     "X-Director-Token": session["token"]})
-                with urllib.request.urlopen(request, timeout=10) as reply:
+                with client.open(request, timeout=10) as reply:
                     assert reply.status == 201
                 scoped_shots = json.loads(get(scoped))
-                assert scoped_shots["total"] == 1 and scoped_shots["shots"][0]["shot_size"], "Framing missing"
-                assert get(scoped_shots["shots"][0]["image_url"]) == media, "Reference pixels changed"
+                assert scoped_shots["total"] == 1, "Synthetic ShotDeck frame missing"
+                frame = scoped_shots["shots"][0]
+                assert frame["shot_size"] == "Wide shot", "Framing missing"
+                assert frame["provenance_kind"] == "shotdeck_reference", "ShotDeck provenance missing"
+                assert json.loads(get("/api/shotdeck/status"))["total"] == 1, "ShotDeck count did not update"
+                assert get(frame["image_url"]) == original, "Reference pixels changed"
                 assert (ROOT / "skills" / "director-reference-workflow" / "SKILL.md").is_file(), "Public workflow skill missing"
                 assert (ROOT / "docs" / "sources.md").is_file(), "Attribution documentation missing"
                 assert b"PolyForm Noncommercial License 1.0.0" in (ROOT / "LICENSE").read_bytes(), "Director license missing"
                 assert (ROOT / "static/fonts/OFL.txt").is_file(), "Instrument Serif font license missing"
                 assert (ROOT / "docs/third-party.md").is_file(), "Third-party notices missing"
                 if getattr(sys, "frozen", False):
+                    for folder in ("director/seeds", "director/collections", "docs/screenshots"):
+                        assert not (ROOT / folder).exists(), "Catalog or sample assets found in bundle: " + folder
                     for pattern in ("third-party/python/LICENSE*", "certifi-*.dist-info/licenses/LICENSE*", "pyinstaller-*.dist-info/licenses/COPYING.txt"):
                         assert any(p.is_file() for p in ROOT.glob(pattern)), "Bundled license missing: " + pattern
                     for notice in ("tcl/license.terms", "tk/license.terms", "openssl/LICENSE.txt", "libmpdec/COPYRIGHT.txt"):
@@ -64,11 +182,13 @@ def self_test(output):
                             package = row.split("\t", 1)[0].split(":", 1)[0]
                             assert (inventory.parent / package / "copyright").is_file(), "Bundled license missing: " + package
                 result = {"status": "ok", "frozen": bool(getattr(sys, "frozen", False)),
-                          "shots": shots["total"], "static_bytes": len(page), "image_bytes": len(media),
+                          "shots": shots["total"], "disabled_sources": len(sources), "static_bytes": len(page),
+                          "fixture_image_bytes": len(original),
                           "private_fixture_import": "byte-identical"}
             finally:
                 server.shutdown()
                 thread.join(timeout=3)
+        result["workspace_reopen"] = verify_workspace_reopen(Path(directory), client)
     Path(output).write_text(json.dumps(result, indent=2), encoding="utf-8")
 
 
@@ -83,43 +203,150 @@ def open_folder(path):
 
 def desktop():
     import tkinter as tk
-    from tkinter import messagebox, ttk
+    from tkinter import filedialog, messagebox, ttk
     window = tk.Tk()
     window.title("Director")
-    window.geometry("470x290")
-    window.resizable(False, False)
-    data_dir = default_data_dir(ROOT).resolve()
-    server = None
+    window.geometry("560x440")
+    window.minsize(500, 440)
+    default = default_data_dir(ROOT).resolve()
+    workspace = WorkspaceServer()
+    importer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="director-reference-import")
+    pending_import = None
+
+    def show_running_workspace(error):
+        if error.url:
+            webbrowser.open(error.url)
+        else:
+            messagebox.showinfo("Director is already open",
+                "Use the other Director window or wait for that workspace to finish starting.", parent=window)
+
     try:
+        initial = remembered_workspace(default)
         try:
-            server = LocalServer(0, data_dir)
+            try:
+                workspace.open(initial)
+            except WorkspaceInUse:
+                raise
+            except Exception as error:
+                if initial == default:
+                    raise
+                workspace.open(default)
+                messagebox.showwarning("Could not open the saved workspace",
+                    "Director opened its default workspace instead.\n\n" + str(error), parent=window)
         except WorkspaceInUse as error:
-            if error.url:
-                webbrowser.open(error.url)
-            else:
-                messagebox.showinfo("Director is already open", "This workspace is already open. Use its Director window, or wait for it to finish starting.", parent=window)
+            show_running_workspace(error)
             window.destroy()
             return
-        thread = threading.Thread(target=server.serve_forever, name="director-desktop-http", daemon=True)
-        thread.start()
+
         panel = ttk.Frame(window, padding=24)
         panel.pack(fill="both", expand=True)
         ttk.Label(panel, text="Director", font=("TkDefaultFont", 24, "bold")).pack(anchor="w")
-        ttk.Label(panel, text="Your local film workspace is running.").pack(anchor="w", pady=(8, 2))
-        ttk.Label(panel, text="Keep this window open while you work.").pack(anchor="w")
-        ttk.Label(panel, text=server.origin, foreground="#666666").pack(anchor="w", pady=(10, 12))
-        ttk.Button(panel, text="Open Director", command=lambda: webbrowser.open(server.origin)).pack(fill="x", pady=3)
-        ttk.Button(panel, text="Open my data folder", command=lambda: open_folder(data_dir)).pack(fill="x", pady=3)
+        ttk.Label(panel, text="Keep this window open while you work.").pack(anchor="w", pady=(8, 12))
+        ttk.Label(panel, text="Current workspace").pack(anchor="w")
+        workspace_label = tk.StringVar(value=str(workspace.path))
+        ttk.Label(panel, textvariable=workspace_label, wraplength=450).pack(anchor="w", pady=(1, 0))
+        address = tk.StringVar(value=workspace.server.origin)
+        ttk.Label(panel, textvariable=address).pack(anchor="w", pady=(1, 12))
+
+        def open_director():
+            webbrowser.open(workspace.server.origin)
+
+        def choose_workspace():
+            folder = filedialog.askdirectory(parent=window, title="Open an existing Director workspace",
+                initialdir=str(workspace.path), mustexist=True)
+            if not folder:
+                return
+            try:
+                selected = existing_workspace(folder)
+                workspace.open(selected)
+            except WorkspaceInUse as error:
+                show_running_workspace(error)
+                return
+            except Exception as error:
+                messagebox.showerror("Could not open workspace", str(error), parent=window)
+                return
+            workspace_label.set(str(workspace.path))
+            address.set(workspace.server.origin)
+            import_status.set("")
+            try:
+                remember_workspace(default, selected)
+            except OSError as error:
+                messagebox.showwarning("Workspace opened for this session",
+                    "Director could not remember the selection.\n\n" + str(error), parent=window)
+            open_director()
+
+        def finish_import():
+            nonlocal pending_import
+            if not pending_import.done():
+                window.after(150, finish_import)
+                return
+            try:
+                result = pending_import.result()
+                summary = f"Knowledge now has {result['documents']:,} source files and {result['skills']:,} private skills."
+                import_status.set(f"{result['documents']:,} source files · {result['skills']:,} private skills")
+                if result["ok"]:
+                    messagebox.showinfo("References imported", summary, parent=window)
+                else:
+                    issues = result["import_errors"]
+                    details = "\n".join(f"{Path(item['path']).name}: {item['error']}" for item in issues[:4])
+                    messagebox.showwarning("Reference import needs attention",
+                        summary + f"\n\n{len(issues)} import errors and {len(result['failures'])} verification failures.\n" + details,
+                        parent=window)
+                webbrowser.open(workspace.server.origin + "/#book")
+            except Exception as error:
+                import_status.set("Reference import failed.")
+                messagebox.showerror("Could not import references", str(error), parent=window)
+            finally:
+                pending_import = None
+                choose_button.state(["!disabled"])
+                import_button.state(["!disabled"])
+
+        def import_references():
+            nonlocal pending_import
+            folders = []
+            initial = workspace.path.parent
+            while True:
+                folder = filedialog.askdirectory(parent=window, title="Choose a reference source folder",
+                    initialdir=str(initial), mustexist=True)
+                if not folder:
+                    return
+                folders.append(Path(folder))
+                initial = folders[-1].parent
+                more = messagebox.askyesnocancel("Import reference folders",
+                    f"{len(folders)} selected. Choose Yes to add another folder or No to import now.",
+                    default=messagebox.NO, parent=window)
+                if more is None:
+                    return
+                if not more:
+                    break
+            choose_button.state(["disabled"])
+            import_button.state(["disabled"])
+            import_status.set("Importing references…")
+            pending_import = importer.submit(workspace.server.knowledge.import_sources, folders)
+            window.after(150, finish_import)
+
         def close():
+            if pending_import is not None:
+                messagebox.showinfo("Reference import in progress", "Wait for the import to finish before closing Director.",
+                    parent=window)
+                return
             window.destroy()
+
+        ttk.Button(panel, text="Open Director", command=open_director).pack(fill="x", pady=3)
+        ttk.Button(panel, text="Open my data folder", command=lambda: open_folder(workspace.path)).pack(fill="x", pady=3)
+        choose_button = ttk.Button(panel, text="Open existing workspace…", command=choose_workspace)
+        choose_button.pack(fill="x", pady=3)
+        import_button = ttk.Button(panel, text="Import reference folders…", command=import_references)
+        import_button.pack(fill="x", pady=3)
+        import_status = tk.StringVar()
+        ttk.Label(panel, textvariable=import_status, wraplength=450).pack(anchor="w", pady=(6, 6))
         ttk.Button(panel, text="Stop Director", command=close).pack(fill="x", pady=3)
         window.protocol("WM_DELETE_WINDOW", close)
-        window.after(250, lambda: webbrowser.open(server.origin))
+        window.after(250, open_director)
         window.mainloop()
     finally:
-        if server is not None:
-            server.shutdown()
-            server.server_close()
+        importer.shutdown()
+        workspace.close()
 
 
 def main():
@@ -130,13 +357,13 @@ def main():
     parser.add_argument("--data-dir", type=Path, help="Workspace for --sync (defaults to the desktop workspace)")
     options = parser.parse_args()
     if options.data_dir is not None and not options.sync:
-        parser.error("--data-dir requires --sync; use DIRECTOR_DATA_DIR to choose a desktop workspace")
+        parser.error("--data-dir requires --sync. Use Open existing workspace in the desktop window.")
     try:
         configure_frozen_certificates()
         if options.sync:
             from director.catalog import Catalog
 
-            workspace = (options.data_dir or default_data_dir(ROOT)).resolve()
+            workspace = (options.data_dir or remembered_workspace(default_data_dir(ROOT).resolve())).resolve()
             result = Catalog(workspace).sync()
             if sys.stdout is not None:
                 print(json.dumps(result, indent=2))

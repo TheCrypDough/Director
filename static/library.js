@@ -93,6 +93,14 @@ async function detail(shot, ctx) {
       )}</dl><div class="chips">${(shot.tags || []).map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p><a download="${h(slug(shot.title))}" href="${h(shot.thumbnail_url)}">Download still</a>${clip ? `<form id="trim"><h3>Export clip</h3><div class="form-grid"><label>Start (seconds)<input type="number" name="start" min="0" value="0" step=".1"></label><label>Duration (seconds)<input type="number" name="duration" min=".1" max="30" value="3" step=".1"></label><label>Format<select name="format"><option>mp4</option><option>gif</option></select></label></div><button>Trim & export</button><output></output></form>` : ""}</div></div>`,
     true,
   );
+  const still = $(".detail-image", box);
+  if (still) {
+    still.draggable = true;
+    still.ondragstart = event => {
+      event.dataTransfer.setData("application/x-director-shot", shot.id);
+      event.dataTransfer.effectAllowed = "copy";
+    };
+  }
   if (shot.colors?.length) {
     const palette = document.createElement("p");
     palette.className = "palette";
@@ -227,7 +235,7 @@ async function mountLibrary(el, ctx) {
     }
     return;
   }
-  el.innerHTML = `<header class="page-head"><div><h1>${isFav ? "Favorites" : "Shot library"}</h1>${isFav ? '<p class="subhead">References you’ve marked for another look.</p>' : ""}</div><button id="open-board">${icon("canvas")} Canvas</button></header>
+  el.innerHTML = `<header class="page-head"><div><h1>${isFav ? "Favorites" : "Shot library"}</h1>${isFav ? '<p class="subhead">References you’ve marked for another look.</p>' : ""}</div></header>
   ${isFav ? "" : `<div class="reference-toolbar">
     <div class="reference-scopes" role="group" aria-label="Reference collection"><button type="button" data-reference-scope="shotdeck">ShotDeck</button><button type="button" data-reference-scope="all">All references</button></div>
     <div class="row" id="shotdeck-actions" ${isShotDeck() ? "" : "hidden"}>
@@ -237,10 +245,7 @@ async function mountLibrary(el, ctx) {
   </div>`}
   <form class="searchbar" role="search">${icon("search")}<input id="search" type="search" autocomplete="off" aria-label="Search shots" placeholder="Search light, subject, composition, or film…" value="${h(f.q || "")}"><button type="button" id="filters" aria-expanded="false">${icon("filter")} Filters</button></form>
   <div class="quick-filters" hidden></div><div class="filter-drawer" hidden></div><div class="query-chips chips"></div><div id="library-body" aria-live="polite"></div>`;
-  $("#open-board", el).onclick = () => {
-    state.canvasOpen = !state.canvasOpen;
-    ctx.sidebars();
-  };
+
   let knownSize = 0;
   let timer,
     arrivalsTimer,
@@ -531,6 +536,7 @@ function importShotDeck(ctx) {
     "Import a ShotDeck deck",
     `<form class="stack">
       <label>ShotDeck deck ZIP<input name="deck" type="file" accept=".zip,application/zip,application/x-zip-compressed" required></label>
+      <label>Shot type for all frames<select name="framing"><option value="">Use each frame’s label</option>${shotTypes.map(type => `<option>${h(type)}</option>`).join("")}</select></label>
       <p class="muted">For automatic import, place exported deck ZIPs in <code>shotdeck-inbox</code> inside your Director data folder.</p>
       <div class="row"><button type="submit" class="primary">Import deck</button><a href="${shotDeckExportHelp}" target="_blank" rel="noopener noreferrer">How to export a deck</a></div>
       <output role="status"></output>
@@ -545,7 +551,9 @@ function importShotDeck(ctx) {
     button.disabled = true;
     out.textContent = "Importing deck…";
     try {
-      const result = await ctx.api("/api/shotdeck/import", file.slice(0, file.size, "application/zip"));
+      const framing = form.elements.framing.value;
+      const endpoint = "/api/shotdeck/import" + (framing ? "?" + new URLSearchParams({shot_size: framing}) : "");
+      const result = await ctx.api(endpoint, file.slice(0, file.size, "application/zip"));
       ctx.state.libraryCollection = "shotdeck";
       ctx.state.filters = {};
       ctx.state.selected.clear();

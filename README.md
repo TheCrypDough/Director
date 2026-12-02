@@ -8,7 +8,7 @@ To get a deck ZIP in ShotDeck, open the deck’s menu, choose **Export**, then c
 
 ## Get Director
 
-Download Director 0.2.0 for Windows x64, Apple Silicon macOS or Linux x64 from [GitHub Releases](https://github.com/TheCrypDough/Director/releases/tag/v0.2.0). Extract the archive and open Director. The launcher opens your system browser and keeps the workspace running. Each download includes Python. Install FFmpeg to edit clips or render movies. [Installation and build guide](docs/install.md)
+Download Director 0.2.0 for Windows x64, Apple Silicon macOS or Linux x64 from [GitHub Releases](https://github.com/TheCrypDough/Director/releases/tag/v0.2.0). Extract the archive and open Director. The launcher opens your system browser and keeps the workspace running. Each download includes Python. On this computer, **Open existing workspace…** can select a source checkout’s `userdata` folder. Install FFmpeg to edit clips or render movies. [Installation and build guide](docs/install.md)
 
 To run from source, install Python 3.11 or later, then run these commands in a terminal.
 
@@ -22,10 +22,10 @@ Use `py -3 -m director` on Windows or `python3 -m director` on macOS and Linux i
 
 ## Make a first sequence
 
-1. Open **Shot library**, choose **Import a ShotDeck deck** and select your exported ZIP. A private import preserves the original JPEG bytes. Set the shot type under a frame, then search or filter the collection. **All references** opens your other imports and sample sources.
-2. Open **Projects** to create a film. Click **Canvas** at the right of the library header. Drag a shot into the drawer or use its pin button. Use **Select** to add multiple shots at once.
+1. Open **Shot library**, choose **Import a ShotDeck deck**, and select your exported ZIP. Your original JPEGs stay local. Set the shot type under a frame, then search or filter. A clean installation contains zero film stills and zero default feeds.
+2. Open **Projects** to create a film. **Canvas** in the top-right corner opens your project drawer from every page or dialog. Drag a shot into it, or drop on the closed **Canvas** button. Drag a pin out onto **Drop to unpin** to remove it from the project. Dropping it into a chat draft copies the frame title and keeps the pin.
 3. Choose **Open full canvas** to move references, add notes and edit sequence position, duration or motion prompts. Each project keeps its own canvas. Export an editable project or a standalone contact sheet that opens in any browser and prints to PDF.
-4. Open **AI chat** on the left, or **Ask Director** at the bottom. Both views use the same conversation for the current project. Choose a production skill if useful. Sending uses your selected, signed-in Codex or Claude Code CLI and shares the stated project context with that host.
+4. Open **AI chat** on the left, or **Ask Director** at the bottom. Both views use the same conversation for the current project. Choose a production skill if useful. Sending uses your selected, signed-in Codex or Claude Code CLI and shares the stated project context with that host. Choose **Use in production** on a saved reply to review it and save it to the project brief or an individual shot’s motion prompt.
 5. Choose **Production** to render an MP4 locally with FFmpeg. For generated footage, connect the official Higgsfield MCP in your own host, review the model and its quote, and approve generation there. The advanced direct-MCP route supports live discovery, quotes, submission and job status with an authorized token. [Production guide](docs/production.md)
 
 ## What updates
@@ -34,7 +34,7 @@ Save new personal deck ZIPs in `shotdeck-inbox` inside your Director data folder
 
 ## Field guide and skills
 
-The public installation includes **27 production skills** for direction, blocking, coverage, movement, continuity, lighting, sound, finishing and AI workflows. In **Field guide**, select a skill and choose **Use in AI chat** to apply it to the current project. An owner can import local reference folders, browse the documents and diagrams, and inspect source-linked working editions. Personal imports stay in the chosen data directory, outside Git. [Knowledge and import guide](docs/knowledge.md) · [Skill catalog](skills/manifest.json) · [NVIDIA SkillEvaluator results](docs/skill-evaluation.md)
+The public installation includes **27 production skills** for direction, blocking, coverage, movement, continuity, lighting, sound, finishing and AI workflows. In **Field guide**, select a skill and choose **Use in AI chat** to apply it to the current project. Use the desktop launcher’s **Open existing workspace…** to reopen a populated Director data folder, or **Import reference folders…** to bring in source documents, diagrams and working editions. The Field guide lets you browse the imported documents and select their source-linked skills. Personal imports stay in the chosen data directory, outside Git. [Knowledge and import guide](docs/knowledge.md) · [Skill catalog](skills/manifest.json) · [NVIDIA SkillEvaluator results](docs/skill-evaluation.md)
 
 ## Data and sharing
 

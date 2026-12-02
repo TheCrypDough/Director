@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import subprocess
 import sys
@@ -11,14 +12,15 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-from director.catalog import Catalog, PublicRedirect, SEED_DIR, public_url
+from director.catalog import Catalog, PublicRedirect, public_url
+from media_fixtures import JPEG
 
 
 class CatalogTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.catalog = Catalog(Path(self.tmp.name))
-        self.image = (SEED_DIR / "tos-01.jpg").read_bytes()
+        self.image = JPEG
 
     def tearDown(self):
         self.catalog.stop_scheduler()
@@ -27,8 +29,6 @@ class CatalogTests(unittest.TestCase):
     def only_feed(self):
         with patch("director.catalog.public_url", side_effect=lambda u: u):
             self.catalog.configure_sources({"sources": [
-                {"id": "commons-stills", "enabled": False},
-                {"id": "commons-screenshots", "enabled": False},
                 {"id": "test", "kind": "json", "url": "https://example.org/feed.json"}]})
 
     def remote_row(self, name="A new still"):
@@ -38,41 +38,146 @@ class CatalogTests(unittest.TestCase):
     def feed(self, catalog=None):
         return next(source for source in (catalog or self.catalog).source_status()["sources"] if source["id"] == "test")
 
-    def test_offline_seed_library_is_populated_and_idempotent(self):
-        result = self.catalog.search({})
-        self.assertEqual(24, result["total"])
-        self.assertEqual({"Sintel", "Tears of Steel"}, {v["value"] for v in result["facets"]["film"]})
-        for shot in result["shots"]:
-            self.assertTrue(self.catalog.media_path(shot["id"]).is_file())
-            self.assertEqual("CC BY 3.0", shot["license"])
-        self.assertEqual(24, Catalog(Path(self.tmp.name)).search({})["total"])
+    def test_new_and_reopened_workspace_have_no_shots_or_remote_sources(self):
+        for catalog in (self.catalog, Catalog(Path(self.tmp.name))):
+            self.assertEqual(catalog.count(), 0)
+            self.assertEqual(catalog.search({})["total"], 0)
+            self.assertEqual(catalog.source_status()["sources"], [])
+            with patch.object(catalog, "_fetch", side_effect=AssertionError("Unexpected network request")):
+                self.assertEqual(catalog.sync(), {"status":"complete","imported":0,"sources":[]})
+
+    def add_search_fixtures(self):
+        ids = []
+        for i in range(4):
+            data = self.image[:2] + b"\xff\xfe\x00\x03" + bytes([i]) + self.image[2:]
+            row = dict(film="Test film", title=f"City shadows {i}", time_of_day="Night",
+                       interior_exterior="Interior", colors=["Warm"], image_base64=base64.b64encode(data).decode())
+            ids.append(self.catalog.import_shot(row)["id"])
+        return ids
 
     def test_search_filters_facets_and_pagination(self):
+        ids = self.add_search_fixtures()
         result = self.catalog.search({"q": "warm night interiors", "page_size": "2"})
-        self.assertGreater(result["total"], 2)
-        self.assertEqual(2, len(result["shots"]))
+        self.assertEqual(result["total"], 4)
+        self.assertEqual(len(result["shots"]), 2)
         self.assertTrue(all(s["interior_exterior"] == "Interior" and s["time_of_day"] == "Night" for s in result["shots"]))
-        self.assertEqual(12, self.catalog.search({"film": "Sintel"})["total"])
-        self.assertEqual(0, self.catalog.search({"q": "blender.org"})["total"])
-        self.assertEqual(0, self.catalog.search({"q": self.catalog.search({})["shots"][0]["id"]})["total"])
-        self.assertGreater(self.catalog.search({"q": "shots of a city with shadows"})["total"], 0)
+        self.assertEqual(self.catalog.search({"film": "Test film"})["total"], 4)
+        self.assertEqual(self.catalog.search({"q": ids[0]})["total"], 0)
+        self.assertEqual(self.catalog.search({"q": "shots of a city with shadows"})["total"], 4)
 
     def test_favorites_filter_applies_before_pagination(self):
-        ids = [s["id"] for s in self.catalog.search({})["shots"][:3]]
+        ids = self.add_search_fixtures()[:3]
         result = self.catalog.search({"ids": ",".join(ids), "page": "2", "page_size": "2"})
         self.assertEqual(3, result["total"])
         self.assertEqual(1, len(result["shots"]))
         self.assertEqual(0, self.catalog.search({"ids": ""})["total"])
 
+    def historical_row(self, number, *, seed="", origin=None, **metadata):
+        image = self.image[:2] + b"\xff\xfe\x00\x03" + bytes([number]) + self.image[2:]
+        shot = self.catalog.import_shot({"title":f"Earlier reference {number}", "image_base64":base64.b64encode(image).decode()})
+        shot.update(provenance_kind="licensed_source")
+        shot.update(metadata)
+        media = self.catalog.media_path(shot["id"])
+        if seed:
+            media.unlink()
+        with self.catalog._db() as db:
+            db.execute("UPDATE shots SET origin=?, media=?, payload=? WHERE id=?",
+                       (origin, "seed:"+seed if seed else media.name, json.dumps(shot), shot["id"]))
+        return shot["id"], image
+
+    def test_upgrade_retires_identifiable_defaults_and_recovers_original_pixels(self):
+        self.only_feed()
+        defaults = ({"id":"commons-stills","kind":"commons","category":"Film stills"},
+                    {"id":"commons-screenshots","kind":"commons","category":"Film screenshots"},
+                    {"id":"director-film-editions","kind":"editions"})
+        with self.catalog._db() as db:
+            for source in defaults:
+                self.catalog._write_source(db, dict(source, enabled=True))
+        seed, image = self.historical_row(1,seed="old.jpg",film="Earlier references")
+        archive, _ = self.historical_row(2,collection="bundled/early-color.zip",film="Earlier references")
+        default_feed, _ = self.historical_row(3,origin="commons:42", source_name="Wikimedia Commons",
+                        metadata_origin="Wikimedia file metadata; cinematic tags unreviewed",film="Earlier references")
+        edited, _ = self.historical_row(4,collection="bundled/silent-classics.zip", metadata_edited_at="2026-01-01")
+        personal, _ = self.historical_row(5,collection="bundled/silent-classics.zip",provenance_kind="personal_import")
+        owner_pack, _ = self.historical_row(6,collection="workspace/sound-cinema.zip",metadata_origin="Owner's own labels")
+        root = Path(self.tmp.name)
+        previous = root/"previous-install"; previous.mkdir()
+        (previous/"old.jpg").write_bytes(image)
+        with patch("director.catalog.SEED_DIR", previous):
+            upgraded = Catalog(root)
+        self.assertEqual({s["id"] for s in upgraded.search({})["shots"]},{edited,personal,owner_pack})
+        self.assertEqual(upgraded.search({"film":"Earlier references"})["total"],0)
+        self.assertNotIn("Earlier references",{item["value"] for item in upgraded.search({})["facets"]["film"]})
+        self.assertEqual([s["id"] for s in upgraded.source_status()["sources"]],["test"])
+        self.assertEqual(upgraded.count(),3)
+        for sid in (seed,archive,default_feed):
+            self.assertEqual(upgraded.get(sid)["id"],sid)
+            self.assertTrue(upgraded.media_path(sid).is_file())
+        self.assertEqual(upgraded.media_path(seed).parent,upgraded.media_dir)
+        self.assertEqual(hashlib.sha256(upgraded.media_path(seed).read_bytes()).digest(),hashlib.sha256(image).digest())
+        self.assertEqual((previous/"old.jpg").read_bytes(),image)
+        self.assertEqual(Catalog(root).count(),3)
+        upgraded.update_shot(archive,{"title":"Retain my own note"})
+        retained = upgraded.import_shot({"image_base64":base64.b64encode(image).decode()})
+        self.assertEqual(retained["id"],seed)
+        self.assertEqual(Catalog(root).count(),5)
+
+    def test_missing_or_mismatched_recovery_can_retry_and_custom_feed_ids_are_preserved(self):
+        root = Path(self.tmp.name)
+        sid, expected = self.historical_row(1,seed="unavailable.jpg")
+        self.catalog.configure_sources({"sources":[{"id":"commons-stills","kind":"json","url":"https://example.org/my-source"},
+                                                   {"id":"director-film-editions","kind":"json","url":"https://example.org/my-editions"}]})
+        recovery = root/"legacy-seeds"; recovery.mkdir()
+        (recovery/"unavailable.jpg").write_bytes(b"unrelated file")
+        current = Catalog(root)
+        self.assertIsNone(current.media_path(sid))
+        self.assertEqual(current.get(sid)["id"],sid)
+        self.assertEqual(current.count(),0)
+        self.assertEqual({s["id"] for s in current.source_status()["sources"]},{"commons-stills","director-film-editions"})
+        (recovery/"unavailable.jpg").write_bytes(expected)
+        reopened = Catalog(root)
+        self.assertEqual(reopened.media_path(sid).read_bytes(),expected)
+        self.assertEqual(reopened.count(),0)
+
     def test_local_import_rejects_svg_and_deduplicates_image(self):
         existing = self.catalog.import_shot({"title": "Duplicate", "image_base64": base64.b64encode(self.image).decode()})
-        self.assertEqual(24, self.catalog.search({})["total"])
+        self.catalog.import_shot({"image_base64": base64.b64encode(self.image).decode()})
+        self.assertEqual(1, self.catalog.search({})["total"])
         self.assertIsNotNone(self.catalog.get(existing["id"]))
         with self.assertRaisesRegex(ValueError, "PNG, JPEG, or WebP"):
             self.catalog.import_shot({"image_base64": base64.b64encode(b"<svg onload='bad'/>").decode()})
         with self.assertRaises(ValueError):
             self.catalog.import_shot({"image_base64": "!notbase64"})
         self.assertIsNone(self.catalog.media_path("../../anything"))
+
+    def test_matching_import_restores_missing_media_without_changing_identity(self):
+        for number, old_seed in ((20, "missing-old-seed.jpg"), (21, "")):
+            with self.subTest(old_seed=old_seed):
+                sid, data = self.historical_row(number, seed=old_seed, origin=f"https://example.org/frame/{number}")
+                if not old_seed:
+                    self.catalog.media_path(sid).unlink()
+                self.assertIsNone(self.catalog.media_path(sid))
+                self.catalog._store({"origin":f"https://example.org/frame/{number}"}, JPEG)
+                self.assertIsNone(self.catalog.media_path(sid))
+                restored = self.catalog.import_shot({"title":"Imported reference", "provenance_kind":"shotdeck_reference",
+                                                     "image_base64":base64.b64encode(data).decode()})
+                self.assertEqual(restored["id"], sid)
+                self.assertEqual(restored["provenance_kind"], "shotdeck_reference")
+                self.assertEqual(restored["title"], f"Earlier reference {number}")
+                self.assertEqual(self.catalog.media_path(sid).read_bytes(), data)
+
+    def test_failed_deck_restores_previous_media_mapping_and_provenance(self):
+        from media_fixtures import deck
+        from director.shotdeck import import_deck
+        sid, data = self.historical_row(22, seed="missing.jpg",film="Personal film name")
+        previous = self.catalog.get(sid)
+        with self.assertRaises(ValueError):
+            import_deck(self.catalog,deck(("first.jpg",data),("bad.jpg",b"invalid")))
+        self.assertEqual(self.catalog.get(sid),previous)
+        self.assertIsNone(self.catalog.media_path(sid))
+        self.assertEqual(list(self.catalog.media_dir.iterdir()), [])
+        with self.catalog._db() as db:
+            self.assertEqual(db.execute("SELECT media FROM shots WHERE id=?",(sid,)).fetchone()[0],"seed:missing.jpg")
 
     def test_restart_pagination_and_download_failure_preserves_checkpoint(self):
         self.only_feed()
@@ -104,7 +209,7 @@ class CatalogTests(unittest.TestCase):
             fetch.assert_not_called()
 
     def test_commons_requires_reusable_license_and_image_mime(self):
-        source = self.catalog.source_status()["sources"][0]
+        source = {"id":"my-archive", "kind":"commons", "category":"Film screenshots"}
         metadata = {"LicenseShortName": {"value": "All rights reserved"}}
         image = {"mime": "image/jpeg", "url": "https://example.org/a.jpg",
                  "descriptionurl": "https://commons.wikimedia.org/wiki/File:A_still.jpg", "extmetadata": metadata}
@@ -153,7 +258,8 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual("https://example.org/page2", target.full_url)
 
     def test_edit_descriptive_metadata_preserves_provider_provenance_and_asset(self):
-        original = self.catalog.search({})["shots"][0]
+        self.only_feed()
+        original, _ = self.catalog._store(self.remote_row(), self.image, source=self.feed())
         media = self.catalog.media_path(original["id"])
         updated = self.catalog.update_shot(original["id"], {"title": "My lighting study", "lighting": "Soft window light", "camera": "Unknown production camera", "lens": "Perspective study", "camera_angle": "Low angle", "tags": "Edited, Study"})
         self.assertEqual(original["id"], updated["id"])
@@ -200,7 +306,7 @@ class CatalogTests(unittest.TestCase):
             result = self.catalog.sync()
         self.assertEqual(calls, ['https://example.org/feed.json', 'https://example.org/fresh-tail.json', 'https://example.org/page2.json'])
         self.assertEqual(result['imported'], 2)
-        self.assertEqual(self.catalog.count(), 27)
+        self.assertEqual(self.catalog.count(), 3)
         self.assertEqual(self.catalog.search({'q': 'new-head'})['total'], 1)
         source = next(s for s in self.catalog.source_status()['sources'] if s['id'] == 'test')
         self.assertEqual(source['cursor'], {'next': 'https://example.org/page3.json'})
@@ -235,7 +341,7 @@ class CatalogTests(unittest.TestCase):
                 second = self.catalog.sync()
         self.assertEqual(second['status'], 'complete')
         self.assertEqual(second['imported'], 3)
-        self.assertEqual(self.catalog.count(), 28)
+        self.assertEqual(self.catalog.count(), 4)
         final = next(s for s in self.catalog.source_status()['sources'] if s['id'] == 'test')
         self.assertEqual(final['imported'], 4)
         self.assertEqual(final['cursor'], {'next': 'https://example.org/backlog2.json'})
@@ -276,7 +382,7 @@ class CatalogTests(unittest.TestCase):
             return self.image + b'remote-during-sync', {}
         with patch.object(self.catalog, '_json', return_value={'shots': [self.remote_row()]}), patch.object(self.catalog, '_fetch', side_effect=fetch):
             self.assertEqual(self.catalog.sync()['imported'], 1)
-        self.assertEqual(self.catalog.count(), 26)
+        self.assertEqual(self.catalog.count(), 2)
         source = next(s for s in self.catalog.source_status()['sources'] if s['id'] == 'test')
         self.assertEqual(source['imported'], 1)
 
@@ -319,7 +425,7 @@ class CatalogTests(unittest.TestCase):
                 self.catalog.sync()
 
         restarted = Catalog(Path(self.tmp.name))
-        self.assertEqual(25, restarted.count())
+        self.assertEqual(1, restarted.count())
         self.assertEqual(1, self.feed(restarted)["imported"])
         with patch.object(restarted, "_json", return_value={"shots": [self.remote_row()]}), \
              patch.object(restarted, "_fetch") as download:
@@ -344,7 +450,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual("partial", result["status"])
         self.assertEqual(1, result["imported"])
         self.assertEqual("Configuration changed", result["sources"][0]["status"])
-        self.assertEqual(25, self.catalog.count())
+        self.assertEqual(1, self.catalog.count())
         self.assertEqual(1, self.feed()["imported"])
         self.assertFalse(self.feed()["enabled"])
         self.assertEqual(12, self.feed()["interval_hours"])
@@ -369,7 +475,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual({}, changed["cursor"])
         self.assertEqual(0, changed["imported"])
         self.assertNotIn("last_success", changed)
-        self.assertEqual(25, self.catalog.count())
+        self.assertEqual(1, self.catalog.count())
 
 
 if __name__ == "__main__":

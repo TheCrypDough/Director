@@ -8,6 +8,7 @@ import time
 import zipfile
 import zlib
 
+from .framing import PHOTOSHOP_APP13, XMP_APP1, resolve_labels
 
 MAX_ARCHIVE = 256 * 1024 * 1024
 MAX_ENTRIES = 10000
@@ -26,12 +27,14 @@ def reference_metadata(payload):
                 metadata_origin="User-supplied ShotDeck reference. Descriptive labels are entered by the user.")
 
 
-def check_jpeg(data):
+def check_jpeg(data, framing_filename=None):
     """Validate frame and scan markers while keeping the archive's exact byte stream."""
     if not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
         raise ValueError("The ZIP contains an invalid or incomplete JPEG.")
     offset = 2
     has_frame = False
+    packets = []
+    metadata_size = 0
     while offset < len(data) - 2 and data[offset] == 255:
         while offset < len(data) and data[offset] == 255:
             offset += 1
@@ -42,6 +45,13 @@ def check_jpeg(data):
         end = offset + 1 + length
         if length < 2 or end > len(data) - 2:
             break
+        if framing_filename and ((marker == 0xE1 and data.startswith(XMP_APP1, offset + 3, end))
+                                 or (marker == 0xED and data.startswith(PHOTOSHOP_APP13, offset + 3, end))):
+            metadata_size += length
+            if metadata_size <= 128 * 1024 and len(packets) < 8:
+                packets.append((marker, data[offset + 3:end]))
+            else:
+                framing_filename = None
         if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
             if length < 11:
                 break
@@ -50,7 +60,7 @@ def check_jpeg(data):
             has_frame = 0 < height * width <= 100_000_000
         if marker == 0xDA:
             if has_frame and length >= 8 and end < len(data) - 2:
-                return
+                return resolve_labels(framing_filename, packets) if framing_filename else ""
             break
         offset = end
     raise ValueError("The ZIP contains a JPEG without a valid frame and image scan.")

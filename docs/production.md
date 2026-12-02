@@ -20,6 +20,8 @@ Only catalog images and clips resolved by `Catalog.media_path(shot_id)` and the 
 
 Install the official Codex CLI or Claude Code and sign in using its native account login. Director never extracts account tokens. **Plan with my subscription** sends the board and instruction to the selected installed CLI only after the checkbox is selected. It returns and retains the real text response; it never describes that response as generated film. Model access, subscription eligibility and usage limits remain those of the installed host. Login failures are reported.
 
+In **AI chat**, choose **Use in production** on a saved reply. Choose the **Director’s brief** or a shot’s **Motion prompt**. The editable preview starts with the text already saved in that field followed by the reply. **Save and open Production** applies your edits locally and makes them available in the film handoff. This action sends no message and consumes no generation credits.
+
 For video production, **Copy film brief for my AI host** creates a complete ordered brief suitable for an existing ChatGPT, Claude, Codex or other MCP conversation. Connect the official Higgsfield integration in that host. In Codex CLI:
 
 ```sh

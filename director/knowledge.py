@@ -275,15 +275,34 @@ class Knowledge:
                            'references': [{'id': doc['id'], 'filename': doc['filename'], 'title': doc['title']} for doc in refs],
                            'path': 'skills/' + spec['name'] + '/SKILL.md',
                            'text': path.read_text(encoding='utf-8')})
+        return skills + self._private_skills()
+
+    def _private_skills(self):
+        entries = []
         for skill in self._index['skills']:
-            if skill.get('kind', 'topic-guide') != 'topic-guide':
-                continue
-            entry = dict(skill)
-            entry['scope'] = 'private'
+            entry = dict(skill, scope='private')
+            if skill.get('kind') == 'task-skill':
+                entry['id'] = 'private-' + skill['id']
             entry['references'] = [{'id': doc['id'], 'filename': doc['filename'], 'title': doc['title']}
                                    for doc in self._index['documents'] if doc['id'] in skill['document_ids']]
-            skills.append(entry)
-        return skills
+            entries.append(entry)
+        return entries
+
+    def private_chat_skills(self):
+        with self.lock:
+            self._refresh()
+            return [{'id': skill['id'], 'title': skill['title']} for skill in self._private_skills()]
+
+    def private_skill_guidance(self, identity):
+        with self.lock:
+            self._refresh()
+            skill = next((entry for entry in self._private_skills() if entry['id'] == identity), None)
+            if skill is None:
+                raise ValueError('Choose an available production skill.')
+            guidance, heading, _ = skill['text'].partition('\n## Private source references\n')
+            if not heading:
+                raise ValueError('Re-import the source folders to update this private skill before using it in chat.')
+            return guidance.rstrip()
 
     def verify(self):
         with self.lock:
@@ -316,12 +335,13 @@ class Knowledge:
         with self.lock:
             self._refresh()
             if method.upper() != 'GET':
-                raise ValueError('Knowledge API is read-only. Import folders using the local CLI.')
+                raise ValueError('Knowledge API is read-only. Use the desktop importer or local CLI.')
             if endpoint == '/api/knowledge/status':
                 docs = self._index['documents']
-                return {'documents': len(docs), 'skills': len(self._all_skills()),
+                skills = self._all_skills()
+                return {'documents': len(docs), 'skills': len(skills),
                         'private_skills': len(self._index['skills']),
-                        'bundled_skills': sum(skill['scope'] == 'public' for skill in self._all_skills()),
+                        'bundled_skills': sum(skill['scope'] == 'public' for skill in skills),
                         'images': sum(doc['type'] == 'image' for doc in docs),
                         'collections': sorted({doc['collection'] for doc in docs}),
                         'imported_at': self._index['imported_at'], 'private': True,

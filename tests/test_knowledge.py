@@ -3,7 +3,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock
 
+from director.chat import Conversations
 from director.knowledge import Knowledge
 
 
@@ -110,6 +112,50 @@ class KnowledgeTests(unittest.TestCase):
             detail = self.knowledge.handle('GET', '/api/knowledge/skills/' + skill['id'])
             self.assertEqual(detail['canonical_name'], skill['name'])
             self.assertEqual(detail['text'], (Path(__file__).resolve().parents[1] / skill['path']).read_text(encoding='utf-8'))
+
+    def test_every_private_edition_has_a_browsable_detail_and_chat_choice(self):
+        imported = self.knowledge.import_sources([self.source])
+        skills = self.knowledge.handle('GET', '/api/knowledge/skills')['skills']
+        private = [skill for skill in skills if skill['scope'] == 'private']
+        self.assertEqual(imported['skills'], len(private))
+        self.assertEqual(len(skills), len({skill['id'] for skill in skills}))
+        self.assertEqual({skill['id'] for skill in private},
+                         {skill['id'] for skill in self.knowledge.private_chat_skills()})
+        public = self.knowledge.handle('GET', '/api/knowledge/skills/lens-focus-plan')
+        edition = self.knowledge.handle('GET', '/api/knowledge/skills/private-lens-focus-plan')
+        self.assertEqual('public', public['scope'])
+        self.assertEqual('private', edition['scope'])
+        self.assertEqual(Path(edition['path']).read_text(encoding='utf-8'), edition['text'])
+        self.assertIn('## Private source references', edition['text'])
+        self.assertEqual(public['document_ids'], edition['document_ids'])
+
+    def test_private_chat_requires_consent_and_only_sends_selected_guidance(self):
+        self.knowledge.import_sources([self.source])
+        studio = Mock()
+        sent = []
+
+        def studio_response(method, path, payload):
+            if method == 'POST':
+                sent.append(payload)
+                return {'job': {'id': 'fixture-job'}}
+            if '/jobs/' in path:
+                return {'job': {'status': 'completed', 'result': {'answer': 'Fixture response'}}}
+            return {}
+
+        studio.handle.side_effect = studio_response
+        chat = Conversations(self.knowledge.root.parent, studio, self.knowledge)
+        selected = 'private-lens-focus-plan'
+        request = {'question': 'Choose the camera lens.', 'skill': selected, 'host': 'codex', 'confirm': True}
+        with self.assertRaisesRegex(ValueError, 'Confirm that the selected private skill'):
+            chat.handle('POST', 'fixture-board', request)
+        self.assertEqual([], sent)
+        chat.handle('POST', 'fixture-board', dict(request, confirm_private_skill=True))
+        message = sent[0]['messages'][-1]['content']
+        self.assertIn(self.knowledge.private_skill_guidance(selected), message)
+        self.assertNotIn('Private source references', message)
+        self.assertNotIn('camera.md', message)
+        self.assertNotIn('amber dolly', message)
+        self.assertNotIn(hashlib.sha256(self.reference.read_bytes()).hexdigest(), message)
 
     def test_running_instance_observes_external_import_and_working_editions(self):
         external = Knowledge(self.base / 'userdata')

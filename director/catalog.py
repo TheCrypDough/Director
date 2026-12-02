@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import base64
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, ExitStack
 import errno
 import hashlib
 import html
@@ -29,6 +29,8 @@ USER_AGENT = "Director/0.1 (+https://github.com/TheCrypDough/Director)"
 FIELDS = ("film", "year", "director", "cinematographer", "shot_size", "composition",
           "lighting", "time_of_day", "interior_exterior", "location", "aspect_ratio", "genre", "camera_angle", "lens", "camera", "movement")
 LIST_FIELDS = ("tags", "colors")
+LEGACY_COMMONS = {"commons-screenshots": "Film screenshots", "commons-stills": "Film stills"}
+LEGACY_EDITORIAL = "Original film screen credits or source catalog for credits. Framing, lighting, color and location are Director visual annotations."
 
 
 def now():
@@ -55,6 +57,39 @@ def image_extension(data):
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return ".webp"
     raise ValueError("Use a PNG, JPEG, or WebP still image.")
+
+
+def store_media(destination, data, rollback=None):
+    if destination.exists():
+        if destination.stat().st_size != len(data) or destination.read_bytes() != data:
+            raise ValueError("Existing media does not match its image identity.")
+        return
+    fd, staged = tempfile.mkstemp(dir=destination.parent, prefix=".new-")
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(data)
+        try:
+            if os.name == "nt":
+                os.rename(staged, destination)  # Windows rename refuses an occupied target.
+            else:
+                os.link(staged, destination)
+        except FileExistsError:
+            if destination.stat().st_size != len(data) or destination.read_bytes() != data:
+                raise ValueError("Existing media does not match its image identity.") from None
+            return
+        if rollback is not None:
+            rollback.callback(destination.unlink, missing_ok=True)
+    finally:
+        Path(staged).unlink(missing_ok=True)
+
+
+def is_old_default(source):
+    if source.get("owner_configured") or source.get("url"):
+        return False
+    sid = source.get("id")
+    if sid == "director-film-editions":
+        return source.get("kind") == "editions"
+    return sid in LEGACY_COMMONS and source.get("kind") == "commons" and source.get("category") == LEGACY_COMMONS[sid]
 
 
 def https_address(url):
@@ -153,6 +188,9 @@ class Catalog:
                 CREATE INDEX IF NOT EXISTS shots_provenance ON shots(json_extract(payload, '$.provenance_kind'));
                 CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS shot_origins (origin TEXT PRIMARY KEY, shot TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS retired_catalog_shots (id TEXT PRIMARY KEY);
+                CREATE VIEW IF NOT EXISTS active_catalog_shots AS
+                    SELECT rowid AS library_order, * FROM shots WHERE id NOT IN (SELECT id FROM retired_catalog_shots);
                 CREATE TABLE IF NOT EXISTS shotdeck_inbox (
                     name TEXT PRIMARY KEY, signature TEXT NOT NULL, checked REAL NOT NULL,
                     failures INTEGER NOT NULL, retry_at REAL NOT NULL, error TEXT NOT NULL);
@@ -162,18 +200,78 @@ class Catalog:
                 (self.data_dir / INBOX_NAME).mkdir(exist_ok=True)
             except OSError as error:
                 db.execute("INSERT OR REPLACE INTO shotdeck_inbox_status VALUES (1,?)", (error.strerror or "Inbox unavailable",))
-            for sid, category in (("commons-screenshots", "Film screenshots"), ("commons-stills", "Film stills")):
-                source = dict(id=sid, name="Wikimedia Commons · " + category, kind="commons",
-                              category=category, enabled=True, interval_hours=6, cursor={},
-                              next_run=0, failures=0, status="Ready", imported=0)
-                db.execute("INSERT OR IGNORE INTO sources VALUES (?,?)", (sid, json.dumps(source)))
-        seed_manifest = SEED_DIR / "shots.json"
-        if seed_manifest.exists():
-            for shot in json.loads(seed_manifest.read_text(encoding="utf-8")):
-                filename = shot.get("seed_file", "")
-                path = SEED_DIR / Path(filename).name
-                if path.is_file():
-                    self._store(shot, path.read_bytes(), seed_path=path.name)
+            self._retire_legacy_defaults(db)
+
+    def _retire_legacy_defaults(self, db):
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        sources = [json.loads(raw) for raw, in db.execute("SELECT payload FROM sources")]
+        old_commons = False
+        custom_commons = False
+        for source in sources:
+            if is_old_default(source):
+                old_commons |= source.get("kind") == "commons"
+                if not source.get("retired_default") or source.get("enabled"):
+                    source.update(retired_default=True, enabled=False, status="Retired",
+                                  config_revision=source.get("config_revision", 0) + 1)
+                    self._write_source(db, source)
+            elif source.get("kind") == "commons":
+                custom_commons = True
+
+        # The old release didn't store source IDs on downloaded frames. If a custom
+        # Commons feed also existed, protect ambiguous items from that workspace.
+        commons = old_commons and not custom_commons
+        db.execute("""INSERT OR IGNORE INTO retired_catalog_shots
+            SELECT id FROM shots WHERE
+                COALESCE(json_extract(payload,'$.provenance_kind'),'') NOT IN ('personal_import','shotdeck_reference')
+                AND NOT COALESCE(json_extract(payload,'$.owner_retained'),0)
+                AND json_extract(payload,'$.metadata_edited_at') IS NULL
+                AND (media LIKE 'seed:%'
+                  OR json_extract(payload,'$.collection') IN ('bundled/early-color.zip','bundled/silent-classics.zip')
+                  OR (json_extract(payload,'$.collection') IN ('workspace/sound-cinema.zip','workspace/a-star-is-born.zip')
+                      AND json_extract(payload,'$.metadata_origin')=?)
+                  OR (json_extract(payload,'$.collection')='workspace/rea-observed.zip'
+                      AND json_extract(payload,'$.metadata_origin') LIKE 'REA observed image URL in ev_%'
+                      AND json_extract(payload,'$.source_name')='Library of Congress · National Film Registry')
+                  OR (origin GLOB 'commons:[0-9]*' AND substr(origin,9) NOT GLOB '*[^0-9]*'
+                      AND ((? AND json_extract(payload,'$.source_id') IS NULL) OR
+                        json_extract(payload,'$.source_id') IN (
+                          SELECT id FROM sources WHERE json_extract(payload,'$.retired_default')=1
+                            AND json_extract(payload,'$.kind')='commons'))
+                      AND json_extract(payload,'$.source_name')='Wikimedia Commons'
+                      AND json_extract(payload,'$.metadata_origin')='Wikimedia file metadata; cinematic tags unreviewed'))
+            """, (LEGACY_EDITORIAL, commons))
+        db.execute("""DELETE FROM retired_catalog_shots WHERE id IN (
+            SELECT id FROM shots WHERE json_extract(payload,'$.metadata_edited_at') IS NOT NULL
+                OR json_extract(payload,'$.owner_retained')=1
+                OR json_extract(payload,'$.provenance_kind') IN ('personal_import','shotdeck_reference'))""")
+        for sid, digest, media in db.execute("SELECT id,digest,media FROM shots WHERE media LIKE 'seed:%'").fetchall():
+            if not re.fullmatch(r"shot-[0-9a-f]{20}", sid):
+                continue
+            source, data = self._legacy_seed(media[5:], digest)
+            if source:
+                destination = self.media_dir / (sid + ".jpg")
+                try:
+                    store_media(destination, data)
+                except (OSError, ValueError):
+                    # Preserve conflicting owner files and the original lookup for a later recovery.
+                    continue
+                db.execute("UPDATE shots SET media=? WHERE id=?", (destination.name, sid))
+
+    def _legacy_seed(self, name, digest):
+        if re.fullmatch(r"[\w .-]+\.jpe?g", name, re.I):
+            for folder in (self.data_dir / "legacy-seeds", SEED_DIR):
+                path = folder / name
+                try:
+                    if not path.is_file() or path.stat().st_size > MAX_IMAGE:
+                        continue
+                    with path.open("rb") as source:
+                        data = source.read(MAX_IMAGE + 1)
+                except OSError:
+                    continue
+                if len(data) <= MAX_IMAGE and hashlib.sha256(data).hexdigest() == digest:
+                    return path, data
+        return None, None
 
     @contextmanager
     def _db(self):
@@ -185,7 +283,17 @@ class Catalog:
         finally:
             db.close()
 
-    def _store(self, payload, data, seed_path=None, source=None, *, shotdeck=False, transaction=None, rollback=None):
+    @contextmanager
+    def _media_transaction(self, transaction, rollback):
+        if transaction is not None:
+            yield transaction, rollback
+            return
+        with ExitStack() as files:
+            with self._db() as db:
+                yield db, files
+            files.pop_all()
+
+    def _store(self, payload, data, source=None, *, shotdeck=False, user_import=False, transaction=None, rollback=None):
         if not isinstance(payload, dict):
             raise ValueError("A shot must be a JSON object.")
         if len(data) > MAX_IMAGE:
@@ -193,16 +301,20 @@ class Catalog:
         extension = image_extension(data)
         digest = hashlib.sha256(data).hexdigest()
         if shotdeck:
-            check_jpeg(data)
             payload = reference_metadata(payload)
+            inspect_framing = not user_import and not clean(payload.get("shot_size"), 300)
+            detected = check_jpeg(data, payload["original_filename"] if inspect_framing else None)
+            if detected:
+                payload["shot_size"] = detected
+                payload["metadata_origin"] = "Shot type from an explicit filename or embedded JPEG metadata label in the imported deck."
         origin = None if shotdeck else (str(payload.get("origin") or payload.get("image_url") or "")[:2000] or None)
-        with self._lock, (nullcontext(transaction) if transaction is not None else self._db()) as db:
+        with self._lock, self._media_transaction(transaction, rollback) as (db, rollback):
             # Serialize lookup + insert across Catalog instances/processes too.
             if not db.in_transaction:
                 db.execute("BEGIN IMMEDIATE")
             current = self._source_current(db, source) if source else None
             existing = db.execute("""
-                SELECT payload FROM shots WHERE id=COALESCE(
+                SELECT payload,digest,media FROM shots WHERE id=COALESCE(
                     (SELECT id FROM shots WHERE origin=?),
                     (SELECT shot FROM shot_origins WHERE origin=?),
                     (SELECT id FROM shots WHERE digest=?))
@@ -211,6 +323,15 @@ class Catalog:
                 shot = json.loads(existing[0])
                 if origin:
                     db.execute('INSERT OR IGNORE INTO shot_origins VALUES (?,?)', (origin, shot['id']))
+                if existing[1] == digest and (existing[2].startswith("seed:") or not (self.media_dir / existing[2]).is_file()):
+                    media = "shot-" + digest[:20] + extension
+                    store_media(self.media_dir / media, data, rollback)
+                    db.execute("UPDATE shots SET media=? WHERE id=?", (media, shot["id"]))
+                if (user_import or shotdeck) and existing[1] == digest:
+                    retired = db.execute("DELETE FROM retired_catalog_shots WHERE id=?", (shot["id"],)).rowcount
+                    if retired:
+                        shot["owner_retained"] = True
+                        db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
                 if shotdeck and shot.get("provenance_kind") != "shotdeck_reference":
                     # Keep existing board pins, descriptive edits and the earlier credit record.
                     shot["prior_provenance"] = dict(shot.get("original_provenance", {}))
@@ -220,7 +341,7 @@ class Catalog:
                                 original_filename=payload["original_filename"])
                     shot["original_provenance"] = {key: shot[key] for key in RIGHTS_FIELDS}
                     for key in ("film", "year", "shot_size"):
-                        if not shot.get(key):
+                        if not shot.get(key) and not shot.get("metadata_edited_at"):
                             shot[key] = clean(payload.get(key), 300)
                     if not shot.get("title") or shot["title"] == "Untitled still":
                         shot["title"] = clean(payload.get("title"), 300) or shot["original_filename"]
@@ -243,29 +364,15 @@ class Catalog:
                         attribution=clean(payload.get("attribution"), 2000),
                         added_at=now(), thumbnail_url="/media/" + sid,
                         image_url="/media/" + sid, metadata_origin=clean(payload.get("metadata_origin"), 300) or "User supplied",
-                        provenance_kind="licensed_source" if seed_path or source else "personal_import")
+                        provenance_kind="licensed_source" if source else "personal_import")
+            if source:
+                shot["source_id"] = source["id"]
             if shotdeck:
                 shot.update(provenance_kind="shotdeck_reference", original_sha256=digest,
                             original_filename=payload["original_filename"])
             shot["original_provenance"] = {key: shot[key] for key in ("source_name", "source_url", "license", "license_url", "attribution", "metadata_origin")}
-            media = "seed:" + seed_path if seed_path else sid + extension
-            if not seed_path:
-                # This filename is content-derived; no user supplied path reaches disk.
-                destination = self.media_dir / media
-                if destination.exists():
-                    if destination.read_bytes() != data:
-                        raise ValueError("Existing media does not match its image identity.")
-                else:
-                    fd, staged = tempfile.mkstemp(dir=self.media_dir, prefix=".new-")
-                    try:
-                        with os.fdopen(fd, "wb") as output:
-                            output.write(data)
-                        # A stopped process cannot leave a truncated image at a catalog ID.
-                        os.replace(staged, destination)
-                        if rollback is not None:
-                            rollback.callback(destination.unlink, missing_ok=True)
-                    finally:
-                        Path(staged).unlink(missing_ok=True)
+            media = sid + extension
+            store_media(self.media_dir / media, data, rollback)
             db.execute("INSERT INTO shots VALUES (?,?,?,?,?)", (sid, digest, origin, json.dumps(shot), media))
             if origin:
                 db.execute('INSERT OR IGNORE INTO shot_origins VALUES (?,?)', (origin, sid))
@@ -291,7 +398,7 @@ class Catalog:
             if framing and "subject_title" not in payload:
                 subject = subject.removeprefix(framing + " · ")
             payload = dict(payload, title=subject or payload.get("original_filename") or "ShotDeck reference")
-        shot, _ = self._store(payload, data, shotdeck=restricted)
+        shot, _ = self._store(payload, data, shotdeck=restricted, user_import=True)
         return shot
 
     def get(self, sid):
@@ -301,7 +408,7 @@ class Catalog:
 
     def count(self):
         with self._db() as db:
-            return db.execute('SELECT COUNT(*) FROM shots').fetchone()[0]
+            return db.execute('SELECT COUNT(*) FROM active_catalog_shots').fetchone()[0]
 
     def shotdeck_count(self):
         with self._db() as db:
@@ -346,24 +453,27 @@ class Catalog:
             shot.setdefault("original_provenance", {key: shot.get(key, "") for key in rights_fields})
             shot.setdefault("provenance_kind", "licensed_source" if sourced else "personal_import")
             shot["metadata_edited_at"] = now()
+            db.execute("DELETE FROM retired_catalog_shots WHERE id=?", (sid,))
             db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), sid))
             return visible_shot(shot)
 
     def media_path(self, sid):
         with self._db() as db:
-            row = db.execute("SELECT media FROM shots WHERE id=?", (sid,)).fetchone()
+            row = db.execute("SELECT media,digest FROM shots WHERE id=?", (sid,)).fetchone()
         if not row:
             return None
         name = row[0]
-        path = SEED_DIR / name[5:] if name.startswith("seed:") else self.media_dir / name
+        if name.startswith("seed:"):
+            return self._legacy_seed(name[5:], row[1])[0]
+        path = self.media_dir / name
         return path if path.is_file() else None
 
     def search(self, params: dict):
-        query = "SELECT payload FROM shots"
+        query = "SELECT payload FROM active_catalog_shots"
         if params.get("collection") == "shotdeck":
             query += " WHERE json_extract(payload, '$.provenance_kind') = 'shotdeck_reference'"
         with self._db() as db:
-            all_shots = [visible_shot(json.loads(row[0])) for row in db.execute(query + " ORDER BY rowid DESC")]
+            all_shots = [visible_shot(json.loads(row[0])) for row in db.execute(query + " ORDER BY library_order DESC")]
         q = str(params.get("q", "")).casefold().strip()
         stopwords = set("a an the and of with in on at to for from by is are some looking find me show shots shot still stills scene scenes cinematic film films frame frames image images".split())
         synonym_groups = (
@@ -449,7 +559,7 @@ class Catalog:
 
     def _sources(self):
         with self._db() as db:
-            return [json.loads(row[0]) for row in db.execute("SELECT payload FROM sources ORDER BY id")]
+            return [json.loads(row[0]) for row in db.execute("SELECT payload FROM sources WHERE NOT COALESCE(json_extract(payload,'$.retired_default'),0) ORDER BY id")]
 
     def source_status(self):
         probe = SyncLease(self.data_dir)
@@ -488,7 +598,8 @@ class Catalog:
                                 category=clean(entry.get("category", old.get("category", "Film screenshots")), 200))
                 if all(old.get(key, "" if key == "url" else None) == value for key, value in settings.items()):
                     continue
-                source = dict(old, **settings, config_revision=old.get("config_revision", 0) + 1)
+                source = dict(old, **settings, owner_configured=True, config_revision=old.get("config_revision", 0) + 1)
+                source.pop("retired_default", None)
                 identity_changed = (not old or kind != old["kind"] or
                                     (kind == "json" and url != old.get("url", "")) or
                                     (kind == "commons" and source["category"] != old.get("category")))

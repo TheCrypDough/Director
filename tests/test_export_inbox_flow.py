@@ -10,7 +10,7 @@ import unittest
 import urllib.request
 
 from director.server import LocalServer
-from test_shotdeck import JPEG, deck
+from media_fixtures import JPEG, deck
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,11 +66,9 @@ class ExportInboxFlowTests(unittest.TestCase):
                 status = request_json(origin, "/api/sources")
                 self.assertTrue(inbox.is_dir())
                 self.assertEqual(status["shotdeck_inbox"]["folder"], inbox.name)
-                changed = request_json(origin, "/api/sources", {
-                    "sources": [{"id": source["id"], "enabled": False} for source in status["sources"]],
-                }, "POST")
-                self.assertTrue(all(not source["enabled"] for source in changed["sources"]))
+                self.assertEqual(status["sources"], [])
                 self.assertEqual(request_json(origin, gallery)["total"], 0)
+                self.assertEqual(request_json(origin, "/api/shots")["total"], 0)
 
             archive = inbox / "Synthetic export.zip"
             completed = deck(("Synthetic image.jpg", JPEG)).getvalue()

@@ -17,7 +17,12 @@ async function mountDiscover(el,ctx){
   for(const {item,result} of items){if(!result.total)continue;
     const card=document.createElement("button");card.className="study-card";const shot=result.shots[0];
     card.innerHTML=`<img src="${h(shot.image_url)}" alt="${h(shot.description||shot.title)}"><span><strong>${h(item.title)}</strong><small>${result.total} references</small></span>`;
-    card.onclick=()=>{ctx.state.filters={[item.field]:item.value};ctx.go("library");};$(".study-grid",el).append(card);
+    card.draggable = true;
+    card.ondragstart = event => {
+      event.dataTransfer.setData("application/x-director-shot", shot.id);
+      event.dataTransfer.effectAllowed = "copy";
+    };
+    card.onclick=()=>{ctx.state.filters={[item.field]:item.value};ctx.state.libraryCollection = shot.provenance_kind === "shotdeck_reference" ? "shotdeck" : "all";ctx.go("library");};$(".study-grid",el).append(card);
   }
 }
 

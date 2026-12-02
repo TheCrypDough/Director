@@ -42,8 +42,8 @@ class LocalServer(ThreadingHTTPServer):
             self.origin = f"http://127.0.0.1:{self.server_port}"
             self.catalog = Catalog(data_dir)
             self.studio = Studio(data_dir, self.catalog)
-            self.chats = Conversations(data_dir, self.studio)
             self.knowledge = Knowledge(data_dir)
+            self.chats = Conversations(data_dir, self.studio, self.knowledge)
             self.desk = Desk(data_dir, self.catalog)
             self.studio.clip_path = self.desk.clip_path
             self.sharing = Sharing(data_dir, self.catalog, self.studio)
@@ -189,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/sharing/"):
             return self.reply(server.sharing.handle(method, path, params))
         if path == "/api/chat-skills" and method == "GET":
-            return self.reply({"skills": server.chats.skills()})
+            return self.reply({"skills": server.chats.skills(), "private_skills": server.knowledge.private_chat_skills()})
         if re.fullmatch(r"/api/chat/[0-9a-f]{32}", path):
             return self.reply(server.chats.handle(method, path.split("/")[-1], params))
         if path.startswith("/api/desk/"):

@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from director.studio import RejectRedirects, RemoteMCP, Studio, StudioError, ffmpeg_path
 from director.studio_mcp import dispatch
+from media_fixtures import PATTERN_JPEG
 
 if os.environ.get("DIRECTOR_REQUIRE_FFMPEG") == "1" and not ffmpeg_path():
     raise RuntimeError("DIRECTOR_REQUIRE_FFMPEG=1: real FFmpeg render verification is required, but FFmpeg is unavailable")
@@ -193,7 +194,7 @@ class StudioTests(unittest.TestCase):
         media = self.root / "media"
         media.mkdir()
         filename = "shot-00000000000000000000.jpg"
-        raw = (Path(__file__).resolve().parents[1] / "director" / "seeds" / "sintel-03.jpg").read_bytes()
+        raw = PATTERN_JPEG
         (media / filename).write_bytes(raw)
         with closing(sqlite3.connect(self.root / "catalog.sqlite3")) as connection:
             connection.execute("CREATE TABLE shots (id TEXT PRIMARY KEY, media TEXT, payload TEXT NOT NULL)")
@@ -266,7 +267,8 @@ class StudioTests(unittest.TestCase):
     def test_mixed_clip_and_still_keeps_actual_motion_and_credits(self):
         movie = self.root / "owned-motion.mp4"
         subprocess.run([ffmpeg_path(), "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=12", "-t", "0.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(movie)], check=True, capture_output=True)
-        self.catalog.source = Path(__file__).resolve().parents[1] / "director" / "seeds" / "sintel-03.jpg"
+        self.catalog.source = self.root / "synthetic-chart.jpg"
+        self.catalog.source.write_bytes(PATTERN_JPEG)
         self.studio.clip_path = lambda shot_id: movie if shot_id == "motion-shot" else None
         self.save([{"id": "motion", "shot_id": "motion-shot", "duration": 0.5}, {"id": "still", "shot_id": "known-shot", "duration": 0.5}])
         options = self.studio._render_options(self.board, {"width": 320, "height": 180, "fps": 12})
@@ -290,11 +292,9 @@ class StudioTests(unittest.TestCase):
 
     @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
     def test_actual_mp4_has_motion_and_expected_timing(self):
-        # A real staged seed image is encoded and then independently decoded.
-        source = Path(__file__).resolve().parents[1] / "director" / "seeds" / "sintel-03.jpg"
-        if not source.is_file():
-            self.skipTest("seed media is unavailable")
-        self.catalog.source = source
+        # A staged synthetic chart is encoded and independently decoded.
+        self.catalog.source = self.root / "synthetic-chart.jpg"
+        self.catalog.source.write_bytes(PATTERN_JPEG)
         self.save([{"id": "a", "shot_id": "known-shot", "duration": 0.5}, {"id": "note", "type": "note"}, {"id": "b", "shot_id": "known-shot", "duration": 0.5}])
         options = self.studio._render_options(self.board, {"width": 320, "height": 180, "fps": 12})
         result = self.studio._render(self.board, options, {"id": "c" * 32})

@@ -6,7 +6,7 @@ The contact sheet is the entry point. Camera work depends on comparing images wi
 
 ## Panels
 
-Projects and AI chat occupy a retractable left drawer. A separate right drawer accepts stills and shows the active canvas. The full canvas provides more space for spatial arrangement and sequence editing. A floating chat window shares the project's saved conversation with the sidebar. On narrow viewports navigation becomes a horizontally scrollable top strip and drawers overlay the contact sheet.
+Projects and AI chat occupy a retractable left drawer. The Canvas button in the masthead and dialog header opens the active project at the right. A shot can be dropped onto the closed button or into the drawer. Within the drawer, each pin can be moved on the spatial map, copied into a chat draft or dragged to the explicit unpin target. The same drawer follows page changes. Narrow screens use an overlay and fit the dialog and canvas to the available width.
 
 ## Interaction
 

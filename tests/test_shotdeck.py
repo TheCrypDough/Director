@@ -1,4 +1,4 @@
-"""The JPEG below is an original 2x2 solid-color structural fixture."""
+"""ShotDeck reference behavior using locally generated JPEG fixtures."""
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -10,28 +10,11 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
-import zipfile
 
 from director.catalog import Catalog
 from director.server import LocalServer
 from director.shotdeck import MAX_ARCHIVE, REFERENCE_RIGHTS, import_deck, receive_deck
-
-
-JPEG = base64.b64decode(
-    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIs"
-    "IxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIy"
-    "MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAA"
-    "AAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABAX/xAAUEQEAAAAAAAAAAAAAAAAA"
-    "AAAA/9oADAMBAAIRAxEAPwCfgKQD/9k=")
-
-
-def deck(*items):
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, data in items:
-            archive.writestr(name, data)
-    out.seek(0)
-    return out
+from media_fixtures import JPEG, PATTERN_JPEG, deck
 
 
 class ShotDeckImportTests(unittest.TestCase):
@@ -42,6 +25,7 @@ class ShotDeckImportTests(unittest.TestCase):
         self.catalog = Catalog(self.root)
 
     def test_exact_jpeg_and_scoped_facets_without_inferred_metadata(self):
+        self.catalog.import_shot({"image_base64": base64.b64encode(PATTERN_JPEG).decode(), "film": "Synthetic local project"})
         result = import_deck(self.catalog, deck(("Folder/Image 001.JPEG", JPEG)))
         self.assertEqual((result["imported"], result["total"]), (1, 1))
         sid, = result["ids"]
@@ -53,7 +37,7 @@ class ShotDeckImportTests(unittest.TestCase):
         scoped = self.catalog.search({"collection":"shotdeck"})
         self.assertEqual(scoped["total"], 1)
         self.assertEqual(scoped["facets"]["film"], [])
-        self.assertGreater(self.catalog.search({})["total"], 1)
+        self.assertEqual(self.catalog.search({})["total"], 2)
         edited = self.catalog.update_shot(sid, {"film":"Owner label", "subject_title":"The window", "shot_size":"Wide shot"})
         self.assertEqual(edited["title"], "Wide shot · The window")
         revised = self.catalog.update_shot(sid, {"title":edited["title"], "shot_size":"Close-up"})
@@ -139,7 +123,7 @@ class ShotDeckImportTests(unittest.TestCase):
                 thread.join(5)
 
     def test_inbox_retries_changed_file_and_keeps_original_across_restarts(self):
-        self.catalog.configure_sources({"sources":[{"id":s["id"],"enabled":False} for s in self.catalog.source_status()["sources"]]})
+        self.assertEqual(self.catalog.source_status()["sources"], [])
         folder = self.root / "shotdeck-inbox"
         source = folder / "my-deck.zip"
         original = deck(("frame.jpg", JPEG)).getvalue()
@@ -154,7 +138,7 @@ class ShotDeckImportTests(unittest.TestCase):
         self.assertEqual(reopened.sync(), {"status":"complete","sources":[],"imported":0})
         self.assertEqual(reopened.source_status()["shotdeck_inbox"]["imported_decks"], 1)
         self.assertEqual(reopened.source_status()["shotdeck_inbox"]["retrying"], 0)
-        self.assertEqual(len(reopened.source_status()["sources"]), 2)
+        self.assertEqual(reopened.source_status()["sources"], [])
 
     def test_inbox_rolls_back_if_writer_modifies_file_before_commit(self):
         import os

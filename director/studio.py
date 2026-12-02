@@ -21,6 +21,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from contextlib import contextmanager
 
 
 MCP_URL = "https://mcp.higgsfield.ai/mcp"
@@ -193,6 +194,7 @@ class Studio:
         self.catalog = catalog
         self.clip_path = lambda shot_id: None
         self.lock = threading.RLock()
+        self.retired = False
         self.render_lock = threading.Lock()
         self.mcp = RemoteMCP()
         self.quote_lock = threading.Lock()
@@ -211,6 +213,14 @@ class Studio:
         if not self.state["boards"]:
             self.state["boards"].append(self._board({"title": "Untitled film"}))
         self._save()
+
+    @contextmanager
+    def switching_workspace(self):
+        with self.lock:
+            if any(job["status"] in {"queued", "running"} for job in self.state["jobs"]):
+                raise StudioError("Finish active production jobs before opening another workspace.", 409)
+            yield
+            self.retired = True
 
     def _save(self):
         temporary = self.path.with_suffix(".json.tmp")
@@ -279,6 +289,8 @@ class Studio:
         method = method.upper()
         parts = path.rstrip("/").split("/")[3:]
         with self.lock:
+            if self.retired:
+                raise StudioError("This Director workspace has closed.", 409)
             if parts == ["boards"]:
                 if method == "GET":
                     return {"boards": copy.deepcopy(self.state["boards"]), "active_board_id": self.state["boards"][0]["id"] if self.state["boards"] else None}

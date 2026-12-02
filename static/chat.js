@@ -1,4 +1,5 @@
-import { $, h, icon, guard } from "./ui.js";
+import { $, $$, h, icon, guard } from "./ui.js";
+import { useReplyInProduction } from "./production-reply.js";
 
 const drafts = new Map();
 const preferences = new Map();
@@ -13,28 +14,76 @@ function mountChat(el, ctx, mode) {
   const history = $(".chat-history", el),
     form = $("form", el);
   form.host.value = preferences.get(b.id) || "codex";
-  form.host.onchange = () => preferences.set(b.id, form.host.value);
+  form.host.onchange = () => {
+    preferences.set(b.id, form.host.value);
+    updateConsent();
+  };
   form.message.oninput = () => drafts.set(b.id, form.message.value);
+  form.message.ondragover = event => {
+    if (event.dataTransfer.types.includes("application/x-director-pin")) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    }
+  };
+  form.message.ondrop = event => {
+    const data = event.dataTransfer.getData("application/x-director-pin");
+    if (!data) return;
+    event.preventDefault();
+    let ref;
+    try { ref = JSON.parse(data); } catch { return; }
+    const frame = b.frames.find(item => item.id === ref.frame);
+    if (ref.board !== b.id || !frame) return;
+    const draft = form.message.value;
+    form.message.value = (draft + (draft ? "\n" : "") + frame.title).slice(0, form.message.maxLength);
+    drafts.set(b.id, form.message.value);
+    form.message.focus();
+  };
   const skill = document.createElement("select");
   skill.setAttribute("aria-label", "Production skill");
   skill.name = "skill";
   skill.append(new Option("No production skill", ""));
   form.prepend(skill);
+  const privateIds = new Set();
+  const privateConsent = document.createElement("label");
+  privateConsent.className = "hint";
+  privateConsent.hidden = true;
+  privateConsent.innerHTML = '<input type="checkbox"> Share this private skill’s instructions with the selected host';
+  form.append(privateConsent);
+  const consent = $("input", privateConsent);
+  function updateConsent() {
+    consent.checked = false;
+    consent.required = privateIds.has(skill.value);
+    privateConsent.hidden = !consent.required;
+  }
   ctx
     .api("/api/chat-skills")
     .then((data) => {
+      const bundled = document.createElement("optgroup");
+      bundled.label = "Bundled skills";
       for (const name of data.skills) {
-        skill.append(
+        bundled.append(
           new Option(name.replace(/^director-/, "").replaceAll("-", " "), name),
         );
       }
+      skill.append(bundled);
+      if (data.private_skills?.length) {
+        const privateGroup = document.createElement("optgroup");
+        privateGroup.label = "Private skills";
+        for (const item of data.private_skills) {
+          privateIds.add(item.id);
+          privateGroup.append(new Option(item.title, item.id));
+        }
+        skill.append(privateGroup);
+      }
       skill.value = ctx.state.activeSkill || "";
+      updateConsent();
     })
     .catch(() => {
       skill.hidden = true;
     });
   skill.onchange = () => {
     ctx.state.activeSkill = skill.value;
+    updateConsent();
   };
   $(".shut", el).onclick = () => {
     if (mode === "floating") ctx.state.chatFloat = false;
@@ -51,11 +100,14 @@ function mountChat(el, ctx, mode) {
     history.innerHTML = turns.length
       ? turns
           .map(
-            (t) =>
-              `<div class="chat-line"><strong>You</strong><p>${h(t.question)}</p></div><div class="chat-line reply"><strong>${t.host === "claude" ? "Claude" : "Codex"}</strong><p>${h(t.error || t.answer || "Working on your response…")}</p></div>`,
+            (t, index) =>
+              `<div class="chat-line"><strong>You</strong><p>${h(t.question)}</p></div><div class="chat-line reply"><strong>${t.host === "claude" ? "Claude" : "Codex"}</strong><p>${h(t.error || t.answer || "Working on your response…")}</p>${t.answer && !t.error ? `<button type="button" data-production-reply="${index}">Use in production</button>` : ""}</div>`,
           )
           .join("")
       : `<p class="chat-empty">Ask about blocking, continuity, or how to connect the shots on this canvas.</p>`;
+    for (const button of $$("[data-production-reply]", history)) {
+      button.onclick = guard(() => useReplyInProduction(ctx, b.id, turns[Number(button.dataset.productionReply)].answer));
+    }
     history.scrollTop = history.scrollHeight;
     const pending = turns.some((t) => t.answer == null && t.error == null);
     $("button", form).disabled = pending;
@@ -73,6 +125,8 @@ function mountChat(el, ctx, mode) {
     e.preventDefault();
     const question = form.message.value.trim();
     if (!question) return;
+    if (ctx.state.activeSkill && !skill.value)
+      throw Error("Wait for the selected skill to appear before sending.");
     const btn = $("button", form);
     btn.disabled = true;
     try {
@@ -81,9 +135,11 @@ function mountChat(el, ctx, mode) {
         host: form.host.value,
         skill: skill.value,
         confirm: true,
+        confirm_private_skill: consent.checked,
       });
       drafts.delete(b.id);
       form.message.value = "";
+      updateConsent();
       paint(r.turns);
     } catch (err) {
       btn.disabled = false;

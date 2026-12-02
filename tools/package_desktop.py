@@ -23,6 +23,8 @@ def main():
     for entry in root.rglob("*"):
         if entry.name in ("userdata", "studio.json", "sharing.json", "desktop.lock") or entry.name.endswith((".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal")):
             raise SystemExit("Personal runtime data was found inside the app. Refusing to package it.")
+        if entry.parts[-2:] in {("director", "seeds"), ("director", "collections"), ("docs", "screenshots")}:
+            raise SystemExit("A legacy catalog or sample assets were found inside the app. Rebuild Director.spec before packaging.")
         if entry.is_symlink() and not entry.resolve().is_relative_to(root):
             raise SystemExit("A bundle symlink points outside the app. Refusing to package it.")
     if sys.platform == "darwin":

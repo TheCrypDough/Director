@@ -76,15 +76,19 @@ function guard(fn) {
 }
 function closeModal() {
   const dlg = $("#dialog");
-  if (dlg.open) dlg.close();
+  if (dlg.open) {
+    dlg.close();
+    window.dispatchEvent(new Event("director:dialog"));
+  }
 }
 function modal(title, body, wide = false) {
   const dlg = $("#dialog");
   closeModal();
   dlg.className = wide ? "wide" : "";
-  dlg.innerHTML = `<section><header class="dialog-head"><h2 id="dialog-title">${h(title)}</h2><button type="button" class="icon-btn" aria-label="Close" id="close-dialog">${icon("close")}</button></header><div id="dialog-body">${body}</div></section>`;
+  dlg.innerHTML = `<section><header class="dialog-head"><h2 id="dialog-title">${h(title)}</h2><button type="button" data-canvas-toggle aria-controls="right-panel" aria-expanded="false">Canvas</button><button type="button" class="icon-btn" aria-label="Close" id="close-dialog">${icon("close")}</button></header><div id="dialog-body">${body}</div></section>`;
   dlg.setAttribute("aria-labelledby", "dialog-title");
   dlg.showModal();
+  window.dispatchEvent(new Event("director:dialog"));
   $("#close-dialog").onclick = closeModal;
   return $("#dialog-body");
 }

@@ -6,45 +6,27 @@ Current version: 2026-12-02 UTC. This is the canonical source, attribution, and 
 
 The opening library view reads only JPEGs imported into this workspace through **Import a ShotDeck deck** or previously exported Director projects carrying that provenance. To use specific contemporary film frames, export the corresponding personal deck as a ZIP in ShotDeck. The importer preserves the original JPEG bytes and filenames. Duplicate imports keep the existing IDs. An export with no supplied framing shows **Set shot type** until a reviewer enters it. Director does not have an official live catalog feed. [Export guide](https://help.shotdeck.com/decks/export-a-deck/) · [Use of images](https://help.shotdeck.com/content/how-can-i-use-the-images-on-shotdeck/)
 
+**How shot types appear.** A shot type you enter for the deck takes priority. Otherwise Director reads explicit filename labels such as `scene [Close-up].jpg`, `scene - full shot - 002.jpg`, `scene__shot-size=MCU__002.jpg` and `clip_07_medium_close_up.jpg`. It also recognizes whole framing keywords in a JPEG’s XMP Dublin Core subject list or Photoshop IPTC Keywords, and framing values in the XMP Dynamic Media `shotSize` field. Short codes such as `MCU` require a named framing field. [Adobe shot-size field](https://developer.adobe.com/xmp/docs/xmp-namespaces/xmp-dm/) · [IPTC keyword specification](https://iptc.org/std/photometadata/specification/IPTC-PhotoMetadata-2025.1.html)
+
+Recognized sizes range from extreme wide shot to extreme close-up. Other supported labels include full shots, cowboy shots, inserts, two-shots, three-shots, establishing shots, over-the-shoulder shots and point-of-view shots. A single consistent label appears at the start of the title. Missing or conflicting cues leave **Set shot type** available. Film titles and free-text captions are not analyzed for framing. Your later edits survive reimport.
+
 Save subsequent exports in `shotdeck-inbox` in your Director data folder. The normal scheduler checks the inbox on its 15-second cycle, alongside manual refresh and the native `--sync` command. With scheduled refresh disabled, use a manual refresh. Each pass checks up to two ZIPs. Incomplete copies stay in place and are retried. A completed replacement becomes eligible on the next pass. Director keeps the ZIPs, stores each unique frame once and retains framing edits and canvas pins. **New on ShotDeck** opens the publisher’s [Tuesday Drops](https://community.shotdeck.com/tuesday-drops/) for contemporary titles.
 
-The sample collection and feeds below appear under **All references**.
+## Fresh installations and upgrades
 
-## Offline starter library
+Both reference collections start empty. The app includes zero film stills and zero preconfigured remote image feeds. **All references** contains the frames you import and any material from feeds you configure. A newer export of a personal deck adds new ShotDeck frames without replacing older pins. A publisher-authorized integration is required for live access to its complete catalog.
 
-Director includes **24 real movie frames**: 12 from *Sintel* (2010) and 12 from *Tears of Steel* (2012). The bundled JPEGs are 960 pixels wide and total approximately 1.16 MiB. They are usable without an account or an Internet connection. These are film frames, not generated images or stock-photo stand-ins.
+Upgrading an older workspace retires the introductory catalog and its default feeds from browsing. Existing canvas references retain their identities. If the previous installation’s image folder is available, Director preserves the original bytes for older pins. [Upgrade instructions](install.md)
 
-`director/seeds/shots.json` is the asset index and reproduction manifest. Each entry records the original frame URL, original frame number, JPEG filename, SHA-256, film credit, license, and attribution. The retained binary images are the optimized offline viewing assets. Full-resolution PNG originals and contact sheets are not required at runtime and are not bundled.
+## Owner-configured sources
 
-| Film | Image license and attribution | Primary project evidence | Original frame collection |
-| --- | --- | --- | --- |
-| Sintel | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). © copyright Blender Foundation \| durian.blender.org. Thumbnails resized and JPEG encoded by Director. | [Official sharing policy](https://durian.blender.org/sharing/), [official film description and director credit](https://durian.blender.org/about/) | [Xiph lossless frame collection](https://media.xiph.org/sintel/sintel-1080-png/), [collection README with explicit film-image licensing](https://media.xiph.org/sintel/sintel-1080-png/README.txt) |
-| Tears of Steel | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). (CC) Blender Foundation \| mango.blender.org. Thumbnails resized and JPEG encoded by Director. | [Official project description](https://mango.blender.org/about/), [official director and cinematographer credits](https://mango.blender.org/team/) | [Xiph lossless frame collection](https://media.xiph.org/tearsofsteel/tearsofsteel-1080-png/), [collection README with explicit film-image licensing](https://media.xiph.org/tearsofsteel/tearsofsteel-1080-png/README.txt) |
-
-Xiph identifies these as lossless copies of the Blender open movies; it hosts individual frame files, so no multi-gigabyte film download is needed. Blender also maintains an [official movie download index](https://download.blender.org/demo/movies/). Be careful with its soundtrack copyright notice: the soundtrack has a different license. This project distributes still images only.
-
-Film logos and trademarks are excluded from the open-movie license. The actors' image and privacy rights remain applicable; image copyright permission does not imply endorsement or waive personality rights. The starter selection contains scene imagery rather than logos, posters, or credit screens.
-
-Director and cinematographer credits come from the official project pages. The visual labels (shot size, lighting, color, time of day, composition, location, and descriptions) are **Director editorial observations**, not assertions about camera settings or production records. Unknown cameras, lenses, and unverified cinematographer credits are left blank. In the animation, a label such as “day” describes the depicted scene.
-
-## Enabled recurring sources
-
-Two Wikimedia Commons sources are enabled on first launch:
-
-- [Film screenshots](https://commons.wikimedia.org/wiki/Category:Film_screenshots)
-- [Film stills](https://commons.wikimedia.org/wiki/Category:Film_stills)
-
-These are public, changing community categories accessed through the [official Commons API](https://commons.wikimedia.org/w/api.php), using [Categorymembers](https://www.mediawiki.org/wiki/API:Categorymembers) and [Imageinfo](https://www.mediawiki.org/wiki/API:Imageinfo). Refresh does not scrape commercial film libraries. The source host sees normal public download requests, including the computer's IP address. User images and searches are never transmitted to Commons or custom feeds.
-
-Each Commons page requests up to six files in category timestamp order, newest first, along with thumbnails and rights metadata. Director accepts PNG, JPEG, and WebP files with explicit CC BY, CC BY-SA, CC0, or public-domain labels and a file-description link. CC BY and CC BY-SA entries also require a creator credit and license link. Published credits and source links stay with the local image. Check the linked Commons page for applicable terms and attribution before reusing an image. [Wikimedia Commons reuse guidance](https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia)
-
-The in-app scheduler checks every 15 seconds and refreshes enabled sources at their configured intervals, initially six hours. Opening the app refreshes sources that are due. Refresh now requests another batch. Community content changes according to upstream availability.
+The in-app scheduler checks every 15 seconds. An enabled custom feed uses its saved refresh interval. Opening the app checks sources that are due. **Refresh now** requests another batch.
 
 Every refresh starts at the current first page. After the initial refresh, a run may also read one continuation from a newer batch and one page from the saved historical position, for up to three pages per source. Fresh discovery and the historical sweep keep separate positions in SQLite. An older sweep restarts at the current first page after reaching the end. This picks up new additions and gives older entries another pass. Cinematic metadata for community images is unreviewed.
 
 Page positions advance after processing completes. If a request fails, committed images remain usable and the failed page can be retried. Director records each new image and its source count in the same database transaction. Content hashes and saved source identities deduplicate repeated images, including byte-identical copies from different URLs. Failed sources record the error and a persistent exponential delay between one minute and six hours. An HTTP 429 or 503 `Retry-After` header can extend that delay up to one day. Manual and scheduled refreshes both respect it. Network requests use a 12-second timeout, and response limits are 16 MiB for images and 2 MiB for feed documents. Images, credits, and progress persist in the local data directory.
 
-An online verification on 2026-12-01 UTC started with 24 bundled images. The first refresh imported 11 Commons images. After restarting the catalog, a due-only check found both sources were current. A second manual refresh checked both first pages, advanced both historical positions, and added 11 images, for 46 entries. All 22 imports had a local media file, source link, credit, and license label. The temporary catalog and downloads were removed after verification.
+
 
 ## Refresh with the interface closed
 

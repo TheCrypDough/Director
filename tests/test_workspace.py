@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from director.server import LocalServer
+from media_fixtures import JPEG
 
 
 class WorkspaceHTTP(unittest.TestCase):
@@ -37,7 +38,9 @@ class WorkspaceHTTP(unittest.TestCase):
 
     def test_blank_favorites_and_bookmarks(self):
         self.assertEqual(self.fetch("/api/shots?ids=")["total"], 0)
-        shot = self.fetch("/api/shots?page_size=1")["shots"][0]
+        shot = self.fetch("/api/shots", {
+            "image_base64": base64.b64encode(JPEG).decode(), "title": "Synthetic favorite",
+        })
         self.fetch("/api/desk/favorite", {"id": shot["id"], "saved": True})
         self.assertIn(shot["id"], self.fetch("/api/desk/state")["favorites"])
         self.assertEqual(self.fetch("/api/shots?ids=" + shot["id"])["total"], 1)

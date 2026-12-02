@@ -15,13 +15,6 @@ const hosted = path.join(fixture, 'static-output');
 const workspace = path.join(fixture, 'private');
 fs.mkdirSync(hosted);
 const python = process.env.PYTHON || 'python';
-execFileSync(python, ['-c', [
-  'from pathlib import Path',
-  'import sys',
-  'from director.catalog import Catalog',
-  'catalog = Catalog(Path(sys.argv[1]))',
-  'catalog.configure_sources({"sources": [{"id": source["id"], "enabled": False} for source in catalog.source_status()["sources"]]})'
-].join('\n'), workspace], {cwd: root});
 const server = spawn(python, ['-m', 'director', '--port', '0', '--no-browser', '--data-dir', workspace], {
   cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
   env: {...process.env, DIRECTOR_SHARE_DIR: hosted, DIRECTOR_SHARE_BASE_URL: 'https://snapshot.example.invalid/'}
@@ -62,7 +55,26 @@ function writeDeck(file, images, stem) {
   page = await context.newPage();
   await page.clock.install();
   page.on('pageerror', error => errors.push(error.message));
-  await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  const externalRequests = [];
+  const chatSends = [];
+  await context.route('**/*', route => {
+    const request = route.request();
+    const requestUrl = new URL(request.url());
+    if (requestUrl.pathname.startsWith('/api/chat/') && request.method() === 'POST') {
+      chatSends.push(requestUrl.pathname);
+      return route.abort();
+    }
+    if (requestUrl.origin === origin) return route.continue();
+    externalRequests.push(requestUrl.origin);
+    return route.abort();
+  });
+  const api = async (route, payload, method) => page.evaluate(async ({route, payload, method}) => {
+    const {token} = await (await fetch('/api/session')).json();
+    const response = await fetch(route, {method: method || (payload ? 'POST' : 'GET'), headers: {'X-Director-Token': token, 'Content-Type': 'application/json'}, body: payload ? JSON.stringify(payload) : undefined});
+    const data = await response.json();
+    if (!response.ok) throw Error(data.error || response.status);
+    return data;
+  }, {route, payload, method});
   function libraryResponse(collection, filter = {}) {
     return page.waitForResponse(response => {
       const url = new URL(response.url());
@@ -74,27 +86,52 @@ function writeDeck(file, images, stem) {
     await Promise.all([libraryResponse(collection), page.getByRole('button', {name, exact: true}).click()]);
     await page.locator(`[data-reference-scope="${collection || 'all'}"][aria-pressed="true"]`).waitFor();
   }
-  await Promise.all([libraryResponse('shotdeck'), page.goto(origin)]);
+  const [startupResponse] = await Promise.all([libraryResponse('shotdeck'), page.goto(origin)]);
+  assert.equal((await startupResponse.json()).total, 0);
+  assert.deepEqual((await api('/api/sources')).sources, []);
   await page.getByRole('heading', {name: 'Import a ShotDeck deck', exact: true}).waitFor();
   assert.equal(await page.locator('.shot-card').count(), 0);
   assert.equal(await page.getByRole('link', {name: 'How to export a deck'}).getAttribute('href'), 'https://help.shotdeck.com/decks/export-a-deck/');
   assert.equal(await page.getByRole('link', {name: 'Browse ShotDeck'}).getAttribute('href'), 'https://shotdeck.com/');
   const newOnShotDeck = page.getByRole('link', {name: 'New on ShotDeck', exact: true});
   assert.equal(await newOnShotDeck.getAttribute('href'), 'https://community.shotdeck.com/tuesday-drops/');
-  check('startup shows the empty ShotDeck library and links to the official deck export instructions');
   await chooseCollection('All references', null);
   await newOnShotDeck.waitFor({state: 'hidden'});
+  assert.equal((await api('/api/shots')).total, 0);
+  assert.equal(await page.locator('.shot-card').count(), 0);
+  check('pristine ShotDeck and All references start empty with zero default feeds and official export links');
+
+  const [firstPersonal, secondPersonal, ...fixtureImages] = await page.evaluate(() => [
+    '#263853', '#875222', '#126888', '#5d354f', '#5b6a33',
+  ].map(color => {
+    const image = document.createElement('canvas');
+    image.width = 96;
+    image.height = 72;
+    const drawing = image.getContext('2d');
+    drawing.fillStyle = color;
+    drawing.fillRect(0, 0, image.width, image.height);
+    drawing.fillStyle = '#f2deb8';
+    drawing.fillRect(11, 7, 61, 40);
+    return image.toDataURL('image/jpeg', 0.9).split(',')[1];
+  }));
+  const personalShots = [];
+  for (const [image, title, film, shotSize] of [
+    [firstPersonal, 'A chart in the entryway', 'Synthetic rehearsal', 'Wide shot'],
+    [secondPersonal, 'Squares on a desk', 'Synthetic lighting study', 'Close-up'],
+  ]) {
+    personalShots.push(await api('/api/shots', {
+      image_base64: image, title, film, shot_size: shotSize, tags: ['Generated chart'],
+      attribution: 'Generated browser fixture', license: 'CC0',
+    }));
+  }
+  await chooseCollection('ShotDeck', 'shotdeck');
+  await page.getByRole('heading', {name: 'Import a ShotDeck deck', exact: true}).waitFor();
+  await chooseCollection('All references', null);
   await page.locator('.shot-card').first().waitFor();
-  const initialCount = await page.locator('.shot-card').count();
-  assert(initialCount > 1, 'Starter library must load');
-  check('All references deliberately reveals the existing local library');
-  const api = async (route, payload, method) => page.evaluate(async ({route, payload, method}) => {
-    const {token} = await (await fetch('/api/session')).json();
-    const response = await fetch(route, {method: method || (payload ? 'POST' : 'GET'), headers: {'X-Director-Token': token, 'Content-Type': 'application/json'}, body: payload ? JSON.stringify(payload) : undefined});
-    const data = await response.json();
-    if (!response.ok) throw Error(data.error || response.status);
-    return data;
-  }, {route, payload, method});
+  const visibleIds = await page.locator('.shot-card').evaluateAll(cards => cards.map(card => card.dataset.shot));
+  assert.deepEqual(visibleIds.sort(), personalShots.map(shot => shot.id).sort());
+  check('only the two explicitly imported synthetic JPEGs appear in All references');
+
   const originalBoard = (await api('/api/studio/boards')).boards[0];
   const firstShot = await page.locator('.shot-card').first().getAttribute('data-shot');
   const detail = await api('/api/shots/' + firstShot);
@@ -258,17 +295,6 @@ function writeDeck(file, images, stem) {
   check('local owned-image import succeeds');
 
   await chooseCollection('ShotDeck', 'shotdeck');
-  const fixtureImages = await page.evaluate(() => ['#126888', '#5d354f', '#5b6a33'].map(color => {
-    const image = document.createElement('canvas');
-    image.width = 96;
-    image.height = 72;
-    const drawing = image.getContext('2d');
-    drawing.fillStyle = color;
-    drawing.fillRect(0, 0, image.width, image.height);
-    drawing.fillStyle = '#f2deb8';
-    drawing.fillRect(11, 7, 61, 40);
-    return image.toDataURL('image/jpeg', 0.9).split(',')[1];
-  }));
   const deck = path.join(fixture, 'synthetic-deck.zip');
   writeDeck(deck, fixtureImages.slice(0, 2), 'Synthetic frame');
   await page.getByRole('button', {name: 'Choose a deck ZIP', exact: true}).click();
@@ -345,6 +371,194 @@ function writeDeck(file, images, stem) {
   assert.equal(await page.locator('.film-tile').count(), 1);
   check('assigned framing appears immediately below the still, with scoped filters, search and title counts');
 
+  await page.locator('a[href="#canvas"]').click();
+  await page.getByRole('button', {name: 'Export', exact: true}).click();
+  const privatePacket = JSON.parse(await readDownload('Editable Director project'));
+  const privateShot = privatePacket.shots.find(shot => shot.id === ids[0]);
+  assert.equal(privateShot.provenance_kind, 'shotdeck_reference');
+  assert.equal(privateShot.shot_size, 'Wide shot');
+  assert.equal(privateShot.data_url, `data:image/jpeg;base64,${fixtureImages[0]}`);
+  privatePacket.board.title = 'Restored synthetic private project';
+  await page.getByRole('button', {name: 'Close', exact: true}).click();
+  await page.getByRole('button', {name: 'Import project', exact: true}).click();
+  await page.getByLabel('Project file', {exact: true}).setInputFiles({
+    name: 'synthetic-private-project.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(privatePacket)),
+  });
+  await page.getByRole('button', {name: 'Import as new project', exact: true}).click();
+  await page.getByRole('heading', {name: privatePacket.board.title, exact: true, level: 1}).waitFor();
+  const restored = (await api('/api/studio/boards')).boards.find(board => board.title === privatePacket.board.title);
+  assert.notEqual(restored.id, privatePacket.board.id);
+  const restoredPin = restored.frames.find(frame => frame.shot_id === ids[0]);
+  assert.equal(restoredPin.title, 'Wide shot · A rectangular field');
+  assert.equal((await api('/api/shots/' + ids[0])).provenance_kind, 'shotdeck_reference');
+  assert.equal((await api('/api/shots?collection=shotdeck')).total, 3);
+  check('private editable JSON round-trips through the local project picker with the ShotDeck bytes, label and privacy intact');
+
+  const canvasToggle = page.locator('#open-board');
+  const drawer = page.locator('#right-panel');
+  if (await drawer.isHidden()) await canvasToggle.click();
+  await drawer.waitFor();
+  await page.locator('a[href="#film"]').click();
+  await page.getByRole('heading', {name: 'Make the cut', exact: true}).waitFor();
+  await drawer.waitFor();
+  await page.locator('a[href="#book"]').click();
+  await page.getByRole('heading', {name: 'Field guide', exact: true}).waitFor();
+  assert.equal(await canvasToggle.getAttribute('aria-expanded'), 'true');
+  const dragPin = drawer.locator(`.mini-frame[data-edit="${restoredPin.id}"][draggable="true"]`);
+  const unpinTarget = page.locator('#unpin-drop');
+  await unpinTarget.waitFor({state: 'hidden'});
+  await dragPin.scrollIntoViewIfNeeded();
+  const pinBox = await dragPin.boundingBox();
+  const x = pinBox.x + pinBox.width / 2;
+  const y = pinBox.y + pinBox.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(x - 24, y, {steps: 4});
+    await unpinTarget.waitFor();
+    const targetBox = await unpinTarget.boundingBox();
+    await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, {steps: 8});
+  } finally {
+    await page.mouse.up();
+  }
+  await dragPin.waitFor({state: 'detached'});
+  const afterUnpin = (await api('/api/studio/boards/' + restored.id)).board;
+  assert.deepEqual(afterUnpin.frames.map(frame => frame.id), restored.frames.filter(frame => frame.id !== restoredPin.id).map(frame => frame.id));
+  assert.equal((await api('/api/shots/' + ids[0])).id, ids[0]);
+  assert((await api('/api/studio/boards/' + originalBoard.id)).board.frames.some(frame => frame.id === pinned.id));
+  check('the canvas drawer stays open across Canvas, Production and Field guide, where dragging a pin out removes it from only that project');
+
+  await page.locator('a[href="#favorites"]').click();
+  await page.getByRole('heading', {name: 'Favorites', exact: true}).waitFor();
+  await page.getByRole('button', {name: 'Filters', exact: true}).click();
+  await page.getByRole('button', {name: 'Reset filters', exact: true}).click();
+  const savedCard = page.locator(`.shot-card[data-shot="${favoriteShot}"]`);
+  await savedCard.waitFor();
+  await canvasToggle.click();
+  await drawer.waitFor({state: 'hidden'});
+  const favoritePinCount = afterUnpin.frames.filter(frame => frame.shot_id === favoriteShot).length;
+  await savedCard.dragTo(canvasToggle);
+  await drawer.waitFor();
+  assert.equal((await api('/api/studio/boards/' + restored.id)).board.frames.filter(frame => frame.shot_id === favoriteShot).length, favoritePinCount + 1);
+  await page.getByRole('link', {name: 'Shot library', exact: true}).click();
+  await page.getByRole('heading', {name: 'Shot library', exact: true}).waitFor();
+  await drawer.waitFor();
+  assert.equal(await canvasToggle.count(), 1);
+  assert.equal(await canvasToggle.getAttribute('aria-expanded'), 'true');
+  check('dragging a favorite onto the collapsed masthead Canvas opens the drawer and persists the new pin across library navigation');
+
+  await canvasToggle.click();
+  await drawer.waitFor({state: 'hidden'});
+  await firstDeckCard.locator('.still [data-inspect]').click();
+  const details = page.getByRole('dialog', {name: 'Wide shot · A rectangular field', exact: true});
+  const modalToggle = details.getByRole('button', {name: 'Canvas', exact: true});
+  assert.equal(await modalToggle.getAttribute('aria-expanded'), 'false');
+  await modalToggle.click();
+  const modalDrawer = details.locator('#right-panel:not([hidden])');
+  await modalDrawer.waitFor();
+  await details.locator('img.detail-image[draggable="true"]').dragTo(modalDrawer.locator('.drawer-drop'));
+  await modalDrawer.locator('.mini-frame').filter({hasText: 'Wide shot · A rectangular field'}).waitFor();
+  assert(await details.isVisible());
+  const afterDetails = (await api('/api/studio/boards/' + restored.id)).board;
+  const modalPin = afterDetails.frames.find(frame => frame.shot_id === ids[0]);
+  assert.equal(modalPin.title, 'Wide shot · A rectangular field');
+  await details.getByRole('button', {name: 'Close', exact: true}).click();
+  await details.waitFor({state: 'hidden'});
+  await page.locator('body > #right-panel:not([hidden])').waitFor();
+  check('the detail modal Canvas control opens the drawer and accepts a still drag without closing the detail');
+
+  await page.getByRole('button', {name: 'AI chat', exact: true}).click();
+  const draft = page.locator('#left-panel').getByRole('textbox', {name: 'Message', exact: true});
+  const chatRoute = '/api/chat/' + restored.id;
+  const {turns} = await api(chatRoute);
+  await draft.fill('Compare this framing');
+  await drawer.locator(`.mini-frame[data-edit="${modalPin.id}"]`).dragTo(draft);
+  assert.equal(await draft.inputValue(), `Compare this framing\n${modalPin.title}`);
+  assert.deepEqual((await api(chatRoute)).turns, turns);
+  assert.deepEqual((await api('/api/studio/boards/' + restored.id)).board.frames, afterDetails.frames);
+  await page.getByRole('button', {name: 'Close chat', exact: true}).click();
+  check('dragging a drawer pin into the unsent AI chat draft appends its title and leaves the project and chat history intact');
+
+  const projectPath = '/api/studio/boards/' + restored.id;
+  const savedReply = 'Let the light travel across the rectangular field before the cut.';
+  const earlierBrief = 'Keep the continuity from the previous setup.';
+  const earlierPrompt = 'Hold the camera steady.';
+  const projectForReply = (await api(projectPath)).board;
+  projectForReply.notes = earlierBrief;
+  projectForReply.frames.find(frame => frame.id === modalPin.id).prompt = earlierPrompt;
+  await api(projectPath, {board: projectForReply, expected_revision: projectForReply.revision}, 'PUT');
+  // Seed one saved response in the disposable chat database, without invoking a subscription host.
+  execFileSync(python, ['-c', [
+    'import sqlite3, sys',
+    'with sqlite3.connect(sys.argv[1]) as db:',
+    '    db.execute("INSERT INTO turns(board,question,job,answer,host) VALUES (?,?,?,?,?)", (sys.argv[2], "Synthetic production question", "saved-reply-fixture", sys.argv[3], "codex"))',
+  ].join('\n'), path.join(workspace, 'chat.sqlite3'), restored.id, savedReply]);
+  await page.getByRole('button', {name: 'AI chat', exact: true}).click();
+  const useReply = page.locator('#left-panel').getByRole('button', {name: 'Use in production', exact: true});
+  const replyEditor = page.getByRole('dialog', {name: 'Use in production', exact: true});
+  const destination = replyEditor.getByRole('combobox', {name: 'Save to', exact: true});
+  const preview = replyEditor.getByRole('textbox', {name: 'Reviewed text', exact: true});
+  const saveReply = replyEditor.getByRole('button', {name: 'Save and open Production', exact: true});
+  const shotPrompt = destination.locator('option').filter({hasText: 'Wide shot · A rectangular field · Motion prompt'});
+  await useReply.click();
+  assert.equal(await preview.inputValue(), `${earlierBrief}\n\n${savedReply}`);
+  await destination.selectOption(await shotPrompt.getAttribute('value'));
+  assert.equal(await preview.inputValue(), `${earlierPrompt}\n\n${savedReply}`);
+  const reviewedPrompt = `${earlierPrompt}\n\nMove the light across the set, then cut.`;
+  await preview.fill(reviewedPrompt);
+  await destination.selectOption('0');
+  await destination.selectOption(await shotPrompt.getAttribute('value'));
+  assert.equal(await preview.inputValue(), reviewedPrompt);
+
+  const newer = (await api(projectPath)).board;
+  const newerBrief = `${earlierBrief}\nMatch the previous window light.`;
+  newer.notes = newerBrief;
+  await api(projectPath, {board: newer, expected_revision: newer.revision}, 'PUT');
+  await saveReply.click();
+  const replyError = replyEditor.getByRole('alert');
+  await replyError.waitFor();
+  assert.equal(await replyError.textContent(), 'This board changed in another window. Reload before saving.');
+  assert.equal(await preview.inputValue(), reviewedPrompt);
+  const afterConflict = (await api(projectPath)).board;
+  assert.equal(afterConflict.notes, newerBrief);
+  assert.equal(afterConflict.frames.find(frame => frame.id === modalPin.id).prompt, earlierPrompt);
+  await replyEditor.getByRole('button', {name: 'Close', exact: true}).click();
+  check('reviewing a saved AI reply keeps destination edits and leaves the board unchanged on a revision conflict');
+
+  await useReply.click();
+  assert.equal(await preview.inputValue(), `${newerBrief}\n\n${savedReply}`);
+  await destination.selectOption(await shotPrompt.getAttribute('value'));
+  await preview.fill(reviewedPrompt);
+  await saveReply.click();
+  await page.getByRole('heading', {name: 'Make the cut', exact: true}).waitFor();
+  await useReply.click();
+  assert.equal(await preview.inputValue(), `${newerBrief}\n\n${savedReply}`);
+  await saveReply.click();
+  await replyEditor.waitFor({state: 'hidden'});
+  const reviewSaved = (await api(projectPath)).board;
+  assert.equal(reviewSaved.notes, `${newerBrief}\n\n${savedReply}`);
+  assert.equal(reviewSaved.frames.find(frame => frame.id === modalPin.id).prompt, reviewedPrompt);
+  const handoff = await api(projectPath + '/handoff', {});
+  const handedOff = JSON.parse(handoff.prompt.slice(handoff.prompt.indexOf('\n\n{') + 2));
+  assert.equal(handedOff.notes, reviewSaved.notes);
+  assert.equal(handedOff.shots.find(shot => shot.id === modalPin.id).prompt, reviewedPrompt);
+  assert.deepEqual((await api('/api/studio/boards/' + originalBoard.id)).board.frames.find(frame => frame.id === pinned.id), pinned);
+  await page.getByRole('button', {name: 'Close chat', exact: true}).click();
+  check('reviewed reply text saves to the selected shot motion prompt or project brief and is carried into the Higgsfield handoff');
+
+  await canvasToggle.click();
+  await drawer.waitFor({state: 'hidden'});
+  await page.setViewportSize({width: 390, height: 844});
+  assert(await canvasToggle.evaluate(toggle => {
+    const bounds = toggle.getBoundingClientRect();
+    return bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight;
+  }));
+  await canvasToggle.click();
+  await drawer.getByRole('button', {name: 'Close canvas', exact: true}).click();
+  await drawer.waitFor({state: 'hidden'});
+  await page.setViewportSize({width: 1440, height: 1000});
+  check('the masthead Canvas button remains in reach on desktop and at a 390-pixel viewport');
+
   await page.locator('a[href="#feeds"]').click();
   const inboxStatus = page.getByRole('region', {name: 'ShotDeck inbox', exact: true});
   await inboxStatus.getByText('1 deck processed', {exact: true}).waitFor();
@@ -357,6 +571,8 @@ function writeDeck(file, images, stem) {
   check('Shot sources shows the saved inbox import count and retry error after reload');
 
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
+  assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');
+  assert.deepEqual(chatSends, [], 'No chat send requests');
   if (process.env.DIRECTOR_SMOKE_OUTPUT) {
     fs.mkdirSync(process.env.DIRECTOR_SMOKE_OUTPUT, {recursive: true});
     await page.screenshot({path: path.join(process.env.DIRECTOR_SMOKE_OUTPUT, 'browser-smoke.png'), fullPage: true});

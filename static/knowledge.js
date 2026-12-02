@@ -20,20 +20,21 @@ export async function mountKnowledge(container, api) {
     <h1>Field guide</h1>
     <p class="knowledge-muted">Practical production skills, original notes and visual maps. Local references retain their sources and file hashes.</p>
     <div class="knowledge-tabs"><button type="button" data-mode="skills" aria-pressed="true">Production skills</button><button type="button" data-mode="documents" aria-pressed="false">Documents & maps</button></div>
-    <div class="knowledge-toolbar"><input type="search" aria-label="Search skills and reference content" placeholder="Search skills and reference content…"><select aria-label="Topic"><option value="">All topics</option></select><select aria-label="Collection" hidden><option value="">All collections</option></select><select aria-label="File type" hidden><option value="">All file types</option></select></div>
+    <div class="knowledge-toolbar"><input type="search" aria-label="Search skills and reference content" placeholder="Search skills and reference content…"><select aria-label="Topic"><option value="">All topics</option></select><select aria-label="Skill edition"><option value="">All skill editions</option><option value="public">Bundled</option><option value="private">Private</option></select><select aria-label="Collection" hidden><option value="">All collections</option></select><select aria-label="File type" hidden><option value="">All file types</option></select></div>
     <p class="knowledge-meta" role="status" data-status>Loading local references…</p>
     <div class="knowledge-main"><div><div class="knowledge-list" aria-label="Reference results"></div><div class="knowledge-pagination"><button type="button" data-prev>Previous</button><span data-page></span><button type="button" data-next>Next</button></div></div><article class="knowledge-detail"><h2>Select a reference</h2><p class="knowledge-muted">Read the complete original, inspect a visual map, or use a topic skill to turn references into a concrete production decision.</p></article></div>
   </section>`;
   const find = s => container.querySelector(s);
   const all = s => [...container.querySelectorAll(s)];
   const search = find('input');
-  const [topic, collection, type] = all('select');
+  const [topic, edition, collection, type] = all('select');
   const list = find('.knowledge-list');
   const detail = find('.knowledge-detail');
   const status = find('[data-status]');
   const previous = find('[data-prev]'), next = find('[data-next]');
   let page = 1, mode = 'skills', timer, generation = 0, detailGeneration = 0;
   let selectedId = null;
+  const skillEdition = skill => skill.scope === 'public' ? 'Bundled skill' : skill.kind === 'task-skill' ? 'Private task edition' : 'Private topic guide';
   const textElement = (tag, text, className) => {
     const node = document.createElement(tag);
     node.textContent = text;
@@ -135,13 +136,13 @@ export async function mountKnowledge(container, api) {
       if (!skill) throw new Error('Skill not found.');
       detail.replaceChildren(textElement('h2', skill.title));
       detail.append(textElement('p', skill.description));
-      detail.append(textElement('p', `${skill.scope === 'public' ? 'Bundled production skill' : 'Private topic guide'} · ${skill.path}`, 'knowledge-meta'));
-      if (skill.scope === 'public') {
-        const use = textElement('button', 'Use in AI chat', 'knowledge-use');
-        use.type = 'button';
-        use.onclick = () => window.dispatchEvent(new CustomEvent('director:use-skill', {detail: {name: skill.canonical_name || skill.name}}));
-        detail.append(use);
-      }
+      detail.append(textElement('p', `${skillEdition(skill)} · ${skill.path}`, 'knowledge-meta'));
+      const use = textElement('button', 'Use in AI chat', 'knowledge-use');
+      use.type = 'button';
+      use.onclick = () => window.dispatchEvent(new CustomEvent('director:use-skill', {
+        detail: {name: skill.scope === 'private' ? skill.id : skill.canonical_name || skill.name},
+      }));
+      detail.append(use);
       const copy = textElement('button', 'Copy skill instructions');
       copy.type = 'button';
       copy.onclick = async () => {
@@ -171,12 +172,14 @@ export async function mountKnowledge(container, api) {
       list.replaceChildren();
       if (mode === 'skills') {
         if (topic.options.length === 1) fill(topic, response.topics || []);
-        const items = response.skills.filter(skill => (!topic.value || skill.topic === topic.value || skill.id === topic.value) && (!search.value || (skill.title + ' ' + skill.description).toLowerCase().includes(search.value.toLowerCase())));
-        status.textContent = `${items.length} production skills and guides · Bundled skills work without private imports.`;
+        const items = response.skills.filter(skill => (!edition.value || skill.scope === edition.value)
+          && (!topic.value || skill.topic === topic.value || skill.id === topic.value)
+          && (!search.value || (skill.title + ' ' + skill.description).toLowerCase().includes(search.value.toLowerCase())));
+        status.textContent = `${items.length} production skills and guides`;
         for (const skill of items) {
           const card = textElement('button', '', 'knowledge-card');
           card.type = 'button';
-          card.append(textElement('strong', skill.title), textElement('span', `${skill.scope === 'public' ? 'Bundled skill' : 'Private topic guide'} · ${skill.document_ids.length} local references`));
+          card.append(textElement('strong', skill.title), textElement('span', `${skillEdition(skill)} · ${skill.document_ids.length} local references`));
           card.onclick = () => openSkill(skill.id);
           list.append(card);
         }
@@ -203,7 +206,7 @@ export async function mountKnowledge(container, api) {
     } catch (error) { if (request === generation) showError(error); }
   }
   search.oninput = () => { clearTimeout(timer); timer = setTimeout(() => {page = 1; load();}, 180); };
-  for (const select of [topic, collection, type]) select.onchange = () => {page = 1; load();};
+  for (const select of [topic, edition, collection, type]) select.onchange = () => {page = 1; load();};
   previous.onclick = () => {page--; load();};
   next.onclick = () => {page++; load();};
   for (const button of all('[data-mode]')) button.onclick = () => {
@@ -211,6 +214,7 @@ export async function mountKnowledge(container, api) {
     page = 1;
     for (const tab of all('[data-mode]')) tab.setAttribute('aria-pressed', String(tab === button));
     collection.hidden = type.hidden = mode === 'skills';
+    edition.hidden = mode !== 'skills';
     load();
   };
   await load();

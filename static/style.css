@@ -239,6 +239,47 @@ dt,
   color: var(--muted);
   font-size: 13px;
 }
+#open-board[aria-expanded="true"], .dialog-head [data-canvas-toggle][aria-expanded="true"] {
+  border-color: var(--accent);
+}
+#open-board { flex-shrink: 0; }
+#unpin-drop {
+  display: none;
+  position: fixed;
+  z-index: 15;
+  right: min(calc(var(--right) + 16px), 50vw);
+  bottom: 70px;
+  max-width: 230px;
+  padding: 15px 20px;
+  border: 2px dashed var(--accent);
+  border-radius: 6px;
+  background: var(--pane);
+  color: var(--ink);
+}
+.dragging-pin #unpin-drop { display: block; }
+.mini-frame[draggable="true"], .drawer-map [draggable="true"] { cursor: grab; }
+.dialog-head h2 { margin-right: auto; }
+dialog.with-canvas[open] {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(215px,var(--right));
+  width: min(calc(520px + var(--right)), calc(100% - 24px));
+  overflow: hidden;
+}
+dialog.wide.with-canvas[open] { width: min(calc(880px + var(--right)), calc(100% - 24px)); }
+dialog.with-canvas > section { min-width: 0; overflow: auto; }
+dialog.with-canvas > .drawer.right {
+  position: relative;
+  inset: auto;
+  width: auto;
+  max-height: 84vh;
+  min-height: 200px;
+}
+@media (max-width: 650px) {
+  dialog.with-canvas[open] { grid-template-columns: 1fr; overflow: auto; }
+  dialog.with-canvas > .drawer.right { max-height: 40vh; min-height: 120px; border-top: 1px solid var(--edge); }
+  #unpin-drop { right: 12px; bottom: 60px; }
+  .mast { column-gap: 8px; }
+}
 .mast .primary {
   margin-left: auto;
   font-size: 13px;
