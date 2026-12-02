@@ -19,11 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-24.04]
+        os: [windows-latest, macos-15-intel, ubuntu-24.04]
         python: ['3.11', '3.13']
-        exclude:
-          - os: macos-latest
-            python: '3.11'
         include:
           - os: macos-15
             python: '3.11'

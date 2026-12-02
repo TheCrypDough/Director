@@ -8,7 +8,7 @@ To get a deck ZIP in ShotDeck, open the deck’s menu, choose **Export**, then c
 
 ## Get Director
 
-Download Director 0.2.0 for Windows x64, Apple Silicon macOS or Linux x64 from [GitHub Releases](https://github.com/TheCrypDough/Director/releases/tag/v0.2.0). Extract the archive and open Director. The launcher opens your system browser and keeps the workspace running. Each download includes Python. On this computer, **Open existing workspace…** can select a source checkout’s `userdata` folder. Install FFmpeg to edit clips or render movies. [Installation and build guide](docs/install.md)
+Download Director 0.2.0 for Windows x64, macOS on Apple Silicon or Intel, and Linux x64 from [GitHub Releases](https://github.com/TheCrypDough/Director/releases/tag/v0.2.0). Extract the archive and open Director. The launcher opens your system browser and keeps the workspace running. Each download includes Python. On this computer, **Open existing workspace…** can select a source checkout’s `userdata` folder. Install FFmpeg to edit clips or render movies. [Installation and build guide](docs/install.md)
 
 To run from source, install Python 3.11 or later, then run these commands in a terminal.
 
