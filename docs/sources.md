@@ -4,13 +4,21 @@ Current version: 2026-12-02 UTC. This is the canonical source, attribution, and 
 
 ## ShotDeck references
 
-The opening library view reads only JPEGs imported into this workspace through **Import a ShotDeck deck** or previously exported Director projects carrying that provenance. To use specific contemporary film frames, export the corresponding personal deck as a ZIP in ShotDeck. The importer preserves the original JPEG bytes and filenames. Duplicate imports keep the existing IDs. An export with no supplied framing shows **Set shot type** until a reviewer enters it. Director does not have an official live catalog feed. [Export guide](https://help.shotdeck.com/decks/export-a-deck/) · [Use of images](https://help.shotdeck.com/content/how-can-i-use-the-images-on-shotdeck/)
+The opening library view reads only JPEGs imported into this workspace through **Import a ShotDeck deck** or previously exported Director projects carrying that provenance. To use specific contemporary film frames, export the corresponding personal deck as a ZIP in ShotDeck. The importer preserves the original JPEG bytes and filenames. Duplicate imports keep the existing IDs. An export with no supplied framing shows **Set shot type** until a reviewer enters it. [Export guide](https://help.shotdeck.com/decks/export-a-deck/) · [Use of images](https://help.shotdeck.com/content/how-can-i-use-the-images-on-shotdeck/)
 
 **How shot types appear.** A shot type you enter for the deck takes priority. Otherwise Director reads explicit filename labels such as `scene [Close-up].jpg`, `scene - full shot - 002.jpg`, `scene__shot-size=MCU__002.jpg` and `clip_07_medium_close_up.jpg`. It also recognizes whole framing keywords in a JPEG’s XMP Dublin Core subject list or Photoshop IPTC Keywords, and framing values in the XMP Dynamic Media `shotSize` field. Short codes such as `MCU` require a named framing field. [Adobe shot-size field](https://developer.adobe.com/xmp/docs/xmp-namespaces/xmp-dm/) · [IPTC keyword specification](https://iptc.org/std/photometadata/specification/IPTC-PhotoMetadata-2025.1.html)
 
 Recognized sizes range from extreme wide shot to extreme close-up. Other supported labels include full shots, cowboy shots, inserts, two-shots, three-shots, establishing shots, over-the-shoulder shots and point-of-view shots. A single consistent label appears at the start of the title. Missing or conflicting cues leave **Set shot type** available. Film titles and free-text captions are not analyzed for framing. Your later edits survive reimport.
 
 Save subsequent exports in `shotdeck-inbox` in your Director data folder. The normal scheduler checks the inbox on its 15-second cycle, alongside manual refresh and the native `--sync` command. With scheduled refresh disabled, use a manual refresh. Each pass checks up to two ZIPs. Incomplete copies stay in place and are retried. A completed replacement becomes eligible on the next pass. Director keeps the ZIPs, stores each unique frame once and retains framing edits and canvas pins. **New on ShotDeck** opens the publisher’s [Tuesday Drops](https://community.shotdeck.com/tuesday-drops/) for contemporary titles.
+
+## Private ShotDeck feed
+
+From **Shot sources**, select **Open private ShotDeck feed** to view the current workspace’s imported frames as JSON. The feed starts empty and updates as Director imports new deck exports, including those picked up from `shotdeck-inbox`.
+
+For a local script, request `/api/shotdeck/feed?limit=50` from the running workspace’s origin. The `shots` array lists frames newest first. Follow `next` for older pages until it returns `null`. Each frame’s `image_url` is relative to the same local origin. Check the first page again for new arrivals and use each frame’s `id` to recognize entries you already received.
+
+The server listens on loopback. Programs running on your computer can read the feed without a token. On first upgrade, Director orders existing frames by their original library import. Subsequent frames enter the feed when they join the ShotDeck collection.
 
 ## Fresh installations and upgrades
 

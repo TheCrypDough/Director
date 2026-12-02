@@ -8,7 +8,7 @@ To get a deck ZIP in ShotDeck, open the deck’s menu, choose **Export**, then c
 
 ## Get Director
 
-Download Director 0.2.0 for Windows x64, macOS on Apple Silicon or Intel, and Linux x64 from [GitHub Releases](https://github.com/TheCrypDough/Director/releases/tag/v0.2.0). Extract the archive and open Director. The launcher opens your system browser and keeps the workspace running. Each download includes Python. On this computer, **Open existing workspace…** can select a source checkout’s `userdata` folder. Install FFmpeg to edit clips or render movies. [Installation and build guide](docs/install.md)
+Download Director 0.2.1 for Windows x64, macOS on Apple Silicon or Intel, and Linux x64 from [GitHub Releases](https://github.com/TheCrypDough/Director/releases/tag/v0.2.1). Extract the archive and open Director. The launcher opens your system browser and keeps the workspace running. Each download includes Python. On this computer, **Open existing workspace…** can select a source checkout’s `userdata` folder. Install FFmpeg to edit clips or render movies. [Installation and build guide](docs/install.md)
 
 To run from source, install Python 3.11 or later, then run these commands in a terminal.
 
@@ -29,6 +29,8 @@ Use `py -3 -m director` on Windows or `python3 -m director` on macOS and Linux i
 5. Choose **Production** to render an MP4 locally with FFmpeg. For generated footage, connect the official Higgsfield MCP in your own host, review the model and its quote, and approve generation there. The advanced direct-MCP route supports live discovery, quotes, submission and job status with an authorized token. [Production guide](docs/production.md)
 
 ## What updates
+
+Your workspace has a private feed of imported ShotDeck references. It lists the original images and their saved framing labels, and updates when another export arrives. [Private feed and pagination](docs/sources.md#private-shotdeck-feed)
 
 Save new personal deck ZIPs in `shotdeck-inbox` inside your Director data folder. Director checks the folder while open and imports new frames automatically. Running the native `--sync` command checks it with the interface closed. Repeat exports preserve your pins and framing edits. **New on ShotDeck** opens the publisher’s current releases. Other configured feeds refresh under **All references**. [Source settings and scheduling](docs/sources.md#refresh-with-the-interface-closed)
 

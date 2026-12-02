@@ -13,7 +13,7 @@ import urllib.request
 
 from director.catalog import Catalog
 from director.server import LocalServer
-from director.shotdeck import MAX_ARCHIVE, REFERENCE_RIGHTS, import_deck, receive_deck
+from director.shotdeck import MAX_ARCHIVE, REFERENCE_RIGHTS, import_deck, initialize_private_feed, private_feed, receive_deck
 from media_fixtures import JPEG, PATTERN_JPEG, deck
 
 
@@ -116,11 +116,63 @@ class ShotDeckImportTests(unittest.TestCase):
                 with post(base, data) as res:
                     self.assertEqual(res.status,201)
                     sid, = json.load(res)["ids"]
-                with loopback.open(server.origin+"/media/"+sid, timeout=5) as response:
+                with loopback.open(server.origin + "/api/shotdeck/feed", timeout=5) as response:
+                    self.assertEqual(response.headers["Cache-Control"], "no-store")
+                    page = json.load(response)
+                shot, = page["shots"]
+                self.assertIsNone(page["next"])
+                self.assertEqual(set(shot), {"id", "title", "shot_size", "film", "year", "added_at", "image_url"})
+                self.assertEqual((shot["id"], shot["title"], shot["shot_size"], shot["image_url"]),
+                                 (sid, "Wide shot · test.jpg", "Wide shot", "/media/" + sid))
+                with loopback.open(server.origin + shot["image_url"], timeout=5) as response:
                     self.assertEqual(response.read(),JPEG)
+                for query in ("limit=0", "limit=101", "cursor=-1", "cursor=1.5", "cursor=9223372036854775808"):
+                    with self.assertRaises(urllib.error.HTTPError) as invalid:
+                        loopback.open(server.origin + "/api/shotdeck/feed?" + query, timeout=5)
+                    self.assertEqual(invalid.exception.code, 400)
             finally:
                 server.shutdown()
                 thread.join(5)
+
+    def test_private_feed_keyset_backfill_promotion_and_inbox_arrivals(self):
+        from urllib.parse import parse_qsl, urlsplit
+        # Start with an older workspace, then reopen it with the feed enabled.
+        personal = self.catalog.import_shot(dict(image_base64=base64.b64encode(JPEG).decode()))
+        old, = import_deck(self.catalog, deck(("old.jpg", PATTERN_JPEG)))["ids"]
+        initialize_private_feed(self.catalog)
+        self.assertEqual([s["id"] for s in private_feed(self.catalog, {})["shots"]], [old])
+        self.assertEqual(import_deck(self.catalog, deck(("promoted.jpg", JPEG)))["ids"], [personal["id"]])
+        first = private_feed(self.catalog, {"limit": "1"})
+        self.assertEqual([s["id"] for s in first["shots"]], [personal["id"]])
+        cursor = dict(parse_qsl(urlsplit(first["next"]).query))
+
+        third_image = JPEG[:2] + b"\xff\xfe\x00\x03A" + JPEG[2:]
+        archive = self.root / "shotdeck-inbox" / "new.zip"
+        archive.write_bytes(deck(("new - full shot.jpg", third_image)).getvalue())
+        self.assertEqual(self.catalog.sync()["shotdeck_inbox"]["imported"], 1)
+        reopened = Catalog(self.root)
+        initialize_private_feed(reopened)
+        final = private_feed(reopened, cursor)
+        self.assertEqual([s["id"] for s in final["shots"]], [old])
+        self.assertIsNone(final["next"])
+        head = private_feed(reopened, {})["shots"]
+        self.assertEqual([s["id"] for s in head[1:]], [personal["id"], old])
+        self.assertEqual(head[0]["shot_size"], "Full shot")
+        reopened.update_shot(old, {"subject_title": "Edited local title"})
+        self.assertEqual(private_feed(reopened, {})["shots"][-1]["title"], "Edited local title")
+        self.assertEqual(import_deck(reopened, deck(("old.jpg", PATTERN_JPEG)))["imported"], 0)
+        self.assertEqual(len(private_feed(reopened, {})["shots"]), 3)
+
+    def test_private_feed_omits_unrelated_retired_and_missing_media(self):
+        initialize_private_feed(self.catalog)
+        self.catalog.import_shot(dict(image_base64=base64.b64encode(JPEG).decode(), source_name="ShotDeck"))
+        self.assertEqual(private_feed(self.catalog, {}), {"shots": [], "next": None})
+        missing, = import_deck(self.catalog, deck(("lost.jpg", JPEG)))["ids"]
+        retired, = import_deck(self.catalog, deck(("retired.jpg", PATTERN_JPEG)))["ids"]
+        self.catalog.media_path(missing).unlink()
+        with self.catalog._db() as db:
+            db.execute("INSERT INTO retired_catalog_shots VALUES (?)", (retired,))
+        self.assertEqual(private_feed(self.catalog, {}), {"shots": [], "next": None})
 
     def test_inbox_retries_changed_file_and_keeps_original_across_restarts(self):
         self.assertEqual(self.catalog.source_status()["sources"], [])
