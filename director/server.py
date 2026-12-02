@@ -17,7 +17,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from . import __version__
 from .runtime import WorkspaceInUse, WorkspaceLock, default_data_dir
 from .catalog import Catalog
-from .shotdeck import MAX_ARCHIVE, receive_deck
+from .shotdeck import MAX_ARCHIVE, initialize_private_feed, private_feed, receive_deck
 from .chat import Conversations
 from .desk import Desk
 from .knowledge import Knowledge
@@ -41,6 +41,7 @@ class LocalServer(ThreadingHTTPServer):
             self.token = secrets.token_urlsafe(32)
             self.origin = f"http://127.0.0.1:{self.server_port}"
             self.catalog = Catalog(data_dir)
+            initialize_private_feed(self.catalog)
             self.studio = Studio(data_dir, self.catalog)
             self.knowledge = Knowledge(data_dir)
             self.chats = Conversations(data_dir, self.studio, self.knowledge)
@@ -169,6 +170,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(server.catalog.search(params))
         if path == "/api/shotdeck/status" and method == "GET":
             return self.reply({"total": server.catalog.shotdeck_count()})
+        if path == "/api/shotdeck/feed" and method == "GET":
+            return self.reply(private_feed(server.catalog, params))
         if path == "/api/library-size" and method == "GET":
             return self.reply({"count": server.catalog.count()})
         if path == "/api/shots" and method == "POST":

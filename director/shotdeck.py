@@ -1,6 +1,7 @@
 """Read an owner's JPEG deck export into the local reference library."""
 from contextlib import ExitStack
 from pathlib import PurePosixPath
+import json
 import os
 import stat
 import tempfile
@@ -17,6 +18,64 @@ RIGHTS_FIELDS = ("source_name", "source_url", "license", "license_url", "attribu
 INBOX_NAME = "shotdeck-inbox"
 INBOX_BATCH = 2
 INBOX_MAX_ENTRIES = 4096
+
+
+def initialize_private_feed(catalog):
+    """Sequence a reference when it first enters the deck collection, including promotions."""
+    with catalog._db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='shotdeck_feed'").fetchone():
+            return
+        db.execute("""CREATE TABLE shotdeck_feed (
+            sequence INTEGER PRIMARY KEY, shot TEXT UNIQUE NOT NULL, added_at TEXT NOT NULL)""")
+        db.execute("""INSERT INTO shotdeck_feed (shot,added_at)
+            SELECT id,COALESCE(json_extract(payload,'$.added_at'),'') FROM shots
+            WHERE json_extract(payload,'$.provenance_kind')='shotdeck_reference' ORDER BY rowid""")
+        db.execute("""CREATE TRIGGER shotdeck_feed_insert AFTER INSERT ON shots
+            WHEN json_extract(NEW.payload,'$.provenance_kind')='shotdeck_reference' BEGIN
+                INSERT INTO shotdeck_feed (shot,added_at) VALUES (NEW.id,json_extract(NEW.payload,'$.added_at'));
+            END""")
+        db.execute("""CREATE TRIGGER shotdeck_feed_promote AFTER UPDATE OF payload ON shots
+            WHEN json_extract(NEW.payload,'$.provenance_kind')='shotdeck_reference'
+                AND json_extract(OLD.payload,'$.provenance_kind') IS NOT 'shotdeck_reference' BEGIN
+                INSERT OR IGNORE INTO shotdeck_feed (shot,added_at) VALUES (NEW.id,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+            END""")
+
+
+def private_feed(catalog, params):
+    """Read actual local media newest first. Continuations remain stable as decks arrive."""
+    from .catalog import visible_shot
+
+    def integer(name, default, maximum):
+        value = params.get(name, str(default))
+        if not value.isascii() or not value.isdecimal() or len(value) > 19 or not 1 <= int(value) <= maximum:
+            raise ValueError(f"{name} must be a positive integer no larger than {maximum}.")
+        return int(value)
+
+    limit = integer("limit", 50, 100)
+    before = integer("cursor", 2**63 - 1, 2**63 - 1)
+    shots = []
+    next_page = None
+    with catalog._db() as db:
+        rows = db.execute("""SELECT f.sequence,f.added_at,s.id,s.media,s.payload
+            FROM shotdeck_feed f CROSS JOIN active_catalog_shots s ON s.id=f.shot
+            WHERE f.sequence<? AND json_extract(s.payload,'$.provenance_kind')='shotdeck_reference'
+            ORDER BY f.sequence DESC""", (before,))
+        for sequence, added_at, sid, media, raw in rows:
+            if PurePosixPath(media).name != media or "\\" in media or media.startswith("seed:"):
+                continue
+            file = catalog.media_dir / media
+            if not file.is_file() or file.is_symlink():
+                continue
+            if len(shots) == limit:
+                next_page = f"/api/shotdeck/feed?limit={limit}&cursor={last_sequence}"
+                break
+            shot = visible_shot(json.loads(raw))
+            shots.append(dict(id=sid, title=shot["title"], shot_size=shot.get("shot_size", ""),
+                              film=shot.get("film", ""), year=shot.get("year", ""),
+                              added_at=added_at, image_url="/media/" + sid))
+            last_sequence = sequence
+    return dict(shots=shots, next=next_page)
 
 
 def reference_metadata(payload):
