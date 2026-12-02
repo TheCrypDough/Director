@@ -220,9 +220,9 @@ async function share(ctx, b) {
     button.disabled = true;
     try {
       const pack = await portable(ctx, b, true);
-      const { board, parent_path } = await ctx.api(`/api/studio/boards/${b.id}/export`);
+      const { board, parent_path, ancestry, project_id } = await ctx.api(`/api/studio/boards/${b.id}/export`);
       if (board.revision !== b.revision) throw Error("This board changed. Reopen the export dialog and try again.");
-      pack.parent_path = parent_path;
+      Object.assign(pack, { parent_path, ancestry, project_id });
       download(slug(b.title) + ".director.json", JSON.stringify(pack));
       exportStatus.textContent = "Project downloaded.";
     } finally {
@@ -289,7 +289,8 @@ function importProject(ctx) {
       if (ids.has(f.shot_id)) f.shot_id = ids.get(f.shot_id);
       if (f.shot_id) f.image_url = source(f);
     }
-    const r = await ctx.api("/api/studio/import", { board: pack.board, parent_path: pack.parent_path });
+    const { board, parent_path, ancestry, project_id } = pack;
+    const r = await ctx.api("/api/studio/import", { board, parent_path, ancestry, project_id });
     await ctx.refreshDesk();
     await ctx.updateBoards();
     await ctx.selectBoard(r.board.id);

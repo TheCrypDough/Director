@@ -18,16 +18,14 @@ function openVisualSearch(ctx, collection, inspect, selectedShot) {
   const form = $("form", box);
 
   async function search(reference) {
-    const submit = form?.querySelector("button");
-    if (submit) submit.disabled = true;
     results.replaceChildren();
     status.textContent = "Comparing stills locally…";
     try {
-      const {shots, skipped} = await ctx.api("/api/visual-search", {...reference, collection, limit: 24});
+      const {shots, total, skipped} = await ctx.api("/api/visual-search", {...reference, collection, limit: 24});
       if (!box.isConnected || !box.closest("dialog")?.open) return;
       status.textContent = !shots.length
         ? "No matching images in this collection."
-        : `${shots.length} ${shots.length === 1 ? "match" : "matches"}${skipped ? ` · ${skipped} unreadable images skipped` : ""}`;
+        : `${shots.length < total ? `Showing ${shots.length} of ${total} matches` : `${total} ${total === 1 ? "match" : "matches"}`}${skipped ? ` · ${skipped} unreadable images skipped` : ""}`;
       results.innerHTML = shots.map((shot, index) => `<button class="study-card" type="button" data-match="${index}">
         <img src="${h(shot.thumbnail_url)}" alt="" loading="lazy">
         <span><strong>${h(shot.subject_title ?? shot.title)}</strong>
@@ -38,23 +36,26 @@ function openVisualSearch(ctx, collection, inspect, selectedShot) {
       }
     } catch (error) {
       status.textContent = error.message || "Could not compare these stills.";
-    } finally {
-      if (submit) submit.disabled = false;
     }
   }
 
   if (selectedShot) return search({shot_id: selectedShot.id});
   form.onsubmit = async event => {
     event.preventDefault();
+    const submit = $("button", form);
+    if (submit.disabled) return;
     const file = form.elements.reference.files[0];
     if (!file || !formats.has(file.type) || file.size > 16 * 1024 * 1024) {
       status.textContent = "Choose a JPEG, PNG or WebP image up to 16 MiB.";
       return;
     }
+    submit.disabled = true;
     try {
       await search({image_base64: await file64(file)});
     } catch (error) {
       status.textContent = error.message;
+    } finally {
+      submit.disabled = false;
     }
   };
 }

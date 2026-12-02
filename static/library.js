@@ -183,7 +183,8 @@ function detail(shot, ctx, sequence = [], index = -1) {
   similar.type = "button";
   similar.textContent = "Find visually similar stills";
   similar.onclick = () => openVisualSearch(
-    ctx, collectionForShot(shot), (match, matches, position) => detail(match, ctx, matches, position), shot,
+    ctx, ctx.state.page === "favorites" ? "all" : ctx.state.libraryCollection,
+    (match, matches, position) => detail(match, ctx, matches, position), shot,
   );
   related.after(similar);
   const addElsewhere = document.createElement("button");

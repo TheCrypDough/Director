@@ -724,6 +724,15 @@ function writeDeck(file, images, stem) {
   await matching.getByRole('button', {name: /Lantern in the corridor/}).waitFor();
   assert.equal((await api('/api/shots?collection=director_originals')).total, 3);
   await matching.getByRole('button', {name: 'Close', exact: true}).click();
+  await page.getByRole('button', {name: 'All references', exact: true}).click();
+  await originalCard.getByRole('button', {name: 'Inspect Lantern in the corridor', exact: true}).click();
+  const crossCollection = page.waitForRequest(request => new URL(request.url()).pathname === '/api/visual-search');
+  await page.getByRole('button', {name: 'Find visually similar stills', exact: true}).click();
+  assert.equal((await crossCollection).postDataJSON().collection, 'all');
+  await matching.getByRole('button', {name: /Bright corridor edge/}).waitFor();
+  await matching.getByRole('button', {name: 'Close', exact: true}).click();
+  await page.getByRole('button', {name: 'Director originals', exact: true}).click();
+  await originalCard.waitFor();
   check('recent shots, inspector navigation, visual search and title credits work end to end with private uploads');
 
   await page.getByRole('button', {name: 'Projects', exact: true}).click();

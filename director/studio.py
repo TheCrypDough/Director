@@ -29,6 +29,8 @@ from .catalog import MAX_IMAGE, image_extension
 
 MCP_URL = "https://mcp.higgsfield.ai/mcp"
 MAX_DECK_MEDIA = 210 * 1024 * 1024
+MAX_BOARDS = 100
+MAX_FOLDERS = 200
 
 
 def now():
@@ -269,7 +271,7 @@ class Studio:
         return parent_id
 
     def _restore_parent_path(self, path, folders, include_boards=False):
-        if not isinstance(path, list) or len(path) > 300 or any(not isinstance(title, str) or not title for title in path):
+        if not isinstance(path, list) or len(path) > MAX_FOLDERS + MAX_BOARDS or any(not isinstance(title, str) or not title for title in path):
             raise StudioError("Invalid project folder path.")
         if sum(len(title) for title in path) > 2_000_000:
             raise StudioError("Project folder path exceeds the 2 MB limit.")
@@ -282,16 +284,26 @@ class Studio:
             parent_id = match["id"]
         return parent_id
 
-    def _new_folder(self, title, parent_id, folders):
-        if len(folders) >= 200:
-            raise StudioError("Folder limit reached (200). Remove an empty folder before adding more.")
+    def _new_folder(self, title, parent_id, folders, origin=None):
+        kind = origin["kind"] if origin else "folder"
+        used = sum(folder.get("origin_kind", "folder") == kind for folder in folders)
+        if kind == "folder" and used >= MAX_FOLDERS:
+            raise StudioError(f"Folder limit reached ({MAX_FOLDERS}). Remove an empty folder before adding more.")
+        if kind == "project" and used >= MAX_BOARDS:
+            raise StudioError(f"Imported parent project limit reached ({MAX_BOARDS}). Import their parent projects before adding more.")
         folder = {"id": uuid.uuid4().hex, "title": title, "parent_id": parent_id}
+        if origin:
+            folder.update(origin_id=origin["id"], origin_kind=kind)
         folders.append(folder)
         return folder
 
-    def _parent_path(self, item):
+    def _portable_identity(self, item, kind):
+        return item.get("origin_kind", kind), item.get("origin_id", item["id"])
+
+    def _project_ancestry(self, item):
         projects = self._projects()
-        path = []
+        board_ids = {board["id"] for board in self.state["boards"]}
+        ancestry = []
         visited = set()
         parent_id = item.get("parent_id")
         while parent_id in projects:
@@ -299,18 +311,72 @@ class Studio:
                 raise StudioError("This project's folder hierarchy contains a cycle.", 409)
             visited.add(parent_id)
             parent = projects[parent_id]
-            path.append(parent["title"] or "Untitled film")
+            kind, origin_id = self._portable_identity(parent, "project" if parent_id in board_ids else "folder")
+            ancestry.append({"id": origin_id, "kind": kind, "title": parent["title"] or "Untitled film"})
             parent_id = parent.get("parent_id")
-        return list(reversed(path))
+        return list(reversed(ancestry))
 
-    def _create_board(self, data, parent_path=None, importing=False):
+    def _restore_typed_board(self, data, ancestry, project_id, folders):
+        def valid_id(value):
+            return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{32}", value)
+
+        if not valid_id(project_id) or not isinstance(ancestry, list) or len(ancestry) > MAX_FOLDERS + 2 * MAX_BOARDS:
+            raise StudioError("Invalid portable project identity or ancestry.")
+        visited = {project_id}
+        for ancestor in ancestry:
+            if (not isinstance(ancestor, dict) or not valid_id(ancestor.get("id"))
+                    or ancestor["id"] in visited or ancestor.get("kind") not in ("folder", "project")
+                    or not isinstance(ancestor.get("title"), str) or not ancestor["title"]):
+                raise StudioError("Invalid portable project ancestor.")
+            visited.add(ancestor["id"])
+        if sum(len(ancestor["title"]) for ancestor in ancestry) > 2_000_000:
+            raise StudioError("Project folder path exceeds the 2 MB limit.")
+
+        identities = {self._portable_identity(folder, "folder"): folder for folder in folders}
+        identities.update((self._portable_identity(board, "project"), board) for board in self.state["boards"])
+        previous = identities.get(("project", project_id))
+        if previous in folders:
+            # A child was imported first. Promote its placeholder in place so
+            # children, links and any user changes to its location stay intact.
+            folders.remove(previous)
+            board = self._board(data, previous)
+            board["parent_id"] = previous["parent_id"]
+        else:
+            board = self._board(data)
+            missing = []
+            parent_id = None
+            for ancestor in reversed(ancestry):
+                parent = identities.get((ancestor["kind"], ancestor["id"]))
+                if parent:
+                    parent_id = parent["id"]
+                    break
+                missing.append(ancestor)
+            for ancestor in reversed(missing):
+                folder = self._new_folder(ancestor["title"], parent_id, folders, origin=ancestor)
+                parent_id = folder["id"]
+            board["parent_id"] = parent_id
+        # Repeated imports are still separate projects. Keep only the canonical
+        # project attached to its original portable identity.
+        if previous is None or previous["id"] == board["id"]:
+            board["origin_id"] = project_id
+        board.pop("folder", None)
+        return board
+
+    def _create_board(self, data, import_packet=None):
         boards = self.state["boards"]
-        if len(boards) >= 100:
-            raise StudioError("Board limit reached (100). Export and archive a board before adding more.")
-        board = self._board(data)
+        if len(boards) >= MAX_BOARDS:
+            raise StudioError(f"Board limit reached ({MAX_BOARDS}). Export and archive a board before adding more.")
         folders = self.state["folders"].copy()
+        if import_packet is not None and ("ancestry" in import_packet or "project_id" in import_packet):
+            board = self._restore_typed_board(data, import_packet.get("ancestry"), import_packet.get("project_id"), folders)
+            self._save_projects([*boards, board], folders)
+            return {"board": copy.deepcopy(board)}
+
+        board = self._board(data)
         label = board.pop("folder", None)
         source_parent = board.get("parent_id")
+        importing = import_packet is not None
+        parent_path = import_packet.get("parent_path") if importing else None
         if importing and isinstance(source_parent, str) and source_parent in self._projects():
             board["parent_id"] = self._validate_parent(source_parent)
         elif parent_path is not None:
@@ -358,6 +424,10 @@ class Studio:
         if len(json.dumps(data, allow_nan=False)) > 2_000_000:
             raise StudioError("Board exceeds the 2 MB limit")
         board = copy.deepcopy(data)
+        board.pop("origin_id", None)
+        board.pop("origin_kind", None)
+        if existing and "origin_id" in existing:
+            board["origin_id"] = existing["origin_id"]
         frames = board.setdefault("frames", [])
         if not isinstance(frames, list) or len(frames) > 200:
             raise StudioError("A board can contain at most 200 frames")
@@ -425,7 +495,7 @@ class Studio:
                 return self._handle_folders(method, parts, payload)
             if parts == ["import"] and method == "POST":
                 data = payload.get("board", payload)
-                return self._create_board(data, payload.get("parent_path"), importing=True)
+                return self._create_board(data, import_packet=payload)
             if parts == ["production", "status"] and method == "GET":
                 jobs = self.state["jobs"]
                 if payload.get("board_id"):
@@ -470,7 +540,10 @@ class Studio:
                         self._save_projects(boards, self.state["folders"])
                         return {"deleted": board["id"]}
                 if len(parts) == 3 and parts[2] == "export" and method == "GET":
-                    return {"format": "director-board", "version": 1, "board": copy.deepcopy(board), "parent_path": self._parent_path(board)}
+                    ancestry = self._project_ancestry(board)
+                    return {"format": "director-board", "version": 1, "board": copy.deepcopy(board),
+                            "project_id": self._portable_identity(board, "project")[1], "ancestry": ancestry,
+                            "parent_path": [ancestor["title"] for ancestor in ancestry]}
                 if len(parts) == 3 and parts[2] == "handoff" and method == "POST":
                     return self.handoff(board, payload)
                 if len(parts) == 3 and parts[2] == "render" and method == "POST":
