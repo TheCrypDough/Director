@@ -42,7 +42,16 @@ jobs:
         run: brew list ffmpeg >/dev/null 2>&1 || brew install ffmpeg
       - name: Install FFmpeg on Windows
         if: runner.os == 'Windows'
-        run: choco install ffmpeg --no-progress -y
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'director-ci-media'
+          $wheel = 'https://files.pythonhosted.org/packages/2c/c6/fa760e12a2483469e2bf5058c5faff664acf66cadb4df2ad6205b016a73d/imageio_ffmpeg-0.6.0-py3-none-win_amd64.whl#sha256=02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a'
+          python -m pip install --disable-pip-version-check --no-deps --target $bin $wheel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $renderer = @(Get-ChildItem -LiteralPath (Join-Path $bin 'imageio_ffmpeg/binaries') -Filter 'ffmpeg*.exe' -File)
+          if ($renderer.Count -ne 1) { throw 'The pinned wheel must contain one Windows FFmpeg executable.' }
+          Move-Item -LiteralPath $renderer[0].FullName -Destination (Join-Path $bin 'ffmpeg.exe')
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Check the real renderer
         run: ffmpeg -version
       - name: Run all tests including actual movie renders
