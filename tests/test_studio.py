@@ -7,13 +7,19 @@ import sqlite3
 import base64
 from contextlib import closing
 import tempfile
+import threading
 import time
 import unittest
+import urllib.error
+import urllib.request
+import zipfile
 from unittest.mock import patch
 
+from director.server import LocalServer
+from director.shotdeck import REFERENCE_RIGHTS, import_deck
 from director.studio import RejectRedirects, RemoteMCP, Studio, StudioError, ffmpeg_path
 from director.studio_mcp import dispatch
-from media_fixtures import PATTERN_JPEG
+from media_fixtures import JPEG, PATTERN_JPEG, deck
 
 if os.environ.get("DIRECTOR_REQUIRE_FFMPEG") == "1" and not ffmpeg_path():
     raise RuntimeError("DIRECTOR_REQUIRE_FFMPEG=1: real FFmpeg render verification is required, but FFmpeg is unavailable")
@@ -78,6 +84,60 @@ class StudioTests(unittest.TestCase):
         export = self.studio.exports / ("a" * 32 + ".txt")
         export.write_text("actual result")
         self.assertEqual(self.studio.file("/exports/" + export.name), export)
+
+    def test_still_deck_download_keeps_originals_order_notes_and_rights_private(self):
+        with LocalServer(0, self.root / "live", schedule=False) as server:
+            first, last = import_deck(
+                server.catalog, deck(("Frame A.jpg", JPEG), ("Frame B.jpg", PATTERN_JPEG)),
+            )["ids"]
+            board = server.studio.handle("GET", "/api/studio/boards")["boards"][0]
+            board.update(title="Rain / blue hour", notes="Keep the cool tones", frames=[
+                {"shot_id": first, "title": "Opening / wide", "notes": "Hold"},
+                {"type": "note", "title": "Lighting note", "notes": "Use a practical"},
+                {"shot_id": last, "title": "Intérieur", "image_url": "file:///secret.jpg"},
+            ])
+            path = f"/api/studio/boards/{board['id']}"
+            board = server.studio.handle("PUT", path, board)["board"]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                url = server.origin + path + "/deck.zip"
+                with self.assertRaises(urllib.error.HTTPError) as stale:
+                    opener.open(url + "?revision=1", timeout=5)
+                self.assertEqual(stale.exception.code, 409)
+                with opener.open(f"{url}?revision={board['revision']}", timeout=5) as response:
+                    self.assertEqual(response.headers["Cache-Control"], "no-store")
+                    self.assertEqual(response.headers["Cross-Origin-Resource-Policy"], "same-origin")
+                    self.assertIn("attachment;", response.headers["Content-Disposition"])
+                    self.assertIn("director-rain-blue-hour.zip", response.headers["Content-Disposition"])
+                    archive = response.read()
+                with zipfile.ZipFile(io.BytesIO(archive)) as contents:
+                    self.assertEqual(contents.namelist(), [
+                        "stills/001-opening-wide.jpg", "stills/003-intérieur.jpg", "manifest.txt",
+                    ])
+                    self.assertEqual(contents.read("stills/001-opening-wide.jpg"), JPEG)
+                    self.assertEqual(contents.read("stills/003-intérieur.jpg"), PATTERN_JPEG)
+                    manifest = contents.read("manifest.txt").decode()
+                    for line in ("Keep the cool tones", "1. Opening / wide", "2. Lighting note",
+                                 "Use a practical", "3. Intérieur", "Original filename: Frame A.jpg",
+                                 f"Rights: {REFERENCE_RIGHTS}"):
+                        self.assertIn(line, manifest)
+                    self.assertNotIn("secret.jpg", manifest)
+                self.assertEqual(list(server.studio.exports.iterdir()), [])
+            finally:
+                server.shutdown()
+                thread.join(5)
+
+    def test_invalid_deck_is_not_partially_exported(self):
+        with self.assertRaisesRegex(StudioError, "Pin at least one reference"):
+            with self.studio.export_deck(self.board["id"]):
+                self.fail("Export yielded an empty archive")
+        self.save([{"shot_id": "unknown", "image_url": "file:///secret.jpg"}])
+        with self.assertRaisesRegex(StudioError, "missing its catalog image"):
+            with self.studio.export_deck(self.board["id"]):
+                self.fail("Export yielded an incomplete archive")
+        self.assertFalse(self.studio.deck_export_lock.locked())
 
     def test_generation_requires_exact_valid_quote_and_one_use_confirmation(self):
         quoted = {"params": {"model": "live-model", "prompt": "a long take"}}

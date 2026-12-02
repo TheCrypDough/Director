@@ -1,4 +1,5 @@
 import {$,h} from "./ui.js";
+import {collectionForShot, originalsCollection} from "./library.js";
 
 const studies=[
   {title:"Frames within frames",field:"composition",value:"Frame within a frame"},
@@ -9,9 +10,11 @@ const studies=[
   {title:"Over the shoulder",field:"composition",value:"Over the shoulder"},
 ];
 async function mountDiscover(el,ctx){
-  el.innerHTML=`<header class="page-head"><div><h1>Discover</h1><p class="subhead">Study a visual choice across films.</p></div></header><section class="study-grid"></section>`;
+  const originals = ctx.state.libraryCollection === originalsCollection;
+  el.innerHTML=`<header class="page-head"><div><h1>Discover</h1><p class="subhead">${originals ? "Study a visual choice across Director originals." : "Study a visual choice across films."}</p></div></header><section class="study-grid"></section>`;
   const items=await Promise.all(studies.map(async item=>{
     const query=new URLSearchParams({[item.field]:item.value,page_size:1});
+    if (originals) query.set("collection", originalsCollection);
     return {item,result:await ctx.api("/api/shots?"+query)};
   }));
   for(const {item,result} of items){if(!result.total)continue;
@@ -22,7 +25,7 @@ async function mountDiscover(el,ctx){
       event.dataTransfer.setData("application/x-director-shot", shot.id);
       event.dataTransfer.effectAllowed = "copy";
     };
-    card.onclick=()=>{ctx.state.filters={[item.field]:item.value};ctx.state.libraryCollection = shot.provenance_kind === "shotdeck_reference" ? "shotdeck" : "all";ctx.go("library");};$(".study-grid",el).append(card);
+    card.onclick=()=>{ctx.state.filters={[item.field]:item.value};ctx.state.libraryCollection = collectionForShot(shot);ctx.go("library");};$(".study-grid",el).append(card);
   }
 }
 

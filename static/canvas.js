@@ -210,7 +210,7 @@ async function portable(ctx, b, includeClips) {
 async function share(ctx, b) {
   const box = modal(
     "Export canvas",
-    `<div class="stack"><p>Both downloads include original stills with their embedded metadata, canvas notes, and source credits. The editable project also includes pinned clips.</p><button data-json>Editable Director project</button><button data-html>Printable contact sheet (HTML / PDF)</button><output></output></div>`,
+    `<div class="stack"><p>Downloads include original stills, canvas notes and source credits. The editable project also includes pinned clips.</p><button data-json>Editable Director project</button><button data-html>Printable contact sheet (HTML / PDF)</button><button data-zip>Still deck (ZIP)</button><output></output></div>`,
   );
   async function write(fmt, button) {
     button.disabled = true;
@@ -242,6 +242,24 @@ async function share(ctx, b) {
   }
   $("[data-json]", box).onclick = guard((e) => write("json", e.currentTarget));
   $("[data-html]", box).onclick = guard((e) => write("html", e.currentTarget));
+  $("[data-zip]", box).onclick = async (event) => {
+    const button = event.currentTarget;
+    const output = $("output", box);
+    button.disabled = true;
+    output.textContent = "Preparing still deck…";
+    try {
+      const query = new URLSearchParams({revision: b.revision});
+      const url = "/api/studio/boards/" + encodeURIComponent(b.id) + "/deck.zip?" + query;
+      const response = await fetch(url);
+      if (!response.ok) throw Error((await response.json()).error || "Could not export the still deck.");
+      download(slug(b.title) + ".zip", await response.blob(), "application/zip");
+      output.textContent = "Still deck downloaded.";
+    } catch (error) {
+      output.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  };
   const publication = document.createElement("div");
   box.append(publication);
   try {

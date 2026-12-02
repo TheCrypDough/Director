@@ -79,7 +79,9 @@ function writeDeck(file, images, stem) {
     return page.waitForResponse(response => {
       const url = new URL(response.url());
       return url.pathname === '/api/shots' && url.searchParams.get('collection') === collection &&
-        Object.entries(filter).every(([field, value]) => url.searchParams.get(field) === value) && response.ok();
+        Object.entries(filter).every(([field, value]) => Array.isArray(value)
+          ? JSON.stringify(url.searchParams.getAll(field)) === JSON.stringify(value)
+          : url.searchParams.get(field) === value) && response.ok();
     });
   }
   async function chooseCollection(name, collection) {
@@ -100,6 +102,8 @@ function writeDeck(file, images, stem) {
   assert.equal((await api('/api/shots')).total, 0);
   assert.equal(await page.locator('.shot-card').count(), 0);
   check('pristine ShotDeck and All references start empty with zero default feeds and official export links');
+  await chooseCollection('Director originals', 'director_originals');
+  await page.getByRole('heading', {name: 'No Director originals yet', exact: true}).waitFor();
 
   const [firstPersonal, secondPersonal, ...fixtureImages] = await page.evaluate(() => [
     '#263853', '#875222', '#126888', '#5d354f', '#5b6a33',
@@ -569,6 +573,103 @@ function writeDeck(file, images, stem) {
   await page.reload();
   await inboxStatus.getByText(/retry-fixture\.zip/).waitFor();
   check('Shot sources shows the saved inbox import count and retry error after reload');
+
+  const originalBytes = await page.evaluate(() => {
+    const image = document.createElement('canvas');
+    image.width = 80;
+    image.height = 60;
+    const drawing = image.getContext('2d');
+    drawing.fillStyle = '#bb8a46';
+    drawing.fillRect(0, 0, 80, 60);
+    return image.toDataURL('image/png').split(',')[1];
+  });
+  const directorOriginal = await api('/api/shots', {
+    image_base64: originalBytes, provenance_kind: 'director_original', title: 'Lantern in the corridor',
+    film: 'The Lantern Room', shot_size: 'Wide shot', lighting: 'Practical light', colors: ['Amber'],
+  });
+  await Promise.all([libraryResponse('director_originals'), page.goto(origin + '/?originals-check#library')]);
+  await page.locator('[data-reference-scope="director_originals"][aria-pressed="true"]').waitFor();
+  const originalCard = page.locator(`.shot-card[data-shot="${directorOriginal.id}"]`);
+  await originalCard.getByText('The Lantern Room · Director originals', {exact: true}).waitFor();
+  assert.equal(await page.locator('.shot-card').count(), 1);
+  await Promise.all([libraryResponse('director_originals', {q: 'lantern'}), page.getByLabel('Search shots').fill('lantern')]);
+  await originalCard.getByRole('button', {name: 'Inspect Lantern in the corridor', exact: true}).click();
+  await page.getByText(/AI-generated with OpenAI ImageGen/).waitFor();
+  await page.getByRole('button', {name: 'Close', exact: true}).click();
+  await page.locator('a[href="#titles"]').click();
+  await page.getByText('1 project', {exact: true}).waitFor();
+  await Promise.all([libraryResponse('director_originals', {film: 'The Lantern Room'}), page.getByRole('button', {name: 'The Lantern Room 1 shot', exact: true}).click()]);
+  await originalCard.locator('[data-pin]').click();
+  await page.getByText('Wide shot · Lantern in the corridor', {exact: true}).waitFor();
+  await page.locator('a[href="#canvas"]').click();
+  await page.getByRole('button', {name: 'Export', exact: true}).click();
+  const originalsPacket = JSON.parse(await readDownload('Editable Director project'));
+  const exportedOriginal = originalsPacket.shots.find(shot => shot.id === directorOriginal.id);
+  assert.equal(exportedOriginal.provenance_kind, 'director_original');
+  assert.equal(exportedOriginal.source_name, 'Director originals');
+  assert.equal(exportedOriginal.data_url, `data:image/png;base64,${originalBytes}`);
+  originalsPacket.board.title = 'Restored originals smoke test';
+  await page.getByRole('button', {name: 'Close', exact: true}).click();
+  await page.getByRole('button', {name: 'Import project', exact: true}).click();
+  await page.getByLabel('Project file', {exact: true}).setInputFiles({
+    name: 'originals-smoke-test.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(originalsPacket)),
+  });
+  await page.getByRole('button', {name: 'Import as new project', exact: true}).click();
+  await page.getByRole('heading', {name: originalsPacket.board.title, exact: true, level: 1}).waitFor();
+  const restoredOriginals = (await api('/api/studio/boards')).boards.find(board => board.title === originalsPacket.board.title);
+  assert.equal(restoredOriginals.frames.find(frame => frame.shot_id === directorOriginal.id).title, 'Wide shot · Lantern in the corridor');
+  assert.equal((await api('/api/shots?collection=director_originals')).total, 1);
+  assert.equal((await api('/api/shots/' + directorOriginal.id)).provenance_kind, 'director_original');
+  check('Director originals default when present, with scoped search, titles, pinning and editable project restore');
+
+  const moreOriginals = await page.evaluate(() => ['#657981', '#b98045'].map(color => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 24;
+    const drawing = canvas.getContext('2d');
+    drawing.fillStyle = color;
+    drawing.fillRect(0, 0, 24, 24);
+    return canvas.toDataURL('image/png').split(',')[1];
+  }));
+  for (const [index, [title, light, color]] of [
+    ['Silhouette at the gate', 'Backlight', 'Silver'],
+    ['Bright corridor edge', 'Hard light', 'Amber'],
+  ].entries()) {
+    await api('/api/shots', {image_base64: moreOriginals[index], provenance_kind: 'director_original', title,
+      film: 'The Lantern Room', lighting: light, colors: [color]});
+  }
+  await page.getByRole('link', {name: 'Shot library', exact: true}).click();
+  await page.getByRole('button', {name: 'Filters', exact: true}).click();
+  const lightingFilter = page.getByRole('combobox', {name: 'Lighting', exact: true});
+  const chip = (name, value) => page.getByRole('button', {name: `Remove ${name} filter ${value}`, exact: true});
+  await lightingFilter.selectOption('Practical light');
+  await chip('Lighting', 'Practical light').waitFor();
+  await lightingFilter.selectOption('Backlight');
+  await chip('Lighting', 'Backlight').waitFor();
+  assert.equal(await page.locator('.shot-card').count(), 2);
+  await page.getByRole('button', {name: 'Save search', exact: true}).click();
+  const savedLighting = page.locator('[data-load]').filter({hasText: 'Practical light / Backlight'});
+  await savedLighting.waitFor();
+  await page.getByRole('button', {name: 'Reset filters', exact: true}).click();
+  await chip('Lighting', 'Backlight').waitFor({state: 'detached'});
+  await savedLighting.click();
+  await chip('Lighting', 'Backlight').waitFor();
+  await page.getByRole('combobox', {name: 'Color', exact: true}).selectOption('Amber');
+  await chip('Color', 'Amber').waitFor();
+  assert.equal(await page.locator('.shot-card').count(), 1);
+  await chip('Lighting', 'Practical light').click();
+  await page.getByRole('heading', {name: 'No matching shots', exact: true}).waitFor();
+  await chip('Lighting', 'Backlight').waitFor();
+  await page.goBack();
+  await chip('Lighting', 'Practical light').waitFor();
+  await originalCard.waitFor();
+  const restoredFilters = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+  assert.deepEqual(restoredFilters.getAll('lighting'), ['Practical light', 'Backlight']);
+  await page.getByRole('button', {name: 'Filters', exact: true}).click();
+  await lightingFilter.selectOption('');
+  await chip('Lighting', 'Backlight').waitFor({state: 'detached'});
+  await chip('Color', 'Amber').waitFor();
+  assert.equal(await page.locator('.shot-card').count(), 2);
+  check('repeated craft filters combine within and across facets and survive saved search, browser Back, and independent clearing');
 
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');

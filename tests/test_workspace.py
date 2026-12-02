@@ -12,8 +12,9 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
+from director.catalog import Catalog
 from director.server import LocalServer
-from media_fixtures import JPEG
+from media_fixtures import JPEG, PATTERN_JPEG
 
 
 class WorkspaceHTTP(unittest.TestCase):
@@ -47,6 +48,57 @@ class WorkspaceHTTP(unittest.TestCase):
         self.assertEqual(self.fetch("/api/shots?ids=" + shot["id"])["total"], 1)
         self.fetch("/api/desk/search", {"saved": True, "query": "q=teal"})
         self.assertIn("q=teal", self.fetch("/api/desk/state")["searches"])
+
+    def test_director_originals_scope_and_portable_provenance(self):
+        scope = "/api/shots?collection=director_originals"
+        count = "/api/library-size?collection=director_originals"
+        self.assertEqual(self.fetch(count), {"count": 0})
+        image = base64.b64encode(PATTERN_JPEG).decode()
+        self.fetch("/api/shots", {"image_base64": base64.b64encode(JPEG).decode(),
+                                 "source_name": "Director originals", "film": "Personal project"})
+        original = self.fetch("/api/shots", {"image_base64": image, "title": "Lantern in the corridor",
+                              "provenance_kind": "director_original", "film": "The Lantern Room",
+                              "shot_size": "Wide shot", "lighting": "Practical light", "colors": ["Amber"]})
+        self.assertEqual(self.fetch(count), {"count": 1})
+        self.assertEqual(self.fetch("/api/library-size"), {"count": 2})
+        self.assertEqual(self.fetch("/api/shots?collection=shotdeck")["total"], 0)
+        found = self.fetch(scope + "&q=lantern&lighting=Practical+light&color=Amber")
+        self.assertEqual(found["shots"], [original])
+        self.assertEqual(found["facets"]["film"], [{"value": "The Lantern Room", "count": 1}])
+        self.assertEqual(found["facets"]["source_name"], [{"value": "Director originals", "count": 1}])
+        self.assertEqual(original["source_name"], "Director originals")
+        self.assertIn("AI-generated", original["metadata_origin"])
+        endpoint = "/api/shots/" + original["id"]
+        with self.assertRaises(urllib.error.HTTPError) as rejected:
+            self.fetch(endpoint, {"source_name": "Other"}, method="PUT")
+        self.assertEqual(rejected.exception.code, 400)
+        rejected.exception.close()
+        edited = self.fetch(endpoint, {"title": "Warm corridor"}, method="PUT")
+        self.assertEqual(self.fetch(scope + "&q=warm+corridor")["shots"], [edited])
+        with urllib.request.urlopen(self.server.origin + edited["image_url"], timeout=20) as media:
+            self.assertEqual(media.read(), PATTERN_JPEG)
+        restored = Catalog(Path(self.temp.name) / "portable")
+        shot = restored.import_shot(dict(edited, data_url="data:image/jpeg;base64," + image))
+        self.assertEqual(shot["id"], edited["id"])
+        self.assertEqual(shot["title"], "Warm corridor")
+        self.assertEqual(shot["original_provenance"], original["original_provenance"])
+        self.assertEqual(restored.count("director_originals"), 1)
+        self.assertEqual(restored.media_path(shot["id"]).read_bytes(), PATTERN_JPEG)
+
+    def test_repeated_shot_facets_use_union_within_each_field(self):
+        for index, (title, light, color) in enumerate((
+            ("Teal corridor", "Soft, window light", "Teal"),
+            ("Blue corridor", "Practical light", "Blue"),
+            ("Red corridor", "Practical light", "Red"),
+            ("Hard teal corridor", "Hard light", "Teal"),
+        )):
+            image = JPEG[:2] + b"\xff\xfe\x00\x03" + bytes([index]) + JPEG[2:]
+            self.fetch("/api/shots", {"image_base64": base64.b64encode(image).decode(),
+                                     "title": title, "lighting": light, "colors": [color]})
+        result = self.fetch("/api/shots?q=corridor&lighting=Soft%2C+window+light&lighting=Practical+light&color=Teal&color=blue")
+        self.assertEqual({shot["title"] for shot in result["shots"]}, {"Teal corridor", "Blue corridor"})
+        self.assertEqual(self.fetch("/api/shots?lighting=Practical+light")["total"], 2)
+        self.assertEqual(self.fetch("/api/shots?lighting=&lighting=Practical+light&lighting=Practical+light")["total"], 2)
 
     def test_private_writes_require_session_and_index_is_available(self):
         self.token = ""

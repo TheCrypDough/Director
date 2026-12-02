@@ -29,6 +29,11 @@ USER_AGENT = "Director/0.1 (+https://github.com/TheCrypDough/Director)"
 FIELDS = ("film", "year", "director", "cinematographer", "shot_size", "composition",
           "lighting", "time_of_day", "interior_exterior", "location", "aspect_ratio", "genre", "camera_angle", "lens", "camera", "movement")
 LIST_FIELDS = ("tags", "colors")
+FACET_FIELDS = {**{name: name for name in FIELDS + ("source_name",)}, "tag": "tags", "color": "colors"}
+DIRECTOR_ORIGINAL = "director_original"
+ORIGINALS_SOURCE = "Director originals"
+ORIGINALS_METADATA = "AI-generated with OpenAI ImageGen; cinematic metadata annotated for Director"
+COLLECTION_PROVENANCE = {"shotdeck": "shotdeck_reference", "director_originals": DIRECTOR_ORIGINAL}
 LEGACY_COMMONS = {"commons-screenshots": "Film screenshots", "commons-stills": "Film stills"}
 LEGACY_EDITORIAL = "Original film screen credits or source catalog for credits. Framing, lighting, color and location are Director visual annotations."
 
@@ -223,7 +228,7 @@ class Catalog:
         commons = old_commons and not custom_commons
         db.execute("""INSERT OR IGNORE INTO retired_catalog_shots
             SELECT id FROM shots WHERE
-                COALESCE(json_extract(payload,'$.provenance_kind'),'') NOT IN ('personal_import','shotdeck_reference')
+                COALESCE(json_extract(payload,'$.provenance_kind'),'') NOT IN ('personal_import','shotdeck_reference','director_original')
                 AND NOT COALESCE(json_extract(payload,'$.owner_retained'),0)
                 AND json_extract(payload,'$.metadata_edited_at') IS NULL
                 AND (media LIKE 'seed:%'
@@ -244,7 +249,7 @@ class Catalog:
         db.execute("""DELETE FROM retired_catalog_shots WHERE id IN (
             SELECT id FROM shots WHERE json_extract(payload,'$.metadata_edited_at') IS NOT NULL
                 OR json_extract(payload,'$.owner_retained')=1
-                OR json_extract(payload,'$.provenance_kind') IN ('personal_import','shotdeck_reference'))""")
+                OR json_extract(payload,'$.provenance_kind') IN ('personal_import','shotdeck_reference','director_original'))""")
         for sid, digest, media in db.execute("SELECT id,digest,media FROM shots WHERE media LIKE 'seed:%'").fetchall():
             if not re.fullmatch(r"shot-[0-9a-f]{20}", sid):
                 continue
@@ -300,6 +305,9 @@ class Catalog:
             raise ValueError("Images must be 16 MB or smaller.")
         extension = image_extension(data)
         digest = hashlib.sha256(data).hexdigest()
+        original = user_import and not source and payload.get("provenance_kind") == DIRECTOR_ORIGINAL
+        if original:
+            payload = dict(payload, source_name=ORIGINALS_SOURCE, metadata_origin=ORIGINALS_METADATA)
         if shotdeck:
             payload = reference_metadata(payload)
             inspect_framing = not user_import and not clean(payload.get("shot_size"), 300)
@@ -347,6 +355,12 @@ class Catalog:
                         shot["title"] = clean(payload.get("title"), 300) or shot["original_filename"]
                     db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
                     return visible_shot(shot), True
+                if original and existing[1] == digest and shot.get("provenance_kind") == "personal_import":
+                    shot["prior_provenance"] = dict(shot.get("original_provenance", {}), provenance_kind="personal_import")
+                    shot.update(provenance_kind=DIRECTOR_ORIGINAL, source_name=ORIGINALS_SOURCE,
+                                metadata_origin=ORIGINALS_METADATA)
+                    shot["original_provenance"] = {key: shot.get(key, "") for key in RIGHTS_FIELDS}
+                    db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
                 return visible_shot(shot), False
             sid = "shot-" + digest[:20]
             shot = {key: clean(payload.get(key), 300) for key in FIELDS}
@@ -367,10 +381,12 @@ class Catalog:
                         provenance_kind="licensed_source" if source else "personal_import")
             if source:
                 shot["source_id"] = source["id"]
+            if original:
+                shot["provenance_kind"] = DIRECTOR_ORIGINAL
             if shotdeck:
                 shot.update(provenance_kind="shotdeck_reference", original_sha256=digest,
                             original_filename=payload["original_filename"])
-            shot["original_provenance"] = {key: shot[key] for key in ("source_name", "source_url", "license", "license_url", "attribution", "metadata_origin")}
+            shot["original_provenance"] = {key: shot[key] for key in RIGHTS_FIELDS}
             media = sid + extension
             store_media(self.media_dir / media, data, rollback)
             db.execute("INSERT INTO shots VALUES (?,?,?,?,?)", (sid, digest, origin, json.dumps(shot), media))
@@ -406,9 +422,10 @@ class Catalog:
             row = db.execute("SELECT payload FROM shots WHERE id=?", (sid,)).fetchone()
         return visible_shot(json.loads(row[0])) if row else None
 
-    def count(self):
+    def count(self, collection=None):
+        where, args = self._collection_filter(collection)
         with self._db() as db:
-            return db.execute('SELECT COUNT(*) FROM active_catalog_shots').fetchone()[0]
+            return db.execute("SELECT COUNT(*) FROM active_catalog_shots" + where, args).fetchone()[0]
 
     def shotdeck_count(self):
         with self._db() as db:
@@ -427,7 +444,8 @@ class Catalog:
             # Older saved libraries predate provenance_kind. A retained source
             # identity makes those rows conservatively immutable as well.
             restricted = shot.get("provenance_kind") == "shotdeck_reference"
-            sourced = restricted or shot.get("provenance_kind") == "licensed_source" or ("provenance_kind" not in shot and bool(row[1]))
+            sourced = (shot.get("provenance_kind") in {"shotdeck_reference", "licensed_source", DIRECTOR_ORIGINAL}
+                       or ("provenance_kind" not in shot and bool(row[1])))
             immutable = ("id", "image_url", "thumbnail_url", "added_at", "provenance_kind", "original_provenance", "original_sha256", "original_filename", "prior_provenance")
             for key in immutable + (rights_fields if sourced else ()):
                 if key in payload and payload[key] != shot.get(key):
@@ -468,12 +486,16 @@ class Catalog:
         path = self.media_dir / name
         return path if path.is_file() else None
 
+    @staticmethod
+    def _collection_filter(collection):
+        provenance = COLLECTION_PROVENANCE.get(collection) if isinstance(collection, str) else None
+        return (" WHERE json_extract(payload, '$.provenance_kind') = ?", (provenance,)) if provenance else ("", ())
+
     def search(self, params: dict):
-        query = "SELECT payload FROM active_catalog_shots"
-        if params.get("collection") == "shotdeck":
-            query += " WHERE json_extract(payload, '$.provenance_kind') = 'shotdeck_reference'"
+        where, args = self._collection_filter(params.get("collection"))
+        query = "SELECT payload FROM active_catalog_shots" + where + " ORDER BY library_order DESC"
         with self._db() as db:
-            all_shots = [visible_shot(json.loads(row[0])) for row in db.execute(query + " ORDER BY library_order DESC")]
+            all_shots = [visible_shot(json.loads(row[0])) for row in db.execute(query, args)]
         q = str(params.get("q", "")).casefold().strip()
         stopwords = set("a an the and of with in on at to for from by is are some looking find me show shots shot still stills scene scenes cinematic film films frame frames image images".split())
         synonym_groups = (
@@ -504,6 +526,13 @@ class Catalog:
         selected_ids = None
         if "ids" in params:
             selected_ids = set(str(params["ids"]).split(","))
+        chosen_facets = {}
+        for key, field in FACET_FIELDS.items():
+            value = params.get(key, "")
+            values = value if isinstance(value, (list, tuple)) else (value,)
+            chosen = {value.strip().casefold() for value in values if isinstance(value, str) and value.strip()}
+            if chosen:
+                chosen_facets[field] = chosen
         def relevance(shot):
             # Search only visible cinematic metadata. IDs, URL plumbing, rights text,
             # timestamps and base64 data never create accidental search matches.
@@ -525,13 +554,9 @@ class Catalog:
                 return False
             if query_variants and relevance(shot) < 0:
                 return False
-            for field in FIELDS + ("source_name",):
-                value = str(params.get(field, "")).strip().casefold()
-                if value and value != str(shot.get(field, "")).casefold():
-                    return False
-            for param, field in (("tag", "tags"), ("color", "colors")):
-                value = str(params.get(param, "")).casefold()
-                if value and value not in [x.casefold() for x in shot.get(field, [])]:
+            for field, chosen in chosen_facets.items():
+                values = shot.get(field, []) if field in LIST_FIELDS else [shot.get(field, "")]
+                if chosen.isdisjoint(str(value).casefold() for value in values):
                     return False
             return True
         results = [shot for shot in all_shots if matches(shot)]
