@@ -2,6 +2,10 @@
 
 A local filmmaking workspace for Windows, macOS and Linux. Search a library of film stills, pin references to a canvas, direct a sequence with your own AI subscription, and render a film on your computer.
 
+![Director's contact sheet filtered to Tears of Steel, with references pinned to the right-hand canvas](docs/screenshots/workspace.png)
+
+Film images from *Tears of Steel*, © Blender Foundation, used under CC BY 3.0. [Film and source credits](docs/sources.md)
+
 ## Get Director
 
 Download the archive for your operating system from [GitHub Releases](https://github.com/TheCrypDough/Director/releases) when available, or from the artifacts of a [successful desktop build](https://github.com/TheCrypDough/Director/actions/workflows/desktop.yml). Extract the archive and open Director. It opens your system browser and keeps a small launcher window running. Native packages include Python. FFmpeg is a separate prerequisite for clip editing and rendering. The [install guide](docs/install.md) lists supported architectures, workspace locations and build instructions.
@@ -30,11 +34,13 @@ Director starts with **24 credited, offline frames** from *Sintel* and *Tears of
 
 ## Field guide and skills
 
-The public installation includes original production skills for visual direction, blocking, coverage, movement, continuity, lighting, sound, finishing, and AI workflows. **Field guide** keeps them close to the canvas. An owner can import local reference folders, browse the documents and diagrams, and inspect source-linked working editions. Personal imports stay in the chosen data directory, outside Git. See the [knowledge and import guide](docs/knowledge.md) and the [skill catalog](skills/manifest.json).
+The public installation includes **27 production skills** for direction, blocking, coverage, movement, continuity, lighting, sound, finishing and AI workflows. In **Field guide**, select a skill and choose **Use in AI chat** to apply it to the current project. An owner can import local reference folders, browse the documents and diagrams, and inspect source-linked working editions. Personal imports stay in the chosen data directory, outside Git. [Knowledge and import guide](docs/knowledge.md) · [Skill catalog](skills/manifest.json) · [NVIDIA SkillEvaluator results](docs/skill-evaluation.md)
 
 ## Data and sharing
 
-Director binds its editor to loopback. Boards, conversations, cached stills, imported clips and exports belong to the local workspace. Close Director before copying the entire data directory for a backup. An exported project is for exchanging a canvas and its reference stills. Keep a workspace backup to retain clips, conversations and private source files. [Workspace and install details](docs/install.md)
+For a review link, an operator can connect Director to an existing HTTPS static host. In the canvas export dialog, select the frames and public notes, check their rights, and publish a snapshot. You can revoke it from the same project. Local file export works without a host. [Public sharing setup](docs/sharing.md)
+
+Director binds its editor to loopback. Boards, conversations, cached stills, imported clips and exports belong to the local workspace. Close Director before copying the entire data directory for a backup. The editable project export carries the selected canvas, reference stills and imported clip media, up to 210 MiB of media per project file. Keep a workspace backup to retain every project, conversation, and private source file. [Workspace and install details](docs/install.md)
 
 ## Development and verification
 

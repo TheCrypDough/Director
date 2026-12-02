@@ -20,8 +20,11 @@ def main():
     root = dist / ("Director.app" if sys.platform == "darwin" else "Director")
     if not root.is_dir():
         raise SystemExit("Build Director.spec first; application directory is missing.")
-    if any(p.name in ("userdata", "catalog.sqlite3", "desktop.lock") for p in root.rglob("*")):
-        raise SystemExit("Personal runtime data was found inside the app. Refusing to package it.")
+    for entry in root.rglob("*"):
+        if entry.name in ("userdata", "studio.json", "sharing.json", "desktop.lock") or entry.name.endswith((".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal")):
+            raise SystemExit("Personal runtime data was found inside the app. Refusing to package it.")
+        if entry.is_symlink() and not entry.resolve().is_relative_to(root):
+            raise SystemExit("A bundle symlink points outside the app. Refusing to package it.")
     if sys.platform == "darwin":
         archive = dist / (stem + ".zip")
         subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(root), str(archive)], check=True)
@@ -35,7 +38,8 @@ def main():
         archive = dist / (stem + ".tar.gz")
         with tarfile.open(archive, "w:gz") as bundle:
             bundle.add(root, arcname=root.name)
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    with archive.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
     checksum = archive.with_name(archive.name + ".sha256")
     checksum.write_text(digest + "  " + archive.name + "\n", encoding="ascii")
     print(str(archive) + " (" + str(archive.stat().st_size) + " bytes)")

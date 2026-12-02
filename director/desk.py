@@ -11,6 +11,8 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
+from .catalog import FIELDS, LIST_FIELDS
+
 
 class Desk:
     def __init__(self, data_dir, catalog):
@@ -98,8 +100,10 @@ class Desk:
             image = cover.read_bytes()
             identity = hashlib.sha256(raw).hexdigest().encode("ascii")
             poster = image[:2] + bytes([255, 254, 0, len(identity) + 2]) + identity + image[2:]
+            retained = FIELDS + LIST_FIELDS + ("title", "attribution", "license", "description",
+                                              "source_name", "source_url", "license_url")
             shot = self.catalog.import_shot({
-                **{k: payload[k] for k in ("title", "film", "attribution", "license", "description", "tags") if k in payload},
+                **{k: payload[k] for k in retained if k in payload},
                 "image_base64": base64.b64encode(poster).decode(),
             })
             with closing(sqlite3.connect(self.db)) as db, db:

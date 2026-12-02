@@ -10,7 +10,12 @@ const {spawn} = require('node:child_process');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const root = path.resolve(__dirname, '..');
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'director-browser-smoke-'));
-const server = spawn(process.env.PYTHON || 'python', ['-m', 'director', '--port', '0', '--offline', '--no-browser', '--data-dir', fixture], {cwd: root, stdio: ['ignore', 'pipe', 'pipe']});
+const hosted = path.join(fixture, 'static-output');
+fs.mkdirSync(hosted);
+const server = spawn(process.env.PYTHON || 'python', ['-m', 'director', '--port', '0', '--offline', '--no-browser', '--data-dir', path.join(fixture, 'private')], {
+  cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
+  env: {...process.env, DIRECTOR_SHARE_DIR: hosted, DIRECTOR_SHARE_BASE_URL: 'https://snapshot.example.invalid/'}
+});
 const errors = [];
 let stderr = '';
 let browser;
@@ -34,7 +39,7 @@ const check = text => {checks.push(text); console.log('PASS ' + text);};
   const origin = await ready;
   const executablePath = process.env.BROWSER_EXECUTABLE || (process.platform === 'win32' && fs.existsSync('C:/Program Files/Google/Chrome/Application/chrome.exe') ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined);
   browser = await chromium.launch({headless: true, executablePath});
-  const context = await browser.newContext({viewport: {width: 1500, height: 1050}});
+  const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
   page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
   await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
@@ -82,6 +87,17 @@ const check = text => {checks.push(text); console.log('PASS ' + text);};
   assert(await page.locator('#right-panel').isHidden());
   await page.locator('#open-board').click();
   await page.locator('#right-panel:not([hidden])').waitFor();
+  if (process.env.DIRECTOR_README_SCREENSHOT) {
+    await page.locator('#nav a[href="#library"]').click();
+    await page.getByLabel('Search shots', {exact: true}).fill('Tears of Steel');
+    await page.waitForResponse(response => response.url().includes('/api/shots?') && response.url().includes('q=Tears'));
+    await page.locator('.shot-card img').first().waitFor();
+    await page.waitForFunction(() => [...document.querySelectorAll('.shot-card img')].every(image => image.complete));
+    await page.locator('#notice.visible').waitFor({state: 'hidden'});
+    await page.getByRole('heading', {name: 'Shot library', exact: true}).click();
+    fs.mkdirSync(path.dirname(process.env.DIRECTOR_README_SCREENSHOT), {recursive: true});
+    await page.screenshot({path: process.env.DIRECTOR_README_SCREENSHOT, animations: 'disabled'});
+  }
   await page.locator('.shot-card').first().dragTo(page.locator('#right-panel .drawer-drop'));
   await page.waitForFunction(() => document.querySelectorAll('#right-panel .mini-frame').length === 2);
   check('pin, retractable canvas drawer and drag-to-pin work');
@@ -103,6 +119,57 @@ const check = text => {checks.push(text); console.log('PASS ' + text);};
   assert(afterReload.frames[0].x > beforeMove.x);
   assert(afterReload.frames.some(frame => frame.notes === 'Smoke test continuity note'));
   check('spatial moves and notes survive page reload');
+  await page.getByRole('button', {name: 'Export', exact: true}).click();
+  const shareForm = page.locator('[data-publish-share]');
+  await shareForm.waitFor();
+  async function readDownload(button) {
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', {name: button, exact: true}).click()
+    ]);
+    return fs.promises.readFile(await download.path(), 'utf8');
+  }
+  const exported = JSON.parse(await readDownload('Editable Director project'));
+  assert.equal(exported.board.id, originalBoard.id);
+  assert.equal(exported.board.frames.length, 3);
+  const referenced = [...new Set(afterReload.frames.map(frame => frame.shot_id).filter(Boolean))].sort();
+  assert.deepEqual(exported.shots.map(shot => shot.id).sort(), referenced);
+  for (const shot of exported.shots) {
+    assert.match(shot.data_url, /^data:image\/jpeg;base64,/);
+    assert(shot.attribution && shot.license);
+  }
+  const contactSheet = await readDownload('Printable contact sheet (HTML / PDF)');
+  assert(contactSheet.includes('Smoke test continuity note'));
+  assert(contactSheet.includes('data:image/jpeg;base64,'));
+  assert(!contactSheet.includes(fixture));
+  check('portable project and printable contact sheet download with the selected board, images, notes and credit');
+  assert.equal(await shareForm.locator('input:checked').count(), 0);
+  assert.deepEqual(fs.readdirSync(hosted), []);
+  await shareForm.locator('[name=share-frame]').first().check();
+  const publish = shareForm.getByRole('button', {name: 'Publish selected snapshot'});
+  await publish.click();
+  assert.deepEqual(fs.readdirSync(hosted), []);
+  await shareForm.locator('[name=public-title]').fill('Review snapshot');
+  await shareForm.locator('[name=rights]').check();
+  await shareForm.locator('[name=public]').check();
+  await publish.click();
+  const revoke = page.getByRole('button', {name: 'Revoke this link'});
+  await revoke.waitFor();
+  const [token] = fs.readdirSync(hosted);
+  assert.match(token, /^[A-Za-z0-9_-]{32}$/);
+  assert.deepEqual(fs.readdirSync(path.join(hosted, token)).sort(), ['frame-001.jpg', 'index.html', 'style.css']);
+  const snapshot = fs.readFileSync(path.join(hosted, token, 'index.html'), 'utf8');
+  assert(snapshot.includes('Review snapshot'));
+  assert(!snapshot.includes('Smoke test continuity note'));
+  page.once('dialog', dialog => dialog.dismiss());
+  await revoke.click();
+  assert(fs.existsSync(path.join(hosted, token, 'index.html')));
+  page.once('dialog', dialog => dialog.accept());
+  await revoke.click();
+  await page.getByText('Revoked', {exact: true}).waitFor();
+  assert.deepEqual(fs.readdirSync(hosted), []);
+  await page.getByRole('button', {name: 'Close', exact: true}).click();
+  check('deliberate snapshot publication and cancel/confirm revocation work against isolated static files');
   await page.getByRole('button', {name: 'Projects', exact: true}).click();
   await page.getByRole('button', {name: 'New project', exact: true}).click();
   await page.getByLabel('Project title', {exact: true}).fill('Isolated second project');

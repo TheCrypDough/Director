@@ -11,6 +11,7 @@ function h(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => chars[c]);
 }
 const paths = {
+  discover:'<circle cx="12" cy="12" r="9"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5z"/>',
   chat: '<path d="M3 4h18v13H9l-5 4v-4H3z"/><path d="M7 8h10M7 12h6"/>',
   library: '<path d="M3 5h18v14H3zM9 5v14M3 10h6"/>',
   canvas:

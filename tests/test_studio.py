@@ -3,12 +3,15 @@ import io
 import os
 from pathlib import Path
 import subprocess
+import sqlite3
+import base64
+from contextlib import closing
 import tempfile
 import time
 import unittest
 from unittest.mock import patch
 
-from director.studio import RemoteMCP, Studio, StudioError, ffmpeg_path
+from director.studio import RejectRedirects, RemoteMCP, Studio, StudioError, ffmpeg_path
 from director.studio_mcp import dispatch
 
 if os.environ.get("DIRECTOR_REQUIRE_FFMPEG") == "1" and not ffmpeg_path():
@@ -89,6 +92,8 @@ class StudioTests(unittest.TestCase):
             wrong = {"name": "generate_video", "arguments": {"params": {"model": "different"}}, "quote_id": result["quote_id"], "confirm_spend": True}
             with self.assertRaisesRegex(StudioError, "parameters changed"):
                 self.studio._mcp_call(wrong)
+            with self.assertRaisesRegex(StudioError, "parameters changed"):
+                self.studio._mcp_call({**wrong, "arguments": quoted})
             payload = {"name": "generate_video", "arguments": result["generation_arguments"], "quote_id": result["quote_id"], "confirm_spend": True}
             self.studio._mcp_call(payload)
             self.assertEqual(call.call_args.args[1], {"params": {"ref": "quote:actual-provider-reference"}})
@@ -96,13 +101,23 @@ class StudioTests(unittest.TestCase):
                 self.studio._mcp_call(payload)
 
     def test_quote_failure_never_grants_generation_authority(self):
-        with patch.object(self.studio.mcp, "call", return_value={"structuredContent": {"error": "missing model"}}):
-            result = self.studio._mcp_call({"name": "estimate_video_cost", "arguments": {}})
-        self.assertNotIn("quote_id", result)
+        for body in ({"error": "missing model"}, {"cost": {"credits": 5}}, {"cost": {"credits": True}, "quote_ref": "quote:bad-cost"}):
+            with patch.object(self.studio.mcp, "call", return_value={"structuredContent": body}):
+                result = self.studio._mcp_call({"name": "estimate_video_cost", "arguments": {}})
+            self.assertNotIn("quote_id", result)
         self.assertFalse(self.studio.quotes)
 
+    def test_quote_requires_consent_to_import_https_references(self):
+        payload = {"name": "estimate_video_cost", "arguments": {"params": {"model": "x", "medias": [{"value": "https://example.com/still.jpg", "role": "start_image"}]}}}
+        with patch.object(self.studio.mcp, "call", return_value={"structuredContent": {"cost": {"credits": 5}, "quote_ref": "quote:authorized"}}) as call:
+            with self.assertRaisesRegex(StudioError, "import the HTTPS media"):
+                self.studio._mcp_call(payload)
+            call.assert_not_called()
+            result = self.studio._mcp_call({**payload, "confirm_reference_upload": True})
+        self.assertEqual(result["generation_arguments"], {"params": {"ref": "quote:authorized"}})
+
     def test_unknown_submission_consumes_authorization_no_duplicate_retry(self):
-        with patch.object(self.studio.mcp, "call", return_value={"content": [{"type": "text", "text": '{"cost":{"credits":5}}'}]}):
+        with patch.object(self.studio.mcp, "call", return_value={"content": [{"type": "text", "text": '{"cost":{"credits":5},"quote_ref":"quote:single-use"}'}]}):
             quote = self.studio._mcp_call({"name": "estimate_video_cost", "arguments": {"params": {"model": "x"}}})
         payload = {"name": "generate_video", "arguments": quote["generation_arguments"], "quote_id": quote["quote_id"], "confirm_spend": True}
         with patch.object(self.studio.mcp, "call", side_effect=TimeoutError("unknown outcome")) as call:
@@ -143,6 +158,23 @@ class StudioTests(unittest.TestCase):
         self.assertNotIn("ANTHROPIC_API_KEY", kwargs["env"])
         self.assertIn("How should I cut this?", kwargs["input"])
 
+    def test_text_host_brief_has_selected_visual_metadata_without_private_fields(self):
+        self.catalog.get = lambda shot_id: {"lighting": "soft rim light", "composition": "centered", "colors": ["blue"], "description": "a face https://private.example/source", "source_url": "https://private.example/source", "private_notes": "do not send me"}
+        self.board["frames"] = [{"id": "frame", "shot_id": "known-shot", "title": "Fixture"}]
+        self.board["private_documents"] = "never disclose"
+        calls = []
+        def runner(command, **kwargs):
+            calls.append(kwargs)
+            return subprocess.CompletedProcess(command, 0, "" if "login" in command else "Actual text answer", "Logged in using ChatGPT" if "login" in command else "")
+        with patch("director.studio.executable", return_value="codex"), patch("director.studio.subprocess.run", side_effect=runner):
+            self.studio._host_run(self.board, {"host": "codex"}, {"id": "f" * 32})
+        prompt = calls[-1]["input"]
+        self.assertIn("soft rim light", prompt)
+        self.assertIn("centered", prompt)
+        self.assertNotIn("private.example", prompt)
+        self.assertNotIn("do not send me", prompt)
+        self.assertNotIn("never disclose", prompt)
+
     def test_api_key_login_is_not_subscription(self):
         with patch("director.studio.executable", return_value="codex"), patch("director.studio.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "Logged in using an API key", "")) as runner:
             with self.assertRaisesRegex(StudioError, "subscription login"):
@@ -154,19 +186,49 @@ class StudioTests(unittest.TestCase):
         result = dispatch({"method": "tools/call", "params": {"name": "director_get_board", "arguments": {"board_id": self.board["id"]}}}, self.root)
         self.assertEqual(result["structuredContent"]["frames"][0]["notes"], "blue hour")
         tools = dispatch({"method": "tools/list"}, self.root)["tools"]
-        self.assertEqual({tool["name"] for tool in tools}, {"director_list_boards", "director_get_board"})
+        self.assertEqual({tool["name"] for tool in tools}, {"director_list_boards", "director_get_board", "director_get_frame"})
+
+    def test_mcp_frame_image_is_pinned_catalog_media_only(self):
+        self.save([{"id": "pinned-frame", "shot_id": "known-shot", "title": "Selected still"}])
+        media = self.root / "media"
+        media.mkdir()
+        filename = "shot-00000000000000000000.jpg"
+        raw = (Path(__file__).resolve().parents[1] / "director" / "seeds" / "sintel-03.jpg").read_bytes()
+        (media / filename).write_bytes(raw)
+        with closing(sqlite3.connect(self.root / "catalog.sqlite3")) as connection:
+            connection.execute("CREATE TABLE shots (id TEXT PRIMARY KEY, media TEXT)")
+            connection.execute("INSERT INTO shots VALUES (?,?)", ("known-shot", filename))
+            connection.commit()
+        request = {"method": "tools/call", "params": {"name": "director_get_frame", "arguments": {"board_id": self.board["id"], "frame_id": "pinned-frame"}}}
+        result = dispatch(request, self.root)
+        self.assertEqual(result["content"][1]["mimeType"], "image/jpeg")
+        self.assertEqual(base64.b64decode(result["content"][1]["data"]), raw)
+        request["params"]["arguments"]["frame_id"] = "not-pinned"
+        with self.assertRaisesRegex(ValueError, "not pinned"):
+            dispatch(request, self.root)
+        request["params"]["arguments"]["frame_id"] = "pinned-frame"
+        with closing(sqlite3.connect(self.root / "catalog.sqlite3")) as connection:
+            connection.execute("UPDATE shots SET media='../studio.json'")
+            connection.commit()
+        with self.assertRaisesRegex(ValueError, "Invalid catalog"):
+            dispatch(request, self.root)
 
     def test_remote_mcp_sse_stops_at_matching_response(self):
         class Response(io.BytesIO):
             headers = {"Content-Type": "text/event-stream", "Mcp-Session-Id": "actual-session"}
         stream = Response(b'event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"tools":[]}}\n\nnot-json-that-must-not-be-read\n')
         client = RemoteMCP()
-        with patch.dict("os.environ", {"HIGGSFIELD_MCP_ACCESS_TOKEN": "server-only-secret"}), patch("director.studio.urllib.request.urlopen", return_value=stream) as request:
+        with patch.dict("os.environ", {"HIGGSFIELD_MCP_ACCESS_TOKEN": "server-only-secret"}), patch.object(client._opener, "open", return_value=stream) as request:
             result = client._rpc("tools/list")
         self.assertEqual(result, {"tools": []})
         self.assertEqual(client.session, "actual-session")
         self.assertEqual(request.call_args.args[0].full_url, "https://mcp.higgsfield.ai/mcp")
         self.assertNotIn("server-only-secret", json.dumps(result))
+
+    def test_remote_mcp_does_not_follow_provider_redirect(self):
+        redirect_handlers = [handler for handler in RemoteMCP()._opener.handlers if isinstance(handler, RejectRedirects)]
+        self.assertEqual(len(redirect_handlers), 1)
+        self.assertIsNone(redirect_handlers[0].redirect_request(None, None, 303, "See Other", {}, "https://elsewhere.invalid/"))
 
     def test_board_scoped_production_jobs_do_not_include_another_project(self):
         second = self.studio.handle("POST", "/api/studio/boards", {"title": "Other project"})["board"]

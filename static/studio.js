@@ -28,10 +28,10 @@ export function mountProduction(container, board, api) {
   const message = (text, error = false) => {
     output.replaceChildren(node('p', text, error ? 'error' : 'muted'));
   };
-  const run = async (control, work) => {
+  const run = async (control, work, enabled = () => true) => {
     control.disabled = true;
     try { await work(); } catch (error) { message(error.message, true); }
-    finally { if (alive) control.disabled = false; }
+    finally { if (alive) control.disabled = !enabled(); }
   };
   const save = async () => {
     const response = await api(`/api/studio/boards/${board.id}`, {board, expected_revision: board.revision}, 'PUT');
@@ -130,29 +130,43 @@ export function mountProduction(container, board, api) {
     showRaw(result);
   }));
   const approval = node('input'); approval.type = 'checkbox';
-  const approveLabel = field('I approve the exact quoted parameters and credit cost shown below', approval);
+  const importConsent = node('input'); importConsent.type = 'checkbox';
+  const importLabel = field('I authorize Higgsfield to import any HTTPS media references when quoting', importConsent);
+  const quoteReview = node('pre', '', 'production-plan');
+  const approveLabel = field('I approve the exact quoted parameters and credit cost', approval);
+  let argumentsRevision = 0;
+  const canSubmit = () => Boolean(quote && approval.checked);
   const submit = button('Submit approved video job', () => run(submit, async () => {
     if (!quote || !approval.checked) throw new Error('Obtain a quote and explicitly approve its displayed credit cost.');
     const accepted = quote; quote = null; submit.disabled = true; approval.checked = false;
     const result = await api('/api/studio/higgsfield/call', {name: 'generate_video', arguments: accepted.generation_arguments, quote_id: accepted.quote_id, confirm_spend: true});
     showRaw(result);
     message('Provider response received. A job is submitted only if the response contains a real job ID. For an unknown outcome, check status before any retry.');
-  }));
+  }, canSubmit));
   submit.disabled = true;
+  approval.addEventListener('change', () => { submit.disabled = !canSubmit(); });
   const quoteButton = button('Quote these video parameters', () => run(quoteButton, async () => {
     quote = null; approval.checked = false; submit.disabled = true;
+    quoteReview.textContent = '';
+    const revision = argumentsRevision;
     const arguments_ = JSON.parse(args.value);
-    const result = await api('/api/studio/higgsfield/call', {name: 'estimate_video_cost', arguments: arguments_});
-    showRaw(result);
-    if (result.quote_id) { quote = result; submit.disabled = false; message(`Quote: ${result.credits} credits. Review all parameters below before approving. Expires in ten minutes.`); }
+    const result = await api('/api/studio/higgsfield/call', {name: 'estimate_video_cost', arguments: arguments_, confirm_reference_upload: importConsent.checked});
+    if (!alive || revision !== argumentsRevision) return;
+    quoteReview.textContent = JSON.stringify(result, null, 2);
+    if (result.quote_id) { quote = result; approval.checked = false; message(`Quote: ${result.credits} credits. Review the quoted parameters before approving. Expires in ten minutes.`); }
+    else message('Higgsfield returned no usable quote. Review the provider response below.', true);
   }));
-  args.addEventListener('input', () => { quote = null; submit.disabled = true; approval.checked = false; });
+  args.addEventListener('input', () => {
+    argumentsRevision += 1;
+    quote = null; submit.disabled = true; approval.checked = false; importConsent.checked = false;
+    quoteReview.textContent = '';
+  });
   const jobId = node('input'); jobId.type = 'text'; jobId.placeholder = 'Returned Higgsfield job ID';
   const status = button('Check job status', () => run(status, async () => {
     if (!jobId.value.trim()) throw new Error('Enter a real job ID returned by Higgsfield.');
     showRaw(await api('/api/studio/higgsfield/call', {name: 'jobs_wait', arguments: {jobs: [{index: 0, job_id: jobId.value.trim()}], timeout_seconds: 0}}));
   }));
-  advanced.append(discover, field('Video parameters · use the live schema and model IDs', args), quoteButton, approveLabel, submit, field('Existing video job', jobId), status, raw);
+  advanced.append(discover, field('Video parameters · use the live schema and model IDs', args), importLabel, quoteButton, quoteReview, approveLabel, submit, field('Existing video job', jobId), status, raw);
   remote.append(advanced);
   container.append(local, subscription, remote, output);
   api(`/api/studio/production/status?board_id=${encodeURIComponent(board.id)}`).then(result => {

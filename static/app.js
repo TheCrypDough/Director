@@ -2,11 +2,13 @@ import { $, $$, h, icon, api, toast, guard } from "./ui.js";
 import { mountLibrary, mountSources, importShot } from "./library.js";
 import { mountCanvas, mountCanvasDrawer, newProject } from "./canvas.js";
 import { mountChat } from "./chat.js";
+import { mountDiscover } from "./discover.js";
 import { mountKnowledge } from "./knowledge.js";
 import { mountProduction } from "./studio.js";
 
 const pages = {
   library: "Shot library",
+  discover: "Discover",
   favorites: "Favorites",
   titles: "Titles",
   canvas: "Canvas",
@@ -201,6 +203,7 @@ async function route() {
   try {
     if (["library", "titles", "favorites"].includes(state.page))
       await mountLibrary(mount, ctx);
+    if (state.page === "discover") await mountDiscover(mount, ctx);
     if (state.page === "canvas") await mountCanvas(mount, ctx);
     if (state.page === "film")
       cleanupPage = mountProduction(mount, state.board, api);
@@ -213,6 +216,10 @@ async function route() {
   }
 }
 $("#import-button").onclick = () => importShot(ctx);
+$(".skip").onclick = (event) => {
+  event.preventDefault();
+  root.focus();
+};
 window.addEventListener("hashchange", () => route());
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("#dialog").open) {

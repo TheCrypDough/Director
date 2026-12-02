@@ -20,6 +20,7 @@ from .chat import Conversations
 from .desk import Desk
 from .knowledge import Knowledge
 from .studio import Studio
+from .sharing import Sharing
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_BODY = 48 * 1024 * 1024
@@ -43,6 +44,7 @@ class LocalServer(ThreadingHTTPServer):
             self.knowledge = Knowledge(data_dir)
             self.desk = Desk(data_dir, self.catalog)
             self.studio.clip_path = self.desk.clip_path
+            self.sharing = Sharing(data_dir, self.catalog, self.studio)
             if schedule:
                 self.catalog.start_scheduler()
             self.workspace_lock.record(self.origin)
@@ -154,6 +156,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"token": server.token, "version": "0.1.0"})
         if path == "/api/shots" and method == "GET":
             return self.reply(server.catalog.search(params))
+        if path == "/api/library-size" and method == "GET":
+            return self.reply({"count": server.catalog.count()})
         if path == "/api/shots" and method == "POST":
             return self.reply(server.catalog.import_shot(params), 201)
         if path.startswith("/api/shots/") and method == "GET":
@@ -169,6 +173,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(server.catalog.sync())
         if path.startswith("/api/studio/"):
             return self.reply(server.studio.handle(method, path, params))
+        if path.startswith("/api/sharing/"):
+            return self.reply(server.sharing.handle(method, path, params))
         if path == "/api/chat-skills" and method == "GET":
             return self.reply({"skills": server.chats.skills()})
         if re.fullmatch(r"/api/chat/[0-9a-f]{32}", path):

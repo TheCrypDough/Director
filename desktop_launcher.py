@@ -34,9 +34,14 @@ def self_test(output):
                 assert len(media) > 1000, "Bundled image missing"
                 assert (ROOT / "skills" / "director-reference-workflow" / "SKILL.md").is_file(), "Public workflow skill missing"
                 assert (ROOT / "docs" / "sources.md").is_file(), "Attribution documentation missing"
+                assert b"PolyForm Noncommercial License 1.0.0" in (ROOT / "LICENSE").read_bytes(), "Director license missing"
+                assert (ROOT / "static/fonts/OFL.txt").is_file(), "Instrument Serif font license missing"
+                assert (ROOT / "docs/third-party.md").is_file(), "Third-party notices missing"
+                if getattr(sys, "frozen", False):
+                    for pattern in ("third-party/python/LICENSE*", "certifi-*.dist-info/licenses/LICENSE*", "pyinstaller-*.dist-info/licenses/COPYING.txt"):
+                        assert any(p.is_file() for p in ROOT.glob(pattern)), "Bundled license missing: " + pattern
                 result = {"status": "ok", "frozen": bool(getattr(sys, "frozen", False)),
-                          "shots": shots["total"], "static_bytes": len(page), "image_bytes": len(media),
-                          "data_directory": str(default_data_dir(ROOT))}
+                          "shots": shots["total"], "static_bytes": len(page), "image_bytes": len(media)}
             finally:
                 server.shutdown()
                 thread.join(timeout=3)

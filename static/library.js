@@ -147,6 +147,10 @@ function editMetadata(shot, ctx) {
     ),
     tags: "Subjects (comma-separated)",
     colors: "Colors (comma-separated)",
+    ...(shot.provenance_kind === "personal_import" ? {
+      attribution: "Credit", license: "Usage license", license_url: "License URL",
+      source_name: "Source name", source_url: "Source URL"
+    } : {}),
   };
   const box = modal(
     "Edit shot metadata",
@@ -210,6 +214,7 @@ async function mountLibrary(el, ctx) {
     state.canvasOpen = !state.canvasOpen;
     ctx.sidebars();
   };
+  let knownSize = 0;
   let timer,
     request = 0,
     page = 1,
@@ -276,6 +281,7 @@ async function mountLibrary(el, ctx) {
     const r = await api("/api/shots?" + new URLSearchParams(params));
     if (n !== request || !el.isConnected) return;
     facets = r.facets;
+    knownSize = r.library_total;
     if (!filterBox.hidden) filterControls();
     $(".query-chips", el).innerHTML = Object.entries(f)
       .filter(([k]) => k !== "sort" && k !== "q")
@@ -402,6 +408,19 @@ async function mountLibrary(el, ctx) {
     timer = setTimeout(search, 180);
   };
   await load();
+  async function checkForArrivals() {
+    if (!el.isConnected) return;
+    try {
+      if (!document.hidden && !document.querySelector("dialog[open]") && !selection) {
+        const {count} = await api("/api/library-size");
+        if (count !== knownSize && el.isConnected) await load();
+      }
+    } catch {
+      // Offline catch-up happens on the next poll or the next normal search.
+    }
+    if (el.isConnected) setTimeout(checkForArrivals, 45000);
+  }
+  setTimeout(checkForArrivals, 45000);
 }
 function importShot(ctx) {
   const box = modal(

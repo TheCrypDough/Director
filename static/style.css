@@ -576,6 +576,11 @@ dt,
 .film-tile span {
   padding: 0 12px;
 }
+.study-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:24px 16px}
+.study-card{display:block;text-align:left;background:transparent;border:none;padding:0}
+.study-card img{width:100%;aspect-ratio:2.2;object-fit:cover;display:block}
+.study-card span{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:8px 0}
+.study-card strong{font:normal 24px var(--serif)}.study-card small{color:var(--muted);font-size:12px}
 .film-tile span {
   font-size: 13px;
   color: var(--muted);

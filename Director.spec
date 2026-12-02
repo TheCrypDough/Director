@@ -1,6 +1,7 @@
 # Build on each target OS: python -m PyInstaller --noconfirm Director.spec
 from pathlib import Path
 import sys
+import sysconfig
 from PyInstaller.utils.hooks import copy_metadata
 
 root = Path(SPECPATH)
@@ -10,10 +11,11 @@ datas = [(str(root / "static"), "static"),
          (str(root / "docs"), "docs"),
          (str(root / "LICENSE"), ".")]
 datas += copy_metadata("certifi") + copy_metadata("pyinstaller")
-for license_candidate in (Path(sys.base_prefix) / "LICENSE.txt", Path(sys.base_prefix) / "LICENSE"):
-    if license_candidate.is_file():
-        datas.append((str(license_candidate), "third-party/python"))
-        break
+license_dirs = [Path(sys.base_prefix), Path(sysconfig.get_path("stdlib"))]
+python_license = next((folder / name for folder in license_dirs for name in ("LICENSE.txt", "LICENSE") if (folder / name).is_file()), None)
+if python_license is None:
+    raise SystemExit("Build from a Python distribution that includes its CPython LICENSE or LICENSE.txt.")
+datas.append((str(python_license), "third-party/python"))
 a = Analysis([str(root / "desktop_launcher.py")], pathex=[str(root)],
              binaries=[], datas=datas, hiddenimports=[],
              hookspath=[], hooksconfig={}, runtime_hooks=[],

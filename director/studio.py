@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -78,6 +79,12 @@ def tool_body(result):
     return result
 
 
+class RejectRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Keep the account bearer scoped to the fixed official MCP endpoint.
+        return None
+
+
 class RemoteMCP:
     """Streamable HTTP JSON/SSE client; uses official bearer-header transport.
 
@@ -89,6 +96,7 @@ class RemoteMCP:
         self.tools = {}
         self._lock = threading.RLock()
         self._counter = 0
+        self._opener = urllib.request.build_opener(RejectRedirects())
 
     def _rpc(self, method, params=None, notification=False):
         token = os.environ.get("HIGGSFIELD_MCP_ACCESS_TOKEN")
@@ -103,7 +111,7 @@ class RemoteMCP:
             headers["Mcp-Session-Id"] = self.session
         req = urllib.request.Request(MCP_URL, json.dumps(request).encode(), headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=45) as response:
+            with self._opener.open(req, timeout=45) as response:
                 if response.headers.get("Mcp-Session-Id"):
                     self.session = response.headers["Mcp-Session-Id"]
                 if notification:
@@ -139,6 +147,8 @@ class RemoteMCP:
                     if not raw:
                         return {}
                     body = json.loads(raw)
+                if not isinstance(body, dict) or body.get("id") != request["id"]:
+                    raise StudioError("Higgsfield MCP returned an unmatched response", 502)
         except urllib.error.HTTPError as error:
             # Do not expose provider response bodies that might echo credentials.
             raise StudioError(f"Higgsfield MCP returned HTTP {error.code}; reconnect in your host if authorization expired.", 502) from None
@@ -185,6 +195,7 @@ class Studio:
         self.lock = threading.RLock()
         self.render_lock = threading.Lock()
         self.mcp = RemoteMCP()
+        self.quote_lock = threading.Lock()
         self.quotes = {}
         self.state = {"version": 1, "boards": [], "jobs": []}
         if self.path.exists():
@@ -433,7 +444,7 @@ class Studio:
         environment = os.environ.copy()
         # A key present in the server process must not silently turn an owner's
         # subscription choice into metered API or cloud-provider billing.
-        for key in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"):
+        for key in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "HIGGSFIELD_MCP_ACCESS_TOKEN"):
             environment.pop(key, None)
         login_command = [binary, "login", "status"] if host == "codex" else [binary, "auth", "status", "--json"]
         login = subprocess.run(login_command, capture_output=True, text=True, timeout=15, env=environment)
@@ -490,32 +501,37 @@ class Studio:
             raise StudioError("This tool is not enabled in Director; use your connected host for other workflows")
         if name == "generate_video":
             quote_id = payload.get("quote_id")
-            quote = self.quotes.get(quote_id)
-            if payload.get("confirm_spend") is not True or not quote:
+            if payload.get("confirm_spend") is not True or not isinstance(quote_id, str):
                 raise StudioError("Quote the exact video parameters and explicitly confirm spending before submitting")
-            if arguments not in quote["allowed_arguments"] or dt.datetime.now(dt.timezone.utc).timestamp() - quote["time"] > 600:
-                raise StudioError("Quote expired or parameters changed; quote again before spending")
-            # Consume before network IO: a lost response must never be retried
-            # as a second purchase with the same in-app authorization.
-            del self.quotes[quote_id]
-            result = self.mcp.call(name, arguments)
+            with self.quote_lock:
+                quote = self.quotes.get(quote_id)
+                if not quote or quote["expires_at"] <= time.monotonic() or arguments != quote["arguments"]:
+                    raise StudioError("Quote expired, was used or parameters changed; quote again before spending")
+                # Consume under the same lock as validation, before network IO.
+                del self.quotes[quote_id]
+            result = self.mcp.call(name, quote["arguments"])
             return {"result": result, "submission": "provider_response", "note": "Only returned provider job IDs establish submission; errors/unlim_choice may mean no job was submitted."}
+        if name == "estimate_video_cost":
+            params = arguments.get("params")
+            medias = params.get("medias") if isinstance(params, dict) else None
+            if isinstance(medias, list) and any(isinstance(media, dict) and isinstance(media.get("value"), str) and media["value"].strip().lower().startswith("https://") for media in medias):
+                if payload.get("confirm_reference_upload") is not True:
+                    raise StudioError("Confirm that Higgsfield may import the HTTPS media references before quoting")
         result = self.mcp.call(name, arguments)
         response = {"result": result}
         body = tool_body(result)
-        if name == "estimate_video_cost" and not result.get("isError") and not body.get("error") and isinstance(body.get("cost"), dict) and isinstance(body["cost"].get("credits"), (int, float)):
+        cost = body.get("cost")
+        credits = cost.get("credits") if isinstance(cost, dict) else None
+        quote_ref = body.get("quote_ref")
+        if name == "estimate_video_cost" and not result.get("isError") and not body.get("error") and type(credits) in (int, float) and 0 <= credits < math.inf and isinstance(quote_ref, str) and quote_ref.strip():
             quote_id = uuid.uuid4().hex
-            allowed = [copy.deepcopy(arguments)]
-            generation_arguments = copy.deepcopy(arguments)
-            if body.get("quote_ref"):
-                generation_arguments = {"params": {"ref": body["quote_ref"]}}
-                allowed.append(generation_arguments)
-            elif body.get("prepared_params"):
-                generation_arguments = {"params": body["prepared_params"]}
-                allowed.append(generation_arguments)
-            self.quotes[quote_id] = {"allowed_arguments": allowed, "time": dt.datetime.now(dt.timezone.utc).timestamp()}
+            generation_arguments = {"params": {"ref": quote_ref}}
+            with self.quote_lock:
+                current = time.monotonic()
+                self.quotes = {key: value for key, value in self.quotes.items() if value["expires_at"] > current}
+                self.quotes[quote_id] = {"arguments": copy.deepcopy(generation_arguments), "expires_at": current + 600}
             response["quote_id"] = quote_id
             response["generation_arguments"] = generation_arguments
-            response["credits"] = body["cost"]["credits"]
+            response["credits"] = credits
             response["expires_in_seconds"] = 600
         return response

@@ -1,3 +1,4 @@
+import {mountSharing} from "./sharing.js";
 import {
   $,
   $$,
@@ -114,6 +115,7 @@ function miniFrames(frames) {
     .join("");
 }
 function mountCanvasDrawer(el, ctx) {
+  el.classList.remove("drop-active");
   const b = ctx.state.board;
   el.innerHTML = `<header class="panel-head"><h2>Canvas</h2><button class="icon-btn" data-close aria-label="Close canvas">${icon("close")}</button></header><h3 class="drawer-title">${h(b.title)}</h3><p class="muted">${b.frames.length} pinned / ${b.frames
     .filter((f) => f.type !== "note")
@@ -166,29 +168,44 @@ function mountCanvasDrawer(el, ctx) {
     });
   }
 }
-async function portable(ctx, b) {
+async function portable(ctx, b, includeClips) {
   const shots = [];
+  let mediaBytes = 0;
+  function countMedia(blob) {
+    mediaBytes += blob.size;
+    if (mediaBytes > 210 * 1024 * 1024) throw Error("This project is too large for a portable file. Back up the workspace or export a smaller sequence.");
+  }
   for (const id of new Set(b.frames.map((f) => f.shot_id).filter(Boolean))) {
     const shot = await ctx.api("/api/shots/" + encodeURIComponent(id));
     const response = await fetch("/media/" + encodeURIComponent(id));
     if (!response.ok) throw Error("An image is missing.");
     const blob = await response.blob();
-    shots.push({
+    countMedia(blob);
+    const reference = {
       ...shot,
       data_url: `data:${blob.type};base64,${await file64(blob)}`,
-    });
+    };
+    const clipUrl = ctx.state.desk.clips[id];
+    if (includeClips && clipUrl) {
+      const video = await fetch(clipUrl);
+      if (!video.ok) throw Error("An original clip is missing.");
+      const clip = await video.blob();
+      countMedia(clip);
+      reference.video_base64 = await file64(clip);
+    }
+    shots.push(reference);
   }
   return { format: "director-portable-canvas", version: 1, board: b, shots };
 }
 async function share(ctx, b) {
   const box = modal(
     "Export canvas",
-    `<div class="stack"><p>Include frame images, sequence notes and source credits in a file you can share.</p><button data-json>Editable Director project</button><button data-html>Printable contact sheet (HTML / PDF)</button><output></output></div>`,
+    `<div class="stack"><p>Both downloads include original stills with their embedded metadata, canvas notes, and source credits. The editable project also includes pinned clips.</p><button data-json>Editable Director project</button><button data-html>Printable contact sheet (HTML / PDF)</button><output></output></div>`,
   );
   async function write(fmt, button) {
     button.disabled = true;
     try {
-      const pack = await portable(ctx, b);
+      const pack = await portable(ctx, b, fmt === "json");
       if (fmt === "json") {
         download(slug(b.title) + ".director.json", JSON.stringify(pack));
       } else {
@@ -215,6 +232,13 @@ async function share(ctx, b) {
   }
   $("[data-json]", box).onclick = guard((e) => write("json", e.currentTarget));
   $("[data-html]", box).onclick = guard((e) => write("html", e.currentTarget));
+  const publication = document.createElement("div");
+  box.append(publication);
+  try {
+    await mountSharing(publication,ctx,b);
+  } catch (error) {
+    publication.textContent = "Public sharing is unavailable. " + error.message;
+  }
 }
 function importProject(ctx) {
   const box = modal(
@@ -237,8 +261,10 @@ function importProject(ctx) {
     if (pack.shots && (!Array.isArray(pack.shots) || pack.shots.length > 200))
       throw Error("Invalid project images.");
     for (const s of pack.shots || []) {
-      const { id, image_url, thumbnail_url, origin, ...meta } = s;
-      const saved = await ctx.api("/api/shots", meta);
+      const { id, image_url, thumbnail_url, origin, data_url, video_base64, ...meta } = s;
+      const saved = video_base64
+        ? await ctx.api("/api/desk/import-clip", {...meta, video_base64})
+        : await ctx.api("/api/shots", {...meta, data_url});
       ids.set(id, saved.id);
     }
     for (const f of pack.board.frames) {
@@ -246,6 +272,7 @@ function importProject(ctx) {
       if (f.shot_id) f.image_url = source(f);
     }
     const r = await ctx.api("/api/studio/import", { board: pack.board });
+    await ctx.refreshDesk();
     await ctx.updateBoards();
     await ctx.selectBoard(r.board.id);
     closeModal();
