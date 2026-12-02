@@ -1,0 +1,21 @@
+# Bundled third-party notices
+
+Director’s original source and production skills use the [PolyForm Noncommercial License 1.0.0](../LICENSE). Each third-party component and image retains its own license.
+
+| Component | Purpose and license reference | Notices in native build |
+| --- | --- | --- |
+| Python / CPython | Bundled interpreter and standard library. [Python license and included third-party notices](https://docs.python.org/3/license.html) | The build places the interpreter installation’s `LICENSE.txt` or `LICENSE` under `third-party/python/`. |
+| PyInstaller bootloader | Launches the packaged interpreter; [GPL with bootloader exception](https://pyinstaller.org/en/stable/license.html) | `pyinstaller-*.dist-info/licenses/COPYING.txt` records the exception and terms. The exception permits this application's independent license. |
+| Tcl and Tk 8.6 | Native desktop launcher window. The upstream Tcl and Tk notices differ and are bundled separately. | `third-party/tcl/license.terms` and `third-party/tk/license.terms`. The checked-in [Tcl notice](../licenses/tcl/license.terms) and [Tk notice](../licenses/tk/license.terms) are identical to the official files for 8.6.12, 8.6.13 and 8.6.14. |
+| OpenSSL 3 | Python TLS and cryptography. [OpenSSL license](https://openssl-library.org/source/license/) | `third-party/openssl/LICENSE.txt` carries the [upstream Apache 2.0 text](../licenses/openssl/LICENSE.txt) distributed with OpenSSL 3.0.13. |
+| libmpdec 2.5.1 | Decimal arithmetic bundled with Python 3.11. | `third-party/libmpdec/COPYRIGHT.txt` carries the [BSD terms](../licenses/libmpdec/COPYRIGHT.txt) from the [vendored libmpdec header](https://github.com/python/cpython/blob/v3.11.9/Modules/_decimal/libmpdec/mpdecimal.h). |
+| Windows C runtime, libffi and bzip2 | Native Python dependencies. | The CPython installer’s bundled license records Microsoft’s Distributable Code terms and the libffi and bzip2 notices. |
+| SQLite | Embedded local catalog storage. | [SQLite public-domain dedication](https://www.sqlite.org/copyright.html). |
+| Ubuntu system libraries | Libraries collected from the Ubuntu system, including X11, font and image dependencies used by Tk. | `third-party/linux/` carries the installed package copyright files and any referred-to Debian common licenses. `package-versions.tsv` records the exact binary and source packages and versions. |
+| Certifi / Mozilla CA bundle | Public trust roots for verified HTTPS; [Certifi source and MPL 2.0 license](https://github.com/certifi/python-certifi) | `certifi-*.dist-info/licenses/` and the unmodified CA bundle accompany the frozen app. |
+| Blender open-movie frame thumbnails | Twenty-four redistributed images, modified only by resizing/JPEG encoding; CC BY 3.0 | Every shot retains its attribution and license; [sources.md](sources.md) and `director/seeds/shots.json` identify original frames and rights. |
+| Instrument Serif | © 2022 The Instrument Serif Project Authors, [SIL Open Font License 1.1](../static/fonts/OFL.txt) | `static/fonts/OFL.txt` accompanies the bundled font. |
+
+FFmpeg, cloud-provider clients, private knowledge collections and account credentials are not included in the native distribution. Their installation and use remain separate from this package. Additional runtime libraries collected from the build interpreter remain subject to the upstream notices accompanying that interpreter; use a standard, authorized Python installation when building a distributable app.
+
+For Ubuntu source packages, use the `source_package` and `source_version` columns with `apt source <source_package>=<source_version>` or find that version in the [Ubuntu source package archive](https://launchpad.net/ubuntu/+source). The recorded Ubuntu package notices include licenses or references for the packaged system libraries.

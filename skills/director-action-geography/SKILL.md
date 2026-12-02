@@ -1,0 +1,44 @@
+---
+name: director-action-geography
+description: Use when asked to plan action coverage with readable movement and cause and effect.
+license: PolyForm-Noncommercial-1.0.0
+metadata:
+  version: "1.0.0"
+  topic: cinematography
+  author: Director project
+  tags: [cinema, production, cinematography]
+---
+
+# Action Geography
+
+## Purpose
+
+An action beat map and coverage sequence with screen direction, landmarks and clarity checks.
+
+## Prerequisites
+
+Use the current approved action beats, hazards, location geography and permitted production methods. Preserve settled creative decisions. If a required input is missing, state the assumption or identify the exact missing reference before depending on it.
+
+## Instructions
+
+1. Map the objective, obstacle and route with fixed landmarks.
+2. Keep movement direction consistent until a visible reorientation shot establishes a change.
+3. Separate setup, contact and consequence so every key action can be understood.
+4. Use wider geography anchors between closer fragments and flag any physical execution needing specialist planning.
+5. Keep source shot IDs and relevant private knowledge references attached to the decision. Validate the result against the scene purpose and the deliverable above.
+
+## Examples
+
+A chase crosses a bridge left to right; show the blocked exit before the hero changes direction.
+
+## Validation
+
+Check that the deliverable is specific enough for another production step to use, that continuity constraints are explicit, and that the proposed result can be judged from observable evidence. Record uncertainty and failed checks rather than inventing measurements.
+
+## Troubleshooting
+
+If cuts create confusion, restore a geography anchor instead of increasing cutting speed.
+
+## Limitations
+
+This planning and review guidance does not execute production tools or establish rights to source material. Private references remain local. Model behavior, paid runs, publication and access changes follow the current task's authority and require current evidence where relevant.

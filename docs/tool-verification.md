@@ -1,0 +1,103 @@
+# REA and Craft Anything verification
+
+Version 2 · 2026-12-02 UTC. Canonical record of local tool runs against Director's public application assets and publisher-authored ShotDeck documentation. The ShotDeck runs used inert local HTML with outbound browser requests blocked. Application code, private accounts and the licensed catalog stayed outside the investigation.
+
+## Scope and provenance
+
+ShotDeck's November 18, 2026 product announcement describes natural-language search with craft filters, clip trimming and MP4/GIF export, curated discovery, favorites and deck organization, PDF export, public links and mobile access. The Help Center article documents deck-level viewer and editor roles, a public view limited to 50 images, link rotation, and folder sharing with an independently copied folder structure. These are the publisher's workflow descriptions. [Product announcement](https://community.shotdeck.com/introducing-the-all-new-shotdeck/), [Help Center article](https://help.shotdeck.com/decks/share-you-decks/).
+
+The small [public-reference-workflow.js](evidence/public-reference-workflow.js) artifact is Director's earlier requirement model of the announcement. REA parsed it as a separate check. The newer document runs used the publisher's actual prose and heading structure, and the resulting workflow comparison is a manual assessment.
+
+## REA on the publisher's documents
+
+On December 2 UTC, `Invoke-WebRequest` retrieved the public Help Center article with HTTP 200. The saved publisher HTML was 72,454 bytes with SHA-256 `17d3ef0df81db0bb62924dcd6bc063ae4cc4c3b9a31d8c5f88503f68d8db7a73`. A local Python HTML parser extracted the `<article>` element into 3,660 bytes of inert HTML, preserving headings, paragraphs, lists, emphasis and link destinations. It discarded scripts, styles, form controls and media. The projected input SHA-256 was `158ca7d4cd68206e8046e6cb3bcae6395a9a2bc7e0b57973cb6cfb139f32ac09`.
+
+For the announcement, the direct HTTP client received 403. The December 1 UTC run used the indexed, readable publisher text and rendered the article portion as local headings and paragraphs. The readable capture SHA-256 was `ec93a473fb998b3a5df524deca19b4acd386fccbaea840528e703fb79831d41a`. The rendered projection SHA-256 was `d694fc7af0d4fc15f1abc1206f1a9f78c3ea5644408338ed9604416c6a7c2123`.
+
+For each input a task-owned Chromium instance opened the projection on an ephemeral loopback port, with outbound requests blocked. REA attached only to that tab. Angle-bracket arguments stand for the generated local origins and task-local paths.
+
+```sh
+rea inspect-web-page <local-CDP-origin> <local-page-target-id> --allowed-origins <local-document-origin> --include-accessibility-text --observation-ms 100 --detail summary --evidence_output <local-evidence.json> --json --no-retain
+```
+
+| Publisher input | REA DOM nodes | REA accessibility nodes | Independent DOM check |
+| --- | ---: | ---: | --- |
+| Direct Help Center article projection | 204 | 247 | 5 headings, 4 links, 12 paragraphs, 17 list items |
+| Indexed announcement projection | 158 | 172 | 8 headings, 43 paragraphs |
+
+Both REA observations recorded zero script, resource and network-request entries. The Help Center accessibility headings distinguish account-based sharing, public viewing and sharing multiple decks. The announcement headings group search, motion, discovery, organization and mobile access. The node counts describe the projections. The [sanitized measurement record](evidence/release-tool-measurements.json) includes both evidence IDs, raw output hashes and capture windows.
+
+## Tools and actual commands
+
+REA came from the official [`morluto/rea`](https://github.com/morluto/rea) repository's `rea-agents@7.0.0` npm distribution. A task-local installation used `npm install --prefix <temporary-tools> --ignore-scripts --no-audit --no-fund rea-agents@7.0.0`. The machine's Node 24.18.1 failed the package's declared engine range; the actual analysis used an isolated official Node 24.22.1 executable. No global Node, npm configuration, agent registration, plugins or harness settings were changed.
+
+The `rea` commands below mean `<isolated-node> <temporary-tools>/node_modules/rea-agents/scripts/rea.mjs`. Evidence was directed to explicit local files and `--no-retain` avoided the tool's over-budget result cache.
+
+```sh
+rea --help
+rea analyze-javascript-application <Director/static> --semantic-analysis structure-only --max-heap-mb 256 --analysis-timeout-ms 20000 --detail summary --evidence_output <director-rea-evidence.json> --json --no-retain
+rea analyze-javascript-application <reference-model-directory> --semantic-analysis structure-only --max-heap-mb 256 --analysis-timeout-ms 20000 --detail summary --evidence_output <reference-rea-evidence.json> --json --no-retain
+```
+
+The earlier Director analysis returned the following statistics.
+
+```json
+{"parsed_javascript_files":5,"skipped_javascript_files":0,"parse_failures":0,"relevant_files":6,"text_bytes_read":51062,"visited_ast_nodes":7832,"findings":13}
+```
+
+Reference-model result: one JavaScript file, 803 bytes, 56 AST nodes, zero parse failures. Director graph evidence ID: `ev_18217f16faf0b9ecf99225c54e6271e7aeaad643ca6fae3cc7e3b8b0837a80de`. Reference-model evidence ID: `ev_c0d186830d451b223d4668fb1c88dffb6918a1a2fee46666b433f0888ed4dbf9`.
+
+Craft Anything came from the official [`storytold/craft-anything`](https://github.com/storytold/craft-anything) release `v0.6.1`, using its portable Windows x64 CLI. The archive's SHA-256 matched its release's `SHA256SUMS.txt`:
+
+```text
+bd370fbaa2b44dbc13581db5ffd2bf66924ed40e433c7902212aa17ca781de54
+```
+
+```sh
+craft-anything-cli --help
+craft-anything-cli --deep --project <temporary-project.cany> core-archive-show --path <Director/static> --limit 30 --max-depth 0 --max-entries 100 --max-total-bytes 3000000
+craft-anything-cli --deep --project <temporary-project.cany> js-app-map --input-path <Director/static> --max-files 30 --max-file-bytes 200000 --max-total-bytes 3000000 --max-nodes 10000 --limit 20
+```
+
+Craft's inventory counted eight regular files in nine entries and hashed 110,651 bytes without truncation. Its later application map returned six source modules, 79 functions, 137 nodes and 224 edges, with three endpoint records. Summary text counted two resolved endpoints; the remaining fetch target was dynamic. This distinction is visible in the retained JSON.
+
+One bounded probe was unsuitable: `core-feature-find <Director/static/studio.js> --query "Render local MP4"` returned `not_supported`, explaining that a script is not native machine code. We switched to the documented `js-app-map` tool; the failed probe is retained instead of being counted as a successful trace.
+
+## Director release snapshot
+
+The same bounded commands were rerun on Director's expanded public UI on December 2 UTC. REA parsed nine JavaScript files and reported 13,397 AST nodes, 21 findings and zero parse failures. Its graph remains partial. Craft's inventory hashed 185,677 bytes over 14 files. Its map reported 10 modules, 136 functions, 242 nodes and 396 edges. Its summary lists four endpoint observations while the detailed inventory contains five, including three expressions with a dynamic component and the literal Higgsfield help link. The [sanitized measurement record](evidence/release-tool-measurements.json) preserves the observations and hashes for the scanned assets.
+
+## What the artifacts establish
+
+Both tools recognized the application's shared `api(path)` request wrapper. REA represented its fetch target as unresolved `path`; Craft represented it as `{path}`. They also found the literal `/api/session` request. Consequently their endpoint totals do not inventory every application's dynamic API call. We confirmed this by reading `static/ui.js` and the explicit `api('/api/studio/...')` call sites. The correct follow-up is affected API/browser tests, not an inference that only two application endpoints exist.
+
+The full intermediate outputs remain available to explain the earlier measurements. The release run's hashes and measurements apply to that captured tree. REA's graph coverage and Craft's application coverage are partial, and structure-only analysis omits semantic execution. Director's runtime and authorization behavior are covered by separate browser and backend tests.
+
+## Workflow comparison
+
+| Published workflow | Director implementation assessed locally |
+| --- | --- |
+| Find visual references using descriptive search and craft filters | A local library searches supplied metadata and provides cinematography facets, including camera movement. This is bounded local matching rather than proof of the reference's semantic engine. |
+| Inspect and work with moving references | The owned-media path supports importing clips and trimming MP4/GIF output; its library detail view exposes the controls. No protected movie clips are supplied. |
+| Discover titles and save collections | Title browsing, favorites and selection operate over Director's own catalog. The starter collection is explicitly licensed open-film media. |
+| Organize and share reference decks | Persisted multi-board canvas supports shot order, spatial arrangement, notes, timing and JSON transfer. Optional static publishing makes a deliberately selected read-only snapshot and supports revocation. It requires an already configured host and carries the attribution for selected images. |
+| Take inspiration into production | Director adds an actual local motion-storyboard renderer and an official-Higgsfield-MCP host handoff, with live schema/quote/status support for an already authorized remote connection. No AI video generation was run. |
+| Use on mobile | Responsive browser access is a separate implementation concern; these static analysis runs do not verify native iOS/Android delivery. |
+
+The recorded workflows informed Director's sequence from discovery to inspection, collection and production. The local library, export manifests and share snapshots include source and ownership information.
+
+## Retained evidence and cleanup
+
+Four JSON files are explicitly labeled **sanitized public derivatives**, rather than byte-identical raw tool outputs. Their `public_derivative` record lists the replaced field paths and the SHA-256 of the untouched raw output. Absolute account/workspace paths were replaced with the repository-relative `static` resource or the `<reference-model>` alias. The source tool IDs, analyzed-asset hashes and other observations are unchanged; they describe the original tool run, not the bytes of the sanitized JSON. Untouched originals remain outside the public repository in the task-scoped `work/public-evidence-originals/` folder for local audit. No raw private paths or personal source content are required to use the public artifacts.
+
+The `docs/evidence/` files retain provenance and observations so this report can be checked without reinstalling tools.
+
+- `release-tool-measurements.json` records the latest Director scans and both publisher document runs. Full publisher article HTML, accessible text and temporary browser origin details remain under `work/tool-verification/reference-document/`.
+- `director-rea-evidence.json`: full bounded Director static-analysis evidence from the intermediate run.
+- `reference-rea-evidence.json`: separately parsed authored requirement model.
+- `public-reference-workflow.js`: the exact reference-model source.
+- `director-craft-evidence.json`: content-addressed inventory snapshot.
+- `director-craft-app-map.json`: module/endpoint graph and limitations.
+- `director-craft-feature.json`: the unsupported-probe result.
+
+Downloaded portable binaries, package dependencies, task-local Node and the Craft project remain scoped under `work/tool-verification/`. Automatic policy review rejected the earlier recursive cleanup with `blocked by policy`. The loopback helpers and Chromium processes used to inspect the documents were closed after their captures.

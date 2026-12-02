@@ -1,0 +1,71 @@
+"""Persist per-project conversations and reconcile durable subscription jobs on reconnect."""
+import sqlite3
+from pathlib import Path
+from contextlib import closing
+from threading import RLock
+
+
+class Conversations:
+    def __init__(self, directory, studio):
+        self.db = directory / "chat.sqlite3"
+        self.studio = studio
+        self.lock = RLock()
+        self.skill_root = Path(__file__).resolve().parents[1] / "skills"
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS turns (
+                seq INTEGER PRIMARY KEY, board TEXT NOT NULL, question TEXT NOT NULL,
+                job TEXT NOT NULL, answer TEXT, error TEXT, host TEXT NOT NULL
+            )""")
+            db.commit()
+
+    def skills(self):
+        return [p.parent.name for p in sorted(self.skill_root.glob("*/SKILL.md"))]
+
+    def thread(self, db, board):
+        turns = []
+        for seq, question, job, answer, error, host in db.execute(
+                "SELECT seq,question,job,answer,error,host FROM turns WHERE board=? ORDER BY seq", (board,)).fetchall():
+            if answer is None and error is None:
+                state = self.studio.handle("GET", "/api/studio/jobs/" + job, {})["job"]
+                if state["status"] == "completed":
+                    answer = str(state.get("result", {}).get("answer", ""))[:200000]
+                elif state["status"] in {"failed", "interrupted"}:
+                    error = state.get("error") or "Chat was interrupted."
+                if answer is not None or error:
+                    db.execute("UPDATE turns SET answer=?, error=? WHERE seq=?", (answer, error, seq))
+            turns.append(dict(question=question, job=job, answer=answer, error=error, host=host))
+        return turns
+
+    def handle(self, method, board, payload):
+        self.studio.handle("GET", "/api/studio/boards/" + board, {})
+        with self.lock, closing(sqlite3.connect(self.db)) as db, db:
+            turns = self.thread(db, board)
+            if method == "GET":
+                return {"turns": turns}
+            if method != "POST":
+                raise ValueError("Expected a conversation message.")
+            question = str(payload.get("question", "")).strip()
+            if not question or len(question) > 10000:
+                raise ValueError("Enter a question of up to 10,000 characters.")
+            if turns and turns[-1]["answer"] is None and turns[-1]["error"] is None:
+                raise ValueError("A response is on its way.")
+            messages = []
+            for turn in turns[-12:]:
+                if turn["answer"]:
+                    messages.extend([{"role": "user", "content": turn["question"][:3000]},
+                                     {"role": "assistant", "content": turn["answer"][:3000]}])
+            selected = payload.get("skill")
+            prompt = question
+            if selected:
+                if selected not in self.skills():
+                    raise ValueError("Choose a bundled production skill.")
+                guidance = (self.skill_root / selected / "SKILL.md").read_text(encoding="utf-8")
+                prompt = "Use this Director workflow for my request.\n\n" + guidance[:16000] + "\n\nMy request:\n" + question
+            messages.append({"role": "user", "content": prompt})
+            host = payload.get("host", "codex")
+            result = self.studio.handle("POST", "/api/studio/boards/" + board + "/chat",
+                                        {"messages": messages, "host": host, "confirm": payload.get("confirm")})
+            db.execute("INSERT INTO turns(board,question,job,host) VALUES (?,?,?,?)",
+                       (board, question, result["job"]["id"], host))
+            return {"turns": self.thread(db, board)}
+

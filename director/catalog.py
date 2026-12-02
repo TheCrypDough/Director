@@ -1,0 +1,650 @@
+"""Local, offline-first shot library and bounded, restart-safe public-source ingestion."""
+from __future__ import annotations
+
+import base64
+from contextlib import contextmanager
+import errno
+import hashlib
+import html
+import ipaddress
+import json
+import os
+import re
+import socket
+import sqlite3
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+SEED_DIR = Path(__file__).parent / "seeds"
+MAX_IMAGE = 16 * 1024 * 1024
+USER_AGENT = "Director/0.1 (+https://github.com/TheCrypDough/Director)"
+FIELDS = ("film", "year", "director", "cinematographer", "shot_size", "composition",
+          "lighting", "time_of_day", "interior_exterior", "location", "aspect_ratio", "genre", "camera_angle", "lens", "camera", "movement")
+LIST_FIELDS = ("tags", "colors")
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def clean(value, limit=4000):
+    return html.unescape(re.sub(r"<[^>]*>", "", str(value or "")))[:limit].strip()
+
+
+def image_extension(data):
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    raise ValueError("Use a PNG, JPEG, or WebP still image.")
+
+
+def https_address(url):
+    parts = urllib.parse.urlsplit(str(url))
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or parts.port not in (None, 443):
+        raise ValueError("Sources and remote images require a public HTTPS URL without credentials.")
+    try:
+        address = ipaddress.ip_address(parts.hostname)
+    except ValueError:
+        pass
+    else:
+        if not address.is_global:
+            raise ValueError("Private and local network source addresses are not supported.")
+    return parts
+
+
+def public_url(url):
+    """Feeds are public HTTPS only, including redirect destinations."""
+    parts = https_address(url)
+    addresses = socket.getaddrinfo(parts.hostname, 443, type=socket.SOCK_STREAM)
+    if not addresses or any(not ipaddress.ip_address(a[4][0]).is_global for a in addresses):
+        raise ValueError("Private and local network source addresses are not supported.")
+    return str(url)
+
+
+class PublicRedirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self, feed_host=None):
+        self.feed_host = feed_host
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if self.feed_host and urllib.parse.urlsplit(newurl).hostname != self.feed_host:
+            raise ValueError("Feed redirects must stay on the configured source host.")
+        public_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class SyncLease:
+    """A process-owned OS lock shared by app schedulers and one-shot CLI runs."""
+    def __init__(self, directory):
+        self.path = Path(directory) / "catalog-sync.lock"
+        self.stream = None
+
+    def acquire(self):
+        stream = os.fdopen(os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600), "r+b")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                # Windows permits locking a byte beyond the end of an empty file.
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            stream.close()
+            if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                raise
+            return False
+        self.stream = stream
+        return True
+
+    def release(self):
+        if self.stream is not None:
+            stream, self.stream = self.stream, None
+            try:
+                stream.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+            finally:
+                stream.close()
+
+
+class SourceChanged(Exception):
+    """An owner changed this source while its current request was in flight."""
+
+
+class Catalog:
+    def __init__(self, data_dir: Path):
+        self.data_dir = Path(data_dir)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.media_dir = self.data_dir / "media"
+        self.media_dir.mkdir(exist_ok=True)
+        self.db_path = self.data_dir / "catalog.sqlite3"
+        self._lock = threading.RLock()
+        self._sync_lock = threading.Lock()
+        self._sync_lease = SyncLease(self.data_dir)
+        self._stop = threading.Event()
+        self._thread = None
+        with self._db() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS shots (id TEXT PRIMARY KEY, digest TEXT UNIQUE,
+                    origin TEXT UNIQUE, payload TEXT NOT NULL, media TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS shot_origins (origin TEXT PRIMARY KEY, shot TEXT NOT NULL);
+            """)
+            for sid, category in (("commons-screenshots", "Film screenshots"), ("commons-stills", "Film stills")):
+                source = dict(id=sid, name="Wikimedia Commons · " + category, kind="commons",
+                              category=category, enabled=True, interval_hours=6, cursor={},
+                              next_run=0, failures=0, status="Ready", imported=0)
+                db.execute("INSERT OR IGNORE INTO sources VALUES (?,?)", (sid, json.dumps(source)))
+        seed_manifest = SEED_DIR / "shots.json"
+        if seed_manifest.exists():
+            for shot in json.loads(seed_manifest.read_text(encoding="utf-8")):
+                filename = shot.get("seed_file", "")
+                path = SEED_DIR / Path(filename).name
+                if path.is_file():
+                    self._store(shot, path.read_bytes(), seed_path=path.name)
+
+    @contextmanager
+    def _db(self):
+        db = sqlite3.connect(self.db_path, timeout=20)
+        db.execute("PRAGMA busy_timeout=20000")
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def _store(self, payload, data, seed_path=None, source=None):
+        if not isinstance(payload, dict):
+            raise ValueError("A shot must be a JSON object.")
+        if len(data) > MAX_IMAGE:
+            raise ValueError("Images must be 16 MB or smaller.")
+        extension = image_extension(data)
+        digest = hashlib.sha256(data).hexdigest()
+        origin = str(payload.get("origin") or payload.get("image_url") or "")[:2000] or None
+        with self._lock, self._db() as db:
+            # Serialize lookup + insert across Catalog instances/processes too.
+            db.execute("BEGIN IMMEDIATE")
+            current = self._source_current(db, source) if source else None
+            existing = db.execute("""
+                SELECT payload FROM shots WHERE id=COALESCE(
+                    (SELECT id FROM shots WHERE origin=?),
+                    (SELECT shot FROM shot_origins WHERE origin=?),
+                    (SELECT id FROM shots WHERE digest=?))
+            """, (origin, origin, digest)).fetchone()
+            if existing:
+                shot = json.loads(existing[0])
+                if origin:
+                    db.execute('INSERT OR IGNORE INTO shot_origins VALUES (?,?)', (origin, shot['id']))
+                return shot, False
+            sid = "shot-" + digest[:20]
+            shot = {key: clean(payload.get(key), 300) for key in FIELDS}
+            for key in LIST_FIELDS:
+                values = payload.get(key, [])
+                if isinstance(values, str):
+                    values = values.split(",")
+                shot[key] = list(dict.fromkeys(clean(x, 80) for x in values if clean(x, 80)))[:40]
+            shot.update(id=sid, title=clean(payload.get("title"), 300) or "Untitled still",
+                        description=clean(payload.get("description")),
+                        source_name=clean(payload.get("source_name"), 300) or "Personal import",
+                        source_url=clean(payload.get("source_url"), 2000),
+                        license=clean(payload.get("license"), 300) or "Personal reference — rights retained by owner",
+                        license_url=clean(payload.get("license_url"), 2000),
+                        attribution=clean(payload.get("attribution"), 2000),
+                        added_at=now(), thumbnail_url="/media/" + sid,
+                        image_url="/media/" + sid, metadata_origin=clean(payload.get("metadata_origin"), 300) or "User supplied",
+                        provenance_kind="licensed_source" if seed_path or source else "personal_import")
+            shot["original_provenance"] = {key: shot[key] for key in ("source_name", "source_url", "license", "license_url", "attribution", "metadata_origin")}
+            media = "seed:" + seed_path if seed_path else sid + extension
+            if not seed_path:
+                # This filename is content-derived; no user supplied path reaches disk.
+                (self.media_dir / media).write_bytes(data)
+            db.execute("INSERT INTO shots VALUES (?,?,?,?,?)", (sid, digest, origin, json.dumps(shot), media))
+            if origin:
+                db.execute('INSERT OR IGNORE INTO shot_origins VALUES (?,?)', (origin, sid))
+            if current is not None:
+                current["imported"] = current.get("imported", 0) + 1
+                self._write_source(db, current)
+            return shot, True
+
+    def import_shot(self, payload: dict):
+        encoded = payload.get("image_base64") or payload.get("data_url") or ""
+        if not isinstance(encoded, str) or len(encoded) > (MAX_IMAGE * 4 // 3 + 4096):
+            raise ValueError("Provide an image_base64 or data_url image, up to 16 MB.")
+        if encoded.startswith("data:"):
+            encoded = encoded.split(",", 1)[-1]
+        try:
+            data = base64.b64decode(encoded, validate=True)
+        except (ValueError, TypeError) as exc:
+            raise ValueError("The image data is not valid base64.") from exc
+        shot, _ = self._store(payload, data)
+        return shot
+
+    def get(self, sid):
+        with self._db() as db:
+            row = db.execute("SELECT payload FROM shots WHERE id=?", (sid,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def count(self):
+        with self._db() as db:
+            return db.execute('SELECT COUNT(*) FROM shots').fetchone()[0]
+
+    def update_shot(self, sid, payload):
+        """Edit local descriptive metadata without rewriting provider provenance/media."""
+        if not isinstance(payload, dict):
+            raise ValueError("Shot metadata must be an object.")
+        rights_fields = ("source_name", "source_url", "license", "license_url", "attribution", "metadata_origin")
+        with self._lock, self._db() as db:
+            row = db.execute("SELECT payload,origin FROM shots WHERE id=?", (sid,)).fetchone()
+            if row is None:
+                raise KeyError("Shot not found.")
+            shot = json.loads(row[0])
+            # Older saved libraries predate provenance_kind. A retained source
+            # identity makes those rows conservatively immutable as well.
+            sourced = shot.get("provenance_kind") == "licensed_source" or ("provenance_kind" not in shot and bool(row[1]))
+            immutable = ("id", "image_url", "thumbnail_url", "added_at", "provenance_kind", "original_provenance")
+            for key in immutable + (rights_fields if sourced else ()):
+                if key in payload and payload[key] != shot.get(key):
+                    raise ValueError("Original source licensing, credit, provenance and image identity are read-only.")
+            for key in FIELDS + ("title", "description") + (() if sourced else rights_fields):
+                if key in payload:
+                    shot[key] = clean(payload[key], 4000 if key == "description" else 2000 if key in rights_fields else 300)
+            for key in LIST_FIELDS:
+                if key in payload:
+                    values = payload[key]
+                    if isinstance(values, str):
+                        values = values.split(",")
+                    if not isinstance(values, list):
+                        raise ValueError(key + " must be an array or comma-separated text.")
+                    shot[key] = list(dict.fromkeys(clean(v, 80) for v in values if clean(v, 80)))[:40]
+            if not shot.get("title"):
+                shot["title"] = "Untitled still"
+            shot.setdefault("original_provenance", {key: shot.get(key, "") for key in rights_fields})
+            shot.setdefault("provenance_kind", "licensed_source" if sourced else "personal_import")
+            shot["metadata_edited_at"] = now()
+            db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), sid))
+            return shot
+
+    def media_path(self, sid):
+        with self._db() as db:
+            row = db.execute("SELECT media FROM shots WHERE id=?", (sid,)).fetchone()
+        if not row:
+            return None
+        name = row[0]
+        path = SEED_DIR / name[5:] if name.startswith("seed:") else self.media_dir / name
+        return path if path.is_file() else None
+
+    def search(self, params: dict):
+        with self._db() as db:
+            all_shots = [json.loads(row[0]) for row in db.execute("SELECT payload FROM shots ORDER BY rowid DESC")]
+        q = str(params.get("q", "")).casefold().strip()
+        stopwords = set("a an the and of with in on at to for from by is are some looking find me show shots shot still stills scene scenes cinematic film films frame frames image images".split())
+        synonym_groups = (
+            {"warm", "amber", "gold", "golden", "orange"},
+            {"cool", "cold", "blue", "teal", "cyan"},
+            {"city", "urban"}, {"gray", "grey"},
+            {"closeup", "close-up", "close"},
+            {"outdoor", "outside", "exterior"}, {"indoor", "inside", "interior"},
+            {"lit", "light", "lighting", "illuminated"},
+            {"silhouette", "silhouetted"}, {"dark", "shadow", "shadowy"},
+        )
+        def stem(token):
+            if len(token) > 4 and token.endswith("ies"):
+                return token[:-3] + "y"
+            if len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
+                return token[:-1]
+            return token
+        def tokens(value):
+            return [stem(t) for t in re.findall(r"[\w]+", str(value).casefold())]
+        query_tokens = [t for t in tokens(q) if t not in stopwords]
+        def variants(token):
+            result = {token}
+            for group in synonym_groups:
+                if token in group:
+                    result |= group
+            return result
+        query_variants = [variants(t) for t in query_tokens]
+        selected_ids = None
+        if "ids" in params:
+            selected_ids = set(str(params["ids"]).split(","))
+        def relevance(shot):
+            # Search only visible cinematic metadata. IDs, URL plumbing, rights text,
+            # timestamps and base64 data never create accidental search matches.
+            sections = [(shot.get("title", ""), 5), (shot.get("description", ""), 2)]
+            sections += [(shot.get(key, ""), 3) for key in FIELDS]
+            sections += [(" ".join(shot.get(key, [])), 4) for key in LIST_FIELDS]
+            weighted = [(set(tokens(text)), weight) for text, weight in sections]
+            total = 0
+            for options in query_variants:
+                best = max((weight for words, weight in weighted if words & options), default=0)
+                if not best:
+                    return -1
+                total += best
+            if q and q in shot.get("title", "").casefold():
+                total += 8
+            return total
+        def matches(shot):
+            if selected_ids is not None and shot["id"] not in selected_ids:
+                return False
+            if query_variants and relevance(shot) < 0:
+                return False
+            for field in FIELDS + ("source_name",):
+                value = str(params.get(field, "")).strip().casefold()
+                if value and value != str(shot.get(field, "")).casefold():
+                    return False
+            for param, field in (("tag", "tags"), ("color", "colors")):
+                value = str(params.get(param, "")).casefold()
+                if value and value not in [x.casefold() for x in shot.get(field, [])]:
+                    return False
+            return True
+        results = [shot for shot in all_shots if matches(shot)]
+        sort = params.get("sort", "relevance" if query_variants else "newest")
+        if sort == "relevance":
+            results.sort(key=relevance, reverse=True)
+        elif sort in ("title", "film", "year"):
+            results.sort(key=lambda x: str(x.get(sort, "")).casefold())
+        facets = {}
+        for field in FIELDS + LIST_FIELDS + ("source_name",):
+            values = {}
+            for shot in all_shots:
+                for value in shot.get(field, []) if field in LIST_FIELDS else [shot.get(field)]:
+                    if value:
+                        values[str(value)] = values.get(str(value), 0) + 1
+            facets[field] = [{"value": v, "count": values[v]} for v in sorted(values, key=str.casefold)]
+        try:
+            page = max(1, int(params.get("page", 1)))
+            page_size = max(1, min(100, int(params.get("page_size", params.get("limit", 36)))))
+        except (ValueError, TypeError):
+            raise ValueError("Page and page_size must be numbers.")
+        offset = (page - 1) * page_size
+        return dict(shots=results[offset:offset + page_size], total=len(results), library_total=len(all_shots),
+                    page=page, page_size=page_size, pages=(len(results) + page_size - 1) // page_size, facets=facets)
+
+    def _sources(self):
+        with self._db() as db:
+            return [json.loads(row[0]) for row in db.execute("SELECT payload FROM sources ORDER BY id")]
+
+    def source_status(self):
+        probe = SyncLease(self.data_dir)
+        syncing = self._sync_lock.locked() or not probe.acquire()
+        probe.release()
+        return {"sources": self._sources(), "scheduler_running": bool(self._thread and self._thread.is_alive()),
+                "syncing": syncing, "privacy": "Only public source requests leave this computer. Personal stills stay local."}
+
+    @staticmethod
+    def _write_source(db, source):
+        db.execute("INSERT OR REPLACE INTO sources VALUES (?,?)", (source["id"], json.dumps(source)))
+
+    def configure_sources(self, payload):
+        if not isinstance(payload, dict) or not isinstance(payload.get("sources"), list):
+            raise ValueError("Provide a sources array.")
+        # One transaction prevents concurrent owners/CLI writers from restoring
+        # stale settings or losing another source's progress between read/write.
+        with self._lock, self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = {sid: json.loads(raw) for sid, raw in db.execute("SELECT id,payload FROM sources")}
+            for entry in payload["sources"]:
+                if not isinstance(entry, dict):
+                    raise ValueError("Every source must be an object.")
+                sid = clean(entry.get("id"), 100) or "feed-" + hashlib.sha256(str(entry.get("url", "")).encode()).hexdigest()[:12]
+                old = existing.get(sid, {})
+                kind = entry.get("kind", old.get("kind", "json"))
+                if kind not in ("json", "commons"):
+                    raise ValueError("Source kind must be json or commons.")
+                url = str(entry.get("url", old.get("url", ""))).strip()
+                if kind == "json":
+                    https_address(url)
+                hours = max(1 / 60, min(168, float(entry.get("interval_hours", old.get("interval_hours", 6)))))
+                settings = dict(id=sid, kind=kind, url=url, name=clean(entry.get("name", old.get("name", "Custom JSON feed")), 200),
+                                enabled=bool(entry.get("enabled", old.get("enabled", True))), interval_hours=hours,
+                                category=clean(entry.get("category", old.get("category", "Film screenshots")), 200))
+                if all(old.get(key, "" if key == "url" else None) == value for key, value in settings.items()):
+                    continue
+                source = dict(old, **settings, config_revision=old.get("config_revision", 0) + 1)
+                identity_changed = (not old or kind != old["kind"] or
+                                    (kind == "json" and url != old.get("url", "")) or
+                                    (kind == "commons" and source["category"] != old.get("category")))
+                if identity_changed:
+                    for key in ("last_success", "last_head_success", "last_error", "last_attempt"):
+                        source.pop(key, None)
+                    source.update(cursor={}, fresh_cursors=[], initialized=False, failures=0, next_run=0, status="Ready", imported=0)
+                elif not source.get("failures"):
+                    if source["enabled"] and not old["enabled"]:
+                        source["next_run"] = 0
+                    elif hours != old["interval_hours"] and source.get("last_success"):
+                        source["next_run"] = datetime.fromisoformat(source["last_success"]).timestamp() + hours * 3600
+                self._write_source(db, source)
+                existing[sid] = source
+        return self.source_status()
+
+    @staticmethod
+    def _source_current(db, source):
+        row = db.execute("SELECT payload FROM sources WHERE id=?", (source["id"],)).fetchone()
+        current = json.loads(row[0]) if row else {}
+        if not current.get("enabled") or current.get("config_revision", 0) != source.get("config_revision", 0):
+            raise SourceChanged()
+        return current
+
+    def _save_progress(self, source, **changes):
+        """Merge a checkpoint into the current settings for this refresh."""
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = self._source_current(db, source)
+            current.update(changes)
+            self._write_source(db, current)
+
+    def _known_origin(self, row):
+        origin = str(row.get("origin") or row.get("image_url") or row.get("thumbnail_url") or "")[:2000]
+        with self._db() as db:
+            return db.execute("SELECT 1 FROM shots WHERE origin=? UNION SELECT 1 FROM shot_origins WHERE origin=? LIMIT 1", (origin, origin)).fetchone() is not None
+
+    def _read_page(self, source, cursor):
+        with self._db() as db:
+            self._source_current(db, source)
+        request = dict(source, cursor=cursor)
+        rows, following = self._commons_page(request) if source["kind"] == "commons" else self._feed_page(request)
+        if any(not isinstance(row, dict) for row in rows):
+            raise ValueError("Feed shot must be an object.")
+        known_page = bool(rows) and all(self._known_origin(row) for row in rows)
+        return rows, following, known_page
+
+    def _consume_page(self, source, rows, stats):
+        for row in rows:
+            image_url = row.get("image_url") or row.get("thumbnail_url")
+            if not image_url or any(not clean(row.get(key)) for key in ("license", "attribution", "source_url")):
+                raise ValueError("Feed shots require image_url, source_url, license and attribution.")
+            if self._known_origin(row):
+                continue
+            with self._db() as db:
+                self._source_current(db, source)
+            image, _ = self._fetch(image_url)
+            _, created = self._store(dict(row, origin=row.get("origin") or image_url,
+                                          source_name=row.get("source_name") or source["name"]),
+                                     image, source=source)
+            stats["imported"] += int(created)
+
+    def _refresh_source(self, source, stats):
+        """Check the current head before moving through saved continuations."""
+        backfill = source.get("cursor") or {}
+        was_initialized = source.get("initialized", bool(backfill or source.get("last_success")))
+        pending = list(source.get("fresh_cursors") or [])
+        rows, head_next, head_known = self._read_page(source, {})
+        # Record a new range before importing any of its head rows. After a
+        # crash or partial failure, those rows no longer identify a new range.
+        if was_initialized and backfill and head_next and not head_known and head_next != backfill and head_next not in pending:
+            pending.append(head_next)
+            self._save_progress(source, fresh_cursors=pending)
+        self._consume_page(source, rows, stats)
+        stats["pages"] += 1
+        head_checkpoint = dict(last_head_success=now(), initialized=True)
+        if not backfill:
+            head_checkpoint["cursor"] = head_next
+        self._save_progress(source, **head_checkpoint)
+        if not was_initialized:
+            return
+        if pending:
+            fresh = pending[0]
+            rows, following, known = self._read_page(source, fresh)
+            self._consume_page(source, rows, stats)
+            stats["pages"] += 1
+            if known or not following or following == fresh or following in pending:
+                pending.pop(0)
+            else:
+                pending[0] = following
+            checkpoint = dict(fresh_cursors=pending)
+            if backfill == fresh:
+                checkpoint["cursor"] = following
+                backfill = {}
+            self._save_progress(source, **checkpoint)
+        if backfill:
+            rows, following, _ = self._read_page(source, backfill)
+            self._consume_page(source, rows, stats)
+            stats["pages"] += 1
+            self._save_progress(source, cursor=following if following != backfill else {})
+
+    def _fetch(self, url, max_bytes=MAX_IMAGE, *, feed_page=False):
+        url = public_url(url)
+        feed_host = urllib.parse.urlsplit(url).hostname if feed_page else None
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.build_opener(PublicRedirect(feed_host)).open(request, timeout=12) as response:
+            data = response.read(max_bytes + 1)
+            if len(data) > max_bytes:
+                raise ValueError("Source response exceeds size limit.")
+            return data, dict(response.headers)
+
+    def _json(self, url):
+        data, _ = self._fetch(url, 2 * 1024 * 1024, feed_page=True)
+        return json.loads(data)
+
+    def _commons_page(self, source):
+        query = dict(action="query", format="json", generator="categorymembers",
+                     gcmtitle="Category:" + source["category"], gcmnamespace=6, gcmlimit=6,
+                     gcmsort="timestamp", gcmdir="older", prop="imageinfo", iiprop="url|extmetadata|mime", iiurlwidth=960)
+        query.update(source.get("cursor") or {})
+        data = self._json("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(query))
+        if "error" in data:
+            raise ValueError("Commons API: " + clean(data["error"].get("info")))
+        rows = []
+        for page in data.get("query", {}).get("pages", {}).values():
+            info = (page.get("imageinfo") or [{}])[0]
+            meta = info.get("extmetadata", {})
+            def val(key):
+                return clean(meta.get(key, {}).get("value", ""))
+            license_name = val("LicenseShortName")
+            # Require affirmative reusable rights; never infer reuse from mere hosting.
+            if not re.fullmatch(r"(?:CC BY(?:-SA)? [1-4]\.0|CC0(?: 1\.0)?|Public domain)", license_name, re.I):
+                continue
+            if info.get("mime") not in ("image/jpeg", "image/png", "image/webp"):
+                continue
+            image_url = info.get("thumburl") or info.get("url")
+            source_url = info.get("descriptionurl", "")
+            license_url = val("LicenseUrl")
+            artist, credit = val("Artist"), val("Credit")
+            if not image_url or not source_url or (license_name.upper().startswith("CC BY") and (not artist or not license_url)):
+                continue
+            attribution = " · ".join(dict.fromkeys(filter(None, (artist, credit)))) or "Wikimedia Commons file record"
+            rows.append(dict(title=page["title"].removeprefix("File:"), film="Uncatalogued film",
+                             description=val("ImageDescription"), image_url=image_url,
+                             origin="commons:" + str(page["pageid"]), source_name="Wikimedia Commons",
+                             source_url=source_url, license=license_name,
+                             license_url=license_url, attribution=attribution,
+                             metadata_origin="Wikimedia file metadata; cinematic tags unreviewed", tags=["Community archive"]))
+        return rows, data.get("continue", {})
+
+    def _feed_page(self, source):
+        url = (source.get("cursor") or {}).get("next") or source["url"]
+        document = self._json(url)
+        if isinstance(document, list):
+            if len(document) > 100:
+                raise ValueError("A feed page may contain at most 100 shots; use next for pagination.")
+            return document, {}
+        if not isinstance(document, dict) or not isinstance(document.get("shots"), list):
+            raise ValueError("JSON feed must contain a shots array.")
+        rows = document["shots"]
+        if len(rows) > 100:
+            raise ValueError("A feed page may contain at most 100 shots; use next for pagination.")
+        next_url = urllib.parse.urljoin(url, str(document.get("next") or "")) if document.get("next") else None
+        if next_url:
+            if https_address(next_url).hostname != urllib.parse.urlsplit(source["url"]).hostname:
+                raise ValueError("Feed pagination must stay on the configured source host.")
+        return rows, {"next": next_url} if next_url else {}
+
+    def sync(self, *, due_only=False):
+        if not self._sync_lock.acquire(blocking=False):
+            return {"status": "already_running", "imported": 0, "sources": []}
+        try:
+            if not self._sync_lease.acquire():
+                return {"status": "already_running", "imported": 0, "sources": []}
+            result = {"status": "complete", "imported": 0, "sources": []}
+            for source in self._sources():
+                if not source.get("enabled") or (due_only and source.get("next_run", 0) > time.time()):
+                    continue
+                # Respect backoff even for manually requested runs.
+                if source.get("failures", 0) and source.get("next_run", 0) > time.time():
+                    result["sources"].append({"id": source["id"], "status": "backoff", "next_run": source["next_run"]})
+                    continue
+                stats = {"imported": 0, "pages": 0}
+                try:
+                    try:
+                        self._refresh_source(source, stats)
+                        progress = dict(failures=0, status="Up to date", last_success=now(), last_error="",
+                                        next_run=time.time() + source["interval_hours"] * 3600)
+                    except SourceChanged:
+                        raise
+                    except Exception as exc:
+                        failures = source.get("failures", 0) + 1
+                        delay = min(21600, 60 * 2 ** min(failures - 1, 9))
+                        if isinstance(exc, urllib.error.HTTPError) and exc.code in (429, 503):
+                            retry_after = (exc.headers or {}).get("Retry-After", "")
+                            try:
+                                seconds = int(retry_after)
+                            except ValueError:
+                                try:
+                                    seconds = parsedate_to_datetime(retry_after).timestamp() - time.time()
+                                except (ValueError, TypeError, OverflowError):
+                                    seconds = 0
+                            delay = max(delay, min(86400, seconds))
+                        progress = dict(failures=failures, status="Retry scheduled", last_error=clean(str(exc), 500),
+                                        next_run=time.time() + delay)
+                        result["status"] = "partial"
+                    self._save_progress(source, last_attempt=now(), **progress)
+                except SourceChanged:
+                    progress = dict(status="Configuration changed", last_error="", next_run=0)
+                    result["status"] = "partial"
+                result["imported"] += stats["imported"]
+                result["sources"].append(dict(id=source["id"], status=progress["status"], **stats,
+                                              error=progress["last_error"], next_run=progress["next_run"]))
+            return result
+        finally:
+            try:
+                self._sync_lease.release()
+            finally:
+                self._sync_lock.release()
+
+    def start_scheduler(self):
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                return
+            self._stop.clear()
+            def worker():
+                while not self._stop.wait(15):
+                    self.sync(due_only=True)
+            self._thread = threading.Thread(target=worker, name="director-source-refresh", daemon=True)
+            self._thread.start()
+
+    def stop_scheduler(self):
+        self._stop.set()
+        if self._thread and self._thread is not threading.current_thread():
+            self._thread.join(timeout=1)

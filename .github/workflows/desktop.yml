@@ -1,0 +1,78 @@
+name: Test and build desktop apps
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-24.04]
+        python: ['3.11', '3.13']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install FFmpeg and Linux Tk libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-tk
+      - name: Install FFmpeg on macOS
+        if: runner.os == 'macOS'
+        run: brew list ffmpeg >/dev/null 2>&1 || brew install ffmpeg
+      - name: Install FFmpeg on Windows
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg --no-progress -y
+      - name: Check the real renderer
+        run: ffmpeg -version
+      - name: Run all tests including actual movie renders
+        env:
+          DIRECTOR_REQUIRE_FFMPEG: '1'
+        run: python -m unittest discover -s tests -v
+      - name: Test source resource layout
+        run: python desktop_launcher.py --self-test-output source-smoke.json
+      - name: Test the browser workspace with isolated data
+        if: runner.os == 'Linux' && matrix.python == '3.11'
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/director-tests" --no-audit --no-fund --ignore-scripts playwright-core@1.65.1
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/director-tests/node_modules/playwright-core"
+          export BROWSER_EXECUTABLE="$(command -v google-chrome)"
+          node tests/browser_smoke.cjs
+      - name: Install the build dependency
+        if: matrix.python == '3.11'
+        run: python -m pip install -r requirements-build.txt
+      - name: Build a native app with bundled Python and public resources
+        if: matrix.python == '3.11'
+        run: python -m PyInstaller --noconfirm Director.spec
+      - name: Check the frozen application
+        if: matrix.python == '3.11'
+        run: python tools/check_bundle.py --dist dist --output frozen-smoke.json
+      - name: Make a downloadable archive and checksum
+        if: matrix.python == '3.11'
+        run: python tools/package_desktop.py --dist dist
+      - uses: actions/upload-artifact@v4
+        if: matrix.python == '3.11'
+        with:
+          name: Director-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            dist/Director-*.zip
+            dist/Director-*.tar.gz
+            dist/Director-*.sha256
+            frozen-smoke.json
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,210 @@
+[
+  {
+    "id": "scene-beat-blocking",
+    "name": "director-scene-beat-blocking",
+    "title": "Scene Beat Blocking",
+    "topic": "direction",
+    "description": "Use when asked to plan dramatic blocking from a scene beat.",
+    "deliverable": "A beat-by-beat blocking plan with character positions, eyelines, camera motivation and continuity constraints."
+  },
+  {
+    "id": "establishing-shot",
+    "name": "director-establishing-shot",
+    "title": "Establishing Shot",
+    "topic": "cinematography",
+    "description": "Use when asked to design an establishing shot that communicates geography and dramatic scale.",
+    "deliverable": "One establishing-shot specification with a geography sketch, reveal order, movement and cut connection."
+  },
+  {
+    "id": "dialogue-coverage",
+    "name": "director-dialogue-coverage",
+    "title": "Dialogue Coverage",
+    "topic": "cinematography",
+    "description": "Use when asked to plan dialogue coverage that preserves performance and eyelines.",
+    "deliverable": "A coverage list with framing, eyeline, beat covered, reaction needs and matching constraints."
+  },
+  {
+    "id": "action-geography",
+    "name": "director-action-geography",
+    "title": "Action Geography",
+    "topic": "cinematography",
+    "description": "Use when asked to plan action coverage with readable movement and cause and effect.",
+    "deliverable": "An action beat map and coverage sequence with screen direction, landmarks and clarity checks."
+  },
+  {
+    "id": "lens-focus-plan",
+    "name": "director-lens-focus-plan",
+    "title": "Lens Focus Plan",
+    "topic": "cinematography",
+    "description": "Use when asked to choose perspective and focus for a specific shot.",
+    "deliverable": "A lens and focus note with distance assumptions, framing, background relationship and focus behavior."
+  },
+  {
+    "id": "motivated-lighting",
+    "name": "director-motivated-lighting",
+    "title": "Motivated Lighting",
+    "topic": "lighting",
+    "description": "Use when asked to plan motivated lighting for a cinematic shot.",
+    "deliverable": "A lighting plan with source motivation, direction, quality, exposure priority and continuity checks."
+  },
+  {
+    "id": "palette-continuity",
+    "name": "director-palette-continuity",
+    "title": "Palette Continuity",
+    "topic": "lighting",
+    "description": "Use when asked to build and check a sequence color palette.",
+    "deliverable": "A palette continuity sheet with locked anchors, intentional changes and frame comparison checks."
+  },
+  {
+    "id": "still-prompt-packet",
+    "name": "director-still-prompt-packet",
+    "title": "Still Prompt Packet",
+    "topic": "prompts",
+    "description": "Use when asked to write a concrete image-generation prompt from an approved shot plan.",
+    "deliverable": "A positive image prompt, settings checklist, reference requirements and visual acceptance criteria."
+  },
+  {
+    "id": "motion-prompt-packet",
+    "name": "director-motion-prompt-packet",
+    "title": "Motion Prompt Packet",
+    "topic": "prompts",
+    "description": "Use when asked to write a video motion prompt with coherent temporal action.",
+    "deliverable": "A motion prompt with start state, action progression, camera move, end state and temporal checks."
+  },
+  {
+    "id": "negative-prompt-review",
+    "name": "director-negative-prompt-review",
+    "title": "Negative Prompt Review",
+    "topic": "prompts",
+    "description": "Use when asked to target observed generation defects without relying on magic exclusion lists.",
+    "deliverable": "A defect diagnosis, revised positive prompt, bounded exclusions and comparison criteria."
+  },
+  {
+    "id": "token-experiment",
+    "name": "director-token-experiment",
+    "title": "Token Experiment",
+    "topic": "tools",
+    "description": "Use when asked to test a claimed prompt token or archive phrase with a controlled comparison.",
+    "deliverable": "A bounded A/B prompt experiment with baseline, variant, settings, sample count and observed outcome."
+  },
+  {
+    "id": "character-continuity",
+    "name": "director-character-continuity",
+    "title": "Character Continuity",
+    "topic": "continuity",
+    "description": "Use when asked to build a usable character continuity specification.",
+    "deliverable": "A character continuity card, reference requirements and shot-level acceptance checklist."
+  },
+  {
+    "id": "location-continuity",
+    "name": "director-location-continuity",
+    "title": "Location Continuity",
+    "topic": "continuity",
+    "description": "Use when asked to build a location reference bible for a scene sequence.",
+    "deliverable": "A location bible with layout, reference views, locked anchors and allowed variations."
+  },
+  {
+    "id": "continuity-audit",
+    "name": "director-continuity-audit",
+    "title": "Continuity Audit",
+    "topic": "continuity",
+    "description": "Use when asked to audit adjacent shots for character, world and edit continuity.",
+    "deliverable": "A continuity issue list with shot IDs, evidence, severity, intended behavior and correction."
+  },
+  {
+    "id": "storyboard-shotlist",
+    "name": "director-storyboard-shotlist",
+    "title": "Storyboard Shotlist",
+    "topic": "production",
+    "description": "Use when asked to turn scene beats into an economical storyboard and shot list.",
+    "deliverable": "An ordered storyboard brief and shot list with purpose, continuity anchors and timing."
+  },
+  {
+    "id": "production-handoff",
+    "name": "director-production-handoff",
+    "title": "Production Handoff",
+    "topic": "production",
+    "description": "Use when asked to prepare a production handoff from approved planning decisions.",
+    "deliverable": "A source-linked production handoff with ready inputs, expected outputs, review checks and open dependencies."
+  },
+  {
+    "id": "dialogue-sync-review",
+    "name": "director-dialogue-sync-review",
+    "title": "Dialogue Sync Review",
+    "topic": "sound",
+    "description": "Use when asked to plan or review dialogue and lip synchronization.",
+    "deliverable": "A dialogue timing and sync review with exact problem locations and correction priorities."
+  },
+  {
+    "id": "soundscape-layers",
+    "name": "director-soundscape-layers",
+    "title": "Soundscape Layers",
+    "topic": "sound",
+    "description": "Use when asked to design a scene soundscape with readable acoustic perspective.",
+    "deliverable": "A sound cue sheet with layers, timing, perspective, narrative purpose and mix priorities."
+  },
+  {
+    "id": "leitmotif-development",
+    "name": "director-leitmotif-development",
+    "title": "Leitmotif Development",
+    "topic": "score",
+    "description": "Use when asked to design and vary a musical motif across story beats.",
+    "deliverable": "A motif specification and transformation map with cue contexts and listening checks."
+  },
+  {
+    "id": "score-spotting",
+    "name": "director-score-spotting",
+    "title": "Score Spotting",
+    "topic": "score",
+    "description": "Use when asked to spot music entrances and exits against an edit.",
+    "deliverable": "A spotting sheet with time ranges, dramatic purpose, cue development and mix constraints."
+  },
+  {
+    "id": "vfx-shot-plan",
+    "name": "director-vfx-shot-plan",
+    "title": "Vfx Shot Plan",
+    "topic": "vfx",
+    "description": "Use when asked to plan practical, digital or hybrid execution for a visual effect shot.",
+    "deliverable": "A VFX breakdown with execution choice, required inputs, integration plan and review criteria."
+  },
+  {
+    "id": "compositing-review",
+    "name": "director-compositing-review",
+    "title": "Compositing Review",
+    "topic": "vfx",
+    "description": "Use when asked to review a composite for believable integration.",
+    "deliverable": "A composite review with specific evidence, likely causes and prioritized fixes."
+  },
+  {
+    "id": "edit-rhythm",
+    "name": "director-edit-rhythm",
+    "title": "Edit Rhythm",
+    "topic": "finishing",
+    "description": "Use when asked to review an edit for dramatic rhythm and readable transitions.",
+    "deliverable": "An edit decision note with cut locations, intended audience response and bounded alternatives."
+  },
+  {
+    "id": "color-match-review",
+    "name": "director-color-match-review",
+    "title": "Color Match Review",
+    "topic": "finishing",
+    "description": "Use when asked to plan or review color matching across a sequence.",
+    "deliverable": "A shot-match checklist with anchor frame, correction priorities and export inspection notes."
+  },
+  {
+    "id": "delivery-quality-check",
+    "name": "director-delivery-quality-check",
+    "title": "Delivery Quality Check",
+    "topic": "finishing",
+    "description": "Use when asked to check a finished film export against its delivery specification.",
+    "deliverable": "A delivery QC record with file identity, measured properties, observed defects and pass/fail criteria."
+  },
+  {
+    "id": "platform-capability-check",
+    "name": "director-platform-capability-check",
+    "title": "Platform Capability Check",
+    "topic": "tools",
+    "description": "Use when asked to verify an AI media platform capability before a production decision.",
+    "deliverable": "A dated capability note with primary sources, task-specific settings, limits and remaining unknowns."
+  }
+]

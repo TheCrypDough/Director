@@ -1,0 +1,396 @@
+import {mountSharing} from "./sharing.js";
+import {
+  $,
+  $$,
+  h,
+  icon,
+  modal,
+  closeModal,
+  guard,
+  toast,
+  formValues,
+  file64,
+  slug,
+  download,
+} from "./ui.js";
+
+const source = (f) =>
+  f.shot_id ? "/media/" + encodeURIComponent(f.shot_id) : "";
+async function save(ctx, board, redraw = true) {
+  const { board: updated } = await ctx.api(
+    "/api/studio/boards/" + board.id,
+    board,
+    "PUT",
+  );
+  if (ctx.state.board.id === board.id) ctx.state.board = updated;
+  const i = ctx.state.boards.findIndex((b) => b.id === board.id);
+  if (i >= 0) ctx.state.boards[i] = updated;
+  if (redraw) {
+    await ctx.sidebars();
+    if (ctx.state.page === "canvas") await ctx.route();
+  }
+  return updated;
+}
+function newProject(ctx, edit = false) {
+  const board = ctx.state.board;
+  const b = modal(
+    edit ? "Project settings" : "New project",
+    `<form class="stack"><label>Project title<input name="title" maxlength="200" required value="${edit ? h(board.title) : ""}" placeholder="Untitled film"></label><label>Folder<input name="folder" maxlength="100" value="${edit ? h(board.folder || "") : ""}" placeholder="Optional"></label><label>Director’s brief<textarea name="notes" rows="3">${edit ? h(board.notes || "") : ""}</textarea></label><button class="primary">${edit ? "Save project" : "Create project"}</button></form>`,
+  );
+  $("form", b).onsubmit = guard(async (e) => {
+    e.preventDefault();
+    const data = formValues(e.target);
+    data.title = data.title.trim();
+    if (!data.title) throw Error("Give the project a title.");
+    if (edit) {
+      await save(ctx, { ...board, ...data });
+    } else {
+      const r = await ctx.api("/api/studio/boards", data);
+      await ctx.updateBoards();
+      await ctx.selectBoard(r.board.id);
+    }
+    closeModal();
+    toast(edit ? "Project updated" : "Project created");
+  });
+}
+function frameEditor(ctx, id) {
+  const board = structuredClone(ctx.state.board);
+  const index = board.frames.findIndex((f) => f.id === id);
+  if (index < 0) return;
+  const f = board.frames[index];
+  const box = modal(
+    f.type === "note" ? "Canvas note" : "Shot direction",
+    `<form class="stack">${source(f) ? `<img class="edit-still" src="${h(source(f))}" alt="">` : ""}<label>Title<input name="title" required value="${h(f.title)}"></label><label>Direction<textarea name="notes" rows="3">${h(f.notes)}</textarea></label>${f.type !== "note" ? `<label>Motion prompt<textarea name="prompt" rows="2">${h(f.prompt)}</textarea></label><div class="form-grid"><label>Duration (seconds)<input type="number" name="duration" value="${h(f.duration)}" min=".1" max="30" step=".1" required></label><label>Sequence position<input type="number" min="1" max="${board.frames.length}" name="position" value="${index + 1}"></label></div>` : ""}<div class="form-grid"><label>Canvas X<input type="number" name="x" value="${h(f.x)}" min="0" max="10000"></label><label>Canvas Y<input type="number" name="y" value="${h(f.y)}" min="0" max="10000"></label></div><div class="row spread"><button type="button" class="quiet" data-remove>Unpin</button><button class="primary">Save changes</button></div></form>`,
+  );
+  $("form", box).onsubmit = guard(async (e) => {
+    e.preventDefault();
+    const v = formValues(e.target);
+    f.title = v.title;
+    f.notes = v.notes;
+    f.x = +v.x;
+    f.y = +v.y;
+    if (f.type !== "note") {
+      f.duration = +v.duration;
+      f.prompt = v.prompt;
+      board.frames.splice(index, 1);
+      board.frames.splice(Math.max(0, +v.position - 1), 0, f);
+    }
+    await save(ctx, board);
+    closeModal();
+  });
+  $("[data-remove]", box).onclick = guard(async () => {
+    board.frames.splice(index, 1);
+    await save(ctx, board);
+    closeModal();
+    toast("Reference unpinned");
+  });
+}
+function droppable(node, ctx, coordinates) {
+  node.ondragover = (e) => {
+    if (e.dataTransfer.types.includes("application/x-director-shot")) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      node.classList.add("drop-active");
+    }
+  };
+  node.ondragleave = (e) => {
+    if (!node.contains(e.relatedTarget)) node.classList.remove("drop-active");
+  };
+  node.ondrop = guard(async (e) => {
+    e.preventDefault();
+    node.classList.remove("drop-active");
+    const id = e.dataTransfer.getData("application/x-director-shot");
+    if (id) {
+      await ctx.pin([id], coordinates?.(e));
+      if (ctx.state.page === "canvas") await ctx.route();
+    }
+  });
+}
+function miniFrames(frames) {
+  return frames
+    .map(
+      (f, i) =>
+        `<button class="mini-frame" data-edit="${h(f.id)}">${source(f) ? `<img src="${h(source(f))}" alt="">` : icon("book")}<span><small>${f.type === "note" ? "Note" : String(i + 1).padStart(2, "0") + " / " + h(f.duration) + "s"}</small><strong>${h(f.title)}</strong></span></button>`,
+    )
+    .join("");
+}
+function mountCanvasDrawer(el, ctx) {
+  el.classList.remove("drop-active");
+  const b = ctx.state.board;
+  el.innerHTML = `<header class="panel-head"><h2>Canvas</h2><button class="icon-btn" data-close aria-label="Close canvas">${icon("close")}</button></header><h3 class="drawer-title">${h(b.title)}</h3><p class="muted">${b.frames.length} pinned / ${b.frames
+    .filter((f) => f.type !== "note")
+    .reduce((n, f) => n + Number(f.duration), 0)
+    .toFixed(
+      1,
+    )} s</p><div class="drawer-drop" data-drop><div class="mini-list">${miniFrames(b.frames)}</div><p class="drop-hint">Drop shots here</p></div><button class="wide-button" data-expand>Open full canvas ${icon("arrow")}</button><button class="wide-button" data-produce>${icon("film")} Production</button>`;
+  $("[data-close]", el).onclick = () => {
+    ctx.state.canvasOpen = false;
+    ctx.sidebars();
+  };
+  $("[data-expand]", el).onclick = () => ctx.go("canvas");
+  $("[data-produce]", el).onclick = () => ctx.go("film");
+  $$("[data-edit]", el).forEach(
+    (b) => (b.onclick = () => frameEditor(ctx, b.dataset.edit)),
+  );
+  droppable(el, ctx);
+  if (b.frames.length) {
+    const map = document.createElement("div");
+    map.className = "drawer-map";
+    map.setAttribute("aria-label", "Spatial canvas preview");
+    $(".mini-list", el).before(map);
+    const w = Math.max(700, ...b.frames.map((f) => +f.x + +f.width + 25)),
+      ht = Math.max(420, ...b.frames.map((f) => +f.y + +f.height + 25));
+    b.frames.forEach((f) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.title = f.title;
+      item.setAttribute("aria-label", "Edit " + f.title);
+      item.style.left = Math.max(0, (100 * f.x) / w) + "%";
+      item.style.top = Math.max(0, (100 * f.y) / ht) + "%";
+      item.style.width = (100 * f.width) / w + "%";
+      item.style.height = (100 * f.height) / ht + "%";
+      if (source(f)) {
+        const img = document.createElement("img");
+        img.src = source(f);
+        img.alt = "";
+        item.append(img);
+      }
+      item.onclick = () => frameEditor(ctx, f.id);
+      map.append(item);
+    });
+    droppable(map, ctx, (e) => {
+      e.stopPropagation();
+      const rect = map.getBoundingClientRect();
+      return {
+        x: Math.max(0, ((e.clientX - rect.left) * w) / rect.width),
+        y: Math.max(0, ((e.clientY - rect.top) * ht) / rect.height),
+      };
+    });
+  }
+}
+async function portable(ctx, b, includeClips) {
+  const shots = [];
+  let mediaBytes = 0;
+  function countMedia(blob) {
+    mediaBytes += blob.size;
+    if (mediaBytes > 210 * 1024 * 1024) throw Error("This project is too large for a portable file. Back up the workspace or export a smaller sequence.");
+  }
+  for (const id of new Set(b.frames.map((f) => f.shot_id).filter(Boolean))) {
+    const shot = await ctx.api("/api/shots/" + encodeURIComponent(id));
+    const response = await fetch("/media/" + encodeURIComponent(id));
+    if (!response.ok) throw Error("An image is missing.");
+    const blob = await response.blob();
+    countMedia(blob);
+    const reference = {
+      ...shot,
+      data_url: `data:${blob.type};base64,${await file64(blob)}`,
+    };
+    const clipUrl = ctx.state.desk.clips[id];
+    if (includeClips && clipUrl) {
+      const video = await fetch(clipUrl);
+      if (!video.ok) throw Error("An original clip is missing.");
+      const clip = await video.blob();
+      countMedia(clip);
+      reference.video_base64 = await file64(clip);
+    }
+    shots.push(reference);
+  }
+  return { format: "director-portable-canvas", version: 1, board: b, shots };
+}
+async function share(ctx, b) {
+  const box = modal(
+    "Export canvas",
+    `<div class="stack"><p>Both downloads include original stills with their embedded metadata, canvas notes, and source credits. The editable project also includes pinned clips.</p><button data-json>Editable Director project</button><button data-html>Printable contact sheet (HTML / PDF)</button><output></output></div>`,
+  );
+  async function write(fmt, button) {
+    button.disabled = true;
+    try {
+      const pack = await portable(ctx, b, fmt === "json");
+      if (fmt === "json") {
+        download(slug(b.title) + ".director.json", JSON.stringify(pack));
+      } else {
+        const lookup = new Map(pack.shots.map((s) => [s.id, s]));
+        const frames = b.frames
+          .map((f, i) => {
+            const s = lookup.get(f.shot_id);
+            return `<article>${s ? `<img alt="" src="${s.data_url}">` : ""}<h2>${i + 1}. ${h(f.title)}</h2><p>${h(f.notes || "")}</p>${s ? `<p>${h(s.film)} / ${h(f.duration)} seconds</p><small>${h(s.attribution)} ${h(s.license)} ${h(s.source_url)}</small>` : ""}</article>`;
+          })
+          .join("");
+        download(
+          slug(b.title) + ".html",
+          `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${h(b.title)}</title><style>body{max-width:1100px;margin:3rem auto;padding:0 2rem;font:16px/1.4 system-ui}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:1.5rem}img{width:100%}article{break-inside:avoid}small{overflow-wrap:anywhere}@media print{main{grid-template-columns:1fr 1fr}header{break-after:avoid}}</style><header><h1>${h(b.title)}</h1><p>${h(b.notes)}</p></header><main>${frames}</main></html>`,
+          "text/html",
+        );
+      }
+      $("output", box).textContent =
+        fmt === "html"
+          ? "Open the downloaded sheet and print to PDF."
+          : "Project downloaded.";
+    } finally {
+      button.disabled = false;
+    }
+  }
+  $("[data-json]", box).onclick = guard((e) => write("json", e.currentTarget));
+  $("[data-html]", box).onclick = guard((e) => write("html", e.currentTarget));
+  const publication = document.createElement("div");
+  box.append(publication);
+  try {
+    await mountSharing(publication,ctx,b);
+  } catch (error) {
+    publication.textContent = "Public sharing is unavailable. " + error.message;
+  }
+}
+function importProject(ctx) {
+  const box = modal(
+    "Open Director project",
+    `<form class="stack"><label>Project file<input type="file" name="file" accept=".json" required></label><button class="primary">Import as new project</button></form>`,
+  );
+  $("form", box).onsubmit = guard(async (e) => {
+    e.preventDefault();
+    const file = e.target.file.files[0];
+    if (file.size > 300 * 1024 * 1024)
+      throw Error("Project file exceeds 300 MiB.");
+    const pack = JSON.parse(await file.text());
+    if (
+      !pack.board ||
+      !Array.isArray(pack.board.frames) ||
+      pack.board.frames.length > 200
+    )
+      throw Error("Choose a Director project file.");
+    const ids = new Map();
+    if (pack.shots && (!Array.isArray(pack.shots) || pack.shots.length > 200))
+      throw Error("Invalid project images.");
+    for (const s of pack.shots || []) {
+      const { id, image_url, thumbnail_url, origin, data_url, video_base64, ...meta } = s;
+      const saved = video_base64
+        ? await ctx.api("/api/desk/import-clip", {...meta, video_base64})
+        : await ctx.api("/api/shots", {...meta, data_url});
+      ids.set(id, saved.id);
+    }
+    for (const f of pack.board.frames) {
+      if (ids.has(f.shot_id)) f.shot_id = ids.get(f.shot_id);
+      if (f.shot_id) f.image_url = source(f);
+    }
+    const r = await ctx.api("/api/studio/import", { board: pack.board });
+    await ctx.refreshDesk();
+    await ctx.updateBoards();
+    await ctx.selectBoard(r.board.id);
+    closeModal();
+    ctx.go("canvas");
+  });
+}
+async function mountCanvas(el, ctx) {
+  const b = ctx.state.board;
+  el.innerHTML = `<header class="page-head"><div><h1>${h(b.title)}</h1><p class="subhead">${b.frames.length} items on canvas</p></div><button data-settings>Project settings</button></header><div class="canvas-tools row"><button data-note>${icon("plus")} Note</button><button data-share>Export</button><button data-import>Import project</button><button data-sheet>Sequence</button><label>Zoom <select data-zoom><option value=".5">50%</option><option value=".75" selected>75%</option><option value="1">100%</option></select></label><button class="primary" data-film>${icon("film")} Produce film</button></div><div class="stage-view"><div class="stage-inner"><div class="stage"></div></div></div><div class="sequence" hidden><h2>Sequence</h2><div class="mini-list">${miniFrames(b.frames)}</div></div>`;
+  const viewport = $(".stage-view", el),
+    inner = $(".stage-inner", el),
+    stage = $(".stage", el);
+  const width = Math.max(
+    1500,
+    ...b.frames.map((f) => Number(f.x) + Number(f.width) + 100),
+  );
+  const height = Math.max(
+    800,
+    ...b.frames.map((f) => Number(f.y) + Number(f.height) + 160),
+  );
+  let zoom = 0.75;
+  function scale() {
+    zoom = +$("[data-zoom]", el).value;
+    stage.style.width = width + "px";
+    stage.style.height = height + "px";
+    stage.style.transform = `scale(${zoom})`;
+    inner.style.width = width * zoom + "px";
+    inner.style.height = height * zoom + "px";
+  }
+  scale();
+  $("[data-zoom]", el).onchange = scale;
+  stage.innerHTML = b.frames.length
+    ? b.frames
+        .map(
+          (f, i) =>
+            `<button class="stage-frame ${f.type === "note" ? "paper-note" : ""}" style="left:${Number(f.x)}px;top:${Number(f.y)}px;width:${Number(f.width)}px" data-frame="${h(f.id)}">${source(f) ? `<img draggable="false" src="${h(source(f))}" alt="">` : ""}<span>${String(i + 1).padStart(2, "0")} / ${h(f.title)}</span>${f.type === "note" ? `<p>${h(f.notes)}</p>` : ""}</button>`,
+        )
+        .join("")
+    : `<div class="stage-intro"><h2>Start with a frame.</h2><p>Pin references from the shot library to build this canvas.</p><button data-library>Browse shots</button></div>`;
+  if ($("[data-library]", el))
+    $("[data-library]", el).onclick = () => {
+      ctx.openCanvas();
+      ctx.go("library");
+    };
+  droppable(viewport, ctx, (e) => {
+    const rect = stage.getBoundingClientRect();
+    return {
+      x: Math.max(0, (e.clientX - rect.left) / zoom),
+      y: Math.max(0, (e.clientY - rect.top) / zoom),
+    };
+  });
+  $$("[data-frame]", stage).forEach((node) => {
+    const f = b.frames.find((x) => x.id === node.dataset.frame);
+    let start = null,
+      moved = false;
+    node.onpointerdown = (e) => {
+      if (e.button !== 0) return;
+      start = { cx: e.clientX, cy: e.clientY };
+      moved = false;
+      node.setPointerCapture(e.pointerId);
+    };
+    node.onpointermove = (e) => {
+      if (!start) return;
+      const dx = (e.clientX - start.cx) / zoom,
+        dy = (e.clientY - start.cy) / zoom;
+      if (Math.abs(dx) + Math.abs(dy) > 4) moved = true;
+      if (moved) {
+        node.style.left = Math.max(0, Math.round(f.x + dx)) + "px";
+        node.style.top = Math.max(0, Math.round(f.y + dy)) + "px";
+      }
+    };
+    node.onpointerup = guard(async () => {
+      start = null;
+      if (!moved) return;
+      const next = structuredClone(b);
+      const ref = next.frames.find((x) => x.id === f.id);
+      ref.x = parseInt(node.style.left);
+      ref.y = parseInt(node.style.top);
+      await save(ctx, next);
+    });
+    node.onpointercancel = () => {
+      start = null;
+      node.style.left = f.x + "px";
+      node.style.top = f.y + "px";
+    };
+    node.onclick = (e) => {
+      if (!moved || e.detail === 0) frameEditor(ctx, f.id);
+    };
+  });
+  $$("[data-edit]", el).forEach(
+    (btn) => (btn.onclick = () => frameEditor(ctx, btn.dataset.edit)),
+  );
+  $("[data-sheet]", el).onclick = () => {
+    $(".sequence", el).hidden = !$(".sequence", el).hidden;
+    if (!$(".sequence", el).hidden)
+      $(".sequence", el).scrollIntoView({ block: "nearest" });
+  };
+  $("[data-settings]", el).onclick = () => newProject(ctx, true);
+  $("[data-film]", el).onclick = () => ctx.go("film");
+  $("[data-share]", el).onclick = () => share(ctx, b);
+  $("[data-import]", el).onclick = () => importProject(ctx);
+  $("[data-note]", el).onclick = guard(async () => {
+    const next = structuredClone(b),
+      id = crypto.randomUUID();
+    next.frames.push({
+      id,
+      type: "note",
+      title: "Direction note",
+      notes: "",
+      x: 50,
+      y: 50,
+      width: 260,
+      height: 130,
+      duration: 1,
+    });
+    await save(ctx, next);
+    frameEditor(ctx, id);
+  });
+}
+
+export { mountCanvas, mountCanvasDrawer, newProject };

@@ -1,0 +1,222 @@
+{
+  "version": 1,
+  "public_derivative": "Selected tool measurements and hashes. Removes captured text, raw paths, local listener details and all unrelated fields.",
+  "evidence_summarized_utc": "2026-12-02T04:22:49+00:00",
+  "tools": {
+    "rea_agents": "7.0.0",
+    "craft_anything_cli": "0.6.1"
+  },
+  "publisher_documents": [
+    {
+      "publisher_url": "https://help.shotdeck.com/decks/share-you-decks/",
+      "source_acquisition": "HTTP 200 direct publisher HTML, projected from the article element",
+      "source_bytes": 72454,
+      "source_sha256": "17d3ef0df81db0bb62924dcd6bc063ae4cc4c3b9a31d8c5f88503f68d8db7a73",
+      "inspected_projection_sha256": "158ca7d4cd68206e8046e6cb3bcae6395a9a2bc7e0b57973cb6cfb139f32ac09",
+      "inspected_projection_bytes": 3660,
+      "rea_operation": "inspect-web-page",
+      "rea_evidence_id": "ev_6846f4e68066f478a31734a52468df1e9201b08daeb0763a9f8dccf8f4ad3ec3",
+      "raw_evidence_sha256": "026ae41e525315f119c75b1777d3ed2bf303d588824bc498c31c1937a6bb6d5d",
+      "capture_window": {
+        "started_at": "2026-12-02T04:14:56.139Z",
+        "ended_at": "2026-12-02T04:14:56.292Z",
+        "observation_ms": 100
+      },
+      "rea_counts": {
+        "dom_nodes": 204,
+        "accessibility_nodes": 247,
+        "console_events": 0,
+        "console_events_by_type": {},
+        "network_requests": 0,
+        "websocket_connections": 0,
+        "scripts": 0,
+        "resources": 0,
+        "frames": 1,
+        "workers": 0,
+        "metadata_responses": 0,
+        "agent_hints": 0,
+        "metadata_dom_urls": 4,
+        "storage_keys": 0,
+        "storage_fingerprints": 0
+      },
+      "independent_dom_counts": {
+        "headings": 5,
+        "links": 4,
+        "paragraphs": 12,
+        "list_items": 17,
+        "scripts": 0,
+        "image_assets": 0
+      }
+    },
+    {
+      "publisher_url": "https://community.shotdeck.com/introducing-the-all-new-shotdeck/",
+      "source_acquisition": "Indexed readable publisher text, rendered into inert HTML; direct HTTP request returned 403",
+      "source_bytes": 7245,
+      "source_sha256": "ec93a473fb998b3a5df524deca19b4acd386fccbaea840528e703fb79831d41a",
+      "inspected_projection_sha256": "d694fc7af0d4fc15f1abc1206f1a9f78c3ea5644408338ed9604416c6a7c2123",
+      "inspected_projection_bytes": 6147,
+      "rea_operation": "inspect-web-page",
+      "rea_evidence_id": "ev_65e786ea2230bd1584511ce590e25de359ca9432b79aa0f8d467b2a088aa87f9",
+      "raw_evidence_sha256": "8feed9bf0792a077f441fe200eeb150ea9ac462d871d94b6bdb0f8642cbfae02",
+      "capture_window": {
+        "started_at": "2026-12-01T05:14:20.166Z",
+        "ended_at": "2026-12-01T05:14:20.294Z",
+        "observation_ms": 100
+      },
+      "rea_counts": {
+        "dom_nodes": 158,
+        "accessibility_nodes": 172,
+        "console_events": 0,
+        "console_events_by_type": {},
+        "network_requests": 0,
+        "websocket_connections": 0,
+        "scripts": 0,
+        "resources": 0,
+        "frames": 1,
+        "workers": 0,
+        "metadata_responses": 0,
+        "agent_hints": 0,
+        "metadata_dom_urls": 0,
+        "storage_keys": 0,
+        "storage_fingerprints": 0
+      },
+      "independent_dom_counts": {
+        "headings": 8,
+        "links": 0,
+        "paragraphs": 43,
+        "scripts": 0,
+        "image_assets": 0
+      }
+    }
+  ],
+  "director_static": {
+    "rea": {
+      "operation": "analyze-javascript-application",
+      "evidence_id": "ev_f27ca4d00c6eb7a9ae7ce2161c388cf01a8ae11d1812022dc49101f77b525a70",
+      "raw_evidence_sha256": "cbd7b40fd06d999802555e712be8777237138b2bf1549dc75af9d1afb1cf5a1f",
+      "root_artifact_sha256": "d81883b372ab2b74c40302e179963104f0f2f5db699bab4da27e9c476575d085",
+      "statistics": {
+        "relevant_files": 10,
+        "nested_asar_containers": 0,
+        "text_bytes_read": 89542,
+        "invalid_utf8_files": 0,
+        "parsed_javascript_files": 9,
+        "skipped_javascript_files": 0,
+        "visited_ast_nodes": 13397,
+        "findings": 21,
+        "modules": 0,
+        "parse_failures": 0
+      },
+      "coverage": {
+        "application": "partial",
+        "semantic": "partial"
+      }
+    },
+    "craft_inventory": {
+      "operation": "core-archive-show",
+      "evidence_id": "ev_45dc3bdf4afe00ff075feb9a4f39294986a02332bdc28ded4c8e2fdf92becf32",
+      "raw_evidence_sha256": "5b42ead6a731d1779cbdce495c870656c26115cd10fe82eef3492e9236110148",
+      "content_id": "inv_1b80c930fe710d96427f6a7d40fe0242e7ef911cea2bd7aafa1a05ae939592fc",
+      "files": 14,
+      "entries_total": 15,
+      "hashed_bytes": 185677,
+      "coverage": {
+        "examined": 15,
+        "status": "complete",
+        "total": 15
+      },
+      "asset_sha256": {
+        "app.js": "571bd143551308f29a6bbaffb425d42b883f85ab7fd89df9c30b9c2744ba8e21",
+        "canvas.js": "4dd033a9ed97f219c283116213b01a8300b591913f6b1e53a62ace719420876d",
+        "chat.js": "180ee59da6dda5894dc36b42dbd20d939e5c04b58ef57b8b607014bf062e7330",
+        "discover.js": "b1900fa5ddc08456677987cc7fcdbac75d6053ac4533c3bf24059e2b17d6bc72",
+        "fonts/InstrumentSerif-Regular.ttf": "498efd461f6ddfcb7a111bf9a565709d2085d48201d501ead960d93e84ffbb88",
+        "fonts/OFL.txt": "129ed7618959716959f2941fdd5b49e0ad6e6c1d78726761786a00253d865521",
+        "index.html": "96390e2ede4d9c7f2948becc6c24624128563336bd30e9e7b7b59766b36d4c01",
+        "knowledge.js": "44d043da0f72b922a1d972d79bad053838440142e6b888381ab2f547990efc83",
+        "library.js": "bff1f4f0542a984feabeff7a4364c352806f9d673f14f10fbb6b7d8ddf8bdc62",
+        "mark.svg": "5e2f184e7202d36688eedc4b8315137d1b1a0c4d2f4862a162c890c0c9f17b04",
+        "sharing.js": "332adac3a82010ae0630351cfd7ef63e549df2545ea754519f1e18f76ba61001",
+        "studio.js": "5b833f135195f61a53face796462382ad7f5ab44805f8685862f33c0f75fd2cc",
+        "style.css": "3d6fb2709eca72bbfef55e8584b3098ed85b937843b1e49f5dbb5abe8f1e8dbc",
+        "ui.js": "c0a617a5bb9fe172f486dc9eeb41810fadc3611661c24b0a027e78f0bffec3c3"
+      }
+    },
+    "craft_map": {
+      "operation": "js-app-map",
+      "evidence_id": "ev_d460f9ac631771844ead4736ebd5c7ebb5747d16de970412b12ee8ea1aff5475",
+      "raw_evidence_sha256": "62a8ceb441ace3913c606444e34672dc41393c0dfd1bad8725b14d7ea7a55d19",
+      "coverage": {
+        "examined": 10,
+        "status": "partial",
+        "total": 14
+      },
+      "summary": "Web app static: 10 source files, 0 IPC channel(s) (0 paired), 0 window(s), 4 endpoint(s), 0 route(s).",
+      "statistics": {
+        "api_operations": 0,
+        "bundle_modules": 0,
+        "edges": 396,
+        "endpoints": 5,
+        "files": 10,
+        "functions": 136,
+        "ipc_channels": 0,
+        "listed": 14,
+        "modules": 10,
+        "nodes": 242,
+        "paired_channels": 0
+      },
+      "endpoint_observations": [
+        {
+          "api": "fetch",
+          "function": "portable",
+          "line": 180,
+          "literal": false,
+          "method": null,
+          "module": "canvas.js",
+          "role": "page",
+          "url": "/media/{encodeURIComponent()}"
+        },
+        {
+          "api": "fetch",
+          "function": "portable",
+          "line": 190,
+          "literal": false,
+          "method": null,
+          "module": "canvas.js",
+          "role": "page",
+          "url": "{clipUrl}"
+        },
+        {
+          "api": "literal",
+          "function": "mountProduction",
+          "line": 116,
+          "literal": true,
+          "method": null,
+          "module": "studio.js",
+          "role": "page",
+          "url": "https://higgsfield.ai/enterprise-help-center/platform/integrations"
+        },
+        {
+          "api": "fetch",
+          "function": "api",
+          "line": 43,
+          "literal": true,
+          "method": null,
+          "module": "ui.js",
+          "role": "page",
+          "url": "/api/session"
+        },
+        {
+          "api": "fetch",
+          "function": "api",
+          "line": 53,
+          "literal": false,
+          "method": null,
+          "module": "ui.js",
+          "role": "page",
+          "url": "{path}"
+        }
+      ]
+    }
+  }
+}

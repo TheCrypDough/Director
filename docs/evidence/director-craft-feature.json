@@ -1,0 +1,1 @@
+{"error":{"category":"target","code":"not_supported","message":"A script or web page is not native machine code.","remediation":"Run triage to see which tools fit this kind of file.","retryable":false}}
