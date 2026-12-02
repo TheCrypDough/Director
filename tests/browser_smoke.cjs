@@ -54,7 +54,7 @@ function writeDeck(file, images, stem) {
   const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
   page = await context.newPage();
   await page.clock.install();
-  page.on('pageerror', error => errors.push(error.message));
+  page.on('pageerror', error => errors.push(error.stack || error.message));
   const externalRequests = [];
   const chatSends = [];
   await context.route('**/*', route => {
@@ -217,6 +217,32 @@ function writeDeck(file, images, stem) {
   assert(contactSheet.includes('data:image/jpeg;base64,'));
   assert(!contactSheet.includes(fixture));
   check('portable project and printable contact sheet download with the selected board, images, notes and credit');
+  const sheetControls = page.getByRole('group', {name: 'Contact sheet'});
+  await sheetControls.getByLabel('Columns').selectOption('3', {timeout: 3000});
+  await sheetControls.getByLabel('Paper orientation').selectOption('landscape');
+  await sheetControls.getByLabel('Include project and frame notes').uncheck();
+  const adjustedSheet = await readDownload('Printable contact sheet (HTML / PDF)');
+  assert(adjustedSheet.includes('size: landscape'));
+  assert(adjustedSheet.includes('repeat(3, minmax(0, 1fr))'));
+  assert(!adjustedSheet.includes('Smoke test continuity note'));
+  assert(adjustedSheet.includes(exported.shots[0].attribution));
+  assert(adjustedSheet.includes(exported.shots[0].license));
+  const [sheetPreview] = await Promise.all([
+    context.waitForEvent('page'),
+    sheetControls.getByRole('button', {name: 'Open print preview'}).click()
+  ]);
+  const printSheet = sheetPreview.getByRole('button', {name: 'Print contact sheet'});
+  await printSheet.waitFor();
+  await sheetPreview.waitForFunction(() => [...document.images].length > 0 && [...document.images].every(image => image.complete && image.naturalWidth));
+  assert.equal(await sheetPreview.evaluate(() => window.opener), null);
+  const pdf = (await sheetPreview.pdf({preferCSSPageSize: true})).toString('latin1');
+  const [, width, height] = pdf.match(/\/MediaBox\s*\[0\s+0\s+([\d.]+)\s+([\d.]+)\]/);
+  assert(Number(width) > Number(height));
+  await sheetPreview.evaluate(() => { window.print = () => { window.didPrintContactSheet = true; }; });
+  await printSheet.click();
+  assert(await sheetPreview.evaluate(() => window.didPrintContactSheet));
+  await sheetPreview.close();
+  check('contact sheet exports chosen columns and landscape paper, hides notes, retains rights and prints from a loaded preview');
   assert.equal(await shareForm.locator('input:checked').count(), 0);
   assert.deepEqual(fs.readdirSync(hosted), []);
   await shareForm.locator('[name=share-frame]').first().check();
@@ -586,6 +612,7 @@ function writeDeck(file, images, stem) {
   const directorOriginal = await api('/api/shots', {
     image_base64: originalBytes, provenance_kind: 'director_original', title: 'Lantern in the corridor',
     film: 'The Lantern Room', shot_size: 'Wide shot', lighting: 'Practical light', colors: ['Amber'],
+    director: 'Dana Fuji', genre: 'Drama',
   });
   await Promise.all([libraryResponse('director_originals'), page.goto(origin + '/?originals-check#library')]);
   await page.locator('[data-reference-scope="director_originals"][aria-pressed="true"]').waitFor();
@@ -670,6 +697,96 @@ function writeDeck(file, images, stem) {
   await chip('Color', 'Amber').waitFor();
   assert.equal(await page.locator('.shot-card').count(), 2);
   check('repeated craft filters combine within and across facets and survive saved search, browser Back, and independent clearing');
+
+  await page.goto(origin + '/#discover');
+  const recent = page.getByRole('region', {name: 'Recently added', exact: true});
+  await recent.getByRole('button', {name: 'Lantern in the corridor Wide shot', exact: true}).click();
+  const inspection = page.getByRole('navigation', {name: 'Browse shots', exact: true});
+  await inspection.getByRole('button', {name: 'Previous shot', exact: true}).click();
+  await page.getByRole('heading', {name: 'Silhouette at the gate', exact: true}).waitFor();
+  await inspection.getByRole('button', {name: 'Next shot', exact: true}).press('ArrowRight');
+  await page.getByRole('heading', {name: 'Lantern in the corridor', exact: true}).waitFor();
+  await page.getByRole('button', {name: 'Find visually similar stills', exact: true}).click();
+  const matching = page.getByRole('dialog', {name: 'Visual matches', exact: true});
+  await matching.getByRole('button', {name: /Bright corridor edge/}).waitFor();
+  await matching.getByRole('button', {name: 'Close', exact: true}).click();
+  await page.getByRole('link', {name: 'Titles', exact: true}).click();
+  await page.getByLabel('Find a title', {exact: true}).fill('Dana Fuji');
+  await page.getByRole('button', {name: 'Details for The Lantern Room', exact: true}).click();
+  const titleDetails = page.getByRole('dialog', {name: 'The Lantern Room', exact: true});
+  await titleDetails.getByText('Dana Fuji', {exact: true}).waitFor();
+  await titleDetails.getByRole('button', {name: 'Browse 3 shots', exact: true}).click();
+  await page.getByRole('button', {name: 'Find by image', exact: true}).click();
+  await page.getByLabel('Reference image', {exact: true}).setInputFiles({
+    name: 'fixture.png', mimeType: 'image/png', buffer: Buffer.from(originalBytes, 'base64'),
+  });
+  await page.getByRole('button', {name: 'Find matches', exact: true}).click();
+  await matching.getByRole('button', {name: /Lantern in the corridor/}).waitFor();
+  assert.equal((await api('/api/shots?collection=director_originals')).total, 3);
+  await matching.getByRole('button', {name: 'Close', exact: true}).click();
+  await page.getByRole('button', {name: 'All references', exact: true}).click();
+  await originalCard.getByRole('button', {name: 'Inspect Lantern in the corridor', exact: true}).click();
+  const crossCollection = page.waitForRequest(request => new URL(request.url()).pathname === '/api/visual-search');
+  await page.getByRole('button', {name: 'Find visually similar stills', exact: true}).click();
+  assert.equal((await crossCollection).postDataJSON().collection, 'all');
+  await matching.getByRole('button', {name: /Bright corridor edge/}).waitFor();
+  await matching.getByRole('button', {name: 'Close', exact: true}).click();
+  await page.getByRole('button', {name: 'Director originals', exact: true}).click();
+  await originalCard.waitFor();
+  check('recent shots, inspector navigation, visual search and title credits work end to end with private uploads');
+
+  await page.getByRole('button', {name: 'Projects', exact: true}).click();
+  const projects = page.locator('#left-panel');
+  await projects.getByRole('button', {name: 'New folder', exact: true}).click();
+  await page.getByLabel('Folder name', {exact: true}).fill('Look development');
+  await page.getByRole('button', {name: 'Create folder', exact: true}).click();
+  await projects.getByText('Look development', {exact: true}).waitFor();
+  const folder = (await api('/api/studio/boards')).folders.find(item => item.title === 'Look development');
+  await projects.getByRole('button', {name: 'New project', exact: true}).click();
+  await page.getByLabel('Project title', {exact: true}).fill('Interior selects');
+  await page.getByLabel('Location', {exact: true}).selectOption(folder.id);
+  await page.getByRole('button', {name: 'Create project', exact: true}).click();
+  await projects.getByRole('button', {name: 'Interior selects', exact: true}).waitFor();
+  const interior = (await api('/api/studio/boards')).boards.find(item => item.title === 'Interior selects');
+  assert.equal(interior.parent_id, folder.id);
+  await projects.locator(`[data-project="${restoredOriginals.id}"]`).click();
+  await originalCard.getByRole('button', {name: 'Inspect Lantern in the corridor', exact: true}).click();
+  await page.getByRole('button', {name: 'Add to project…', exact: true}).click();
+  const addProject = page.getByRole('dialog', {name: 'Add to project or deck', exact: true});
+  const destinations = addProject.getByLabel('Project or deck', {exact: true});
+  await destinations.selectOption({label: 'Look development › Interior selects'});
+  await addProject.getByRole('button', {name: 'Add shot', exact: true}).click();
+  await addProject.waitFor({state: 'hidden'});
+  assert.deepEqual((await api('/api/studio/boards/' + interior.id)).board.frames.map(frame => frame.shot_id), [directorOriginal.id]);
+  await projects.locator(`[data-project="${restoredOriginals.id}"].chosen`).waitFor();
+
+  await page.locator('#multi').click();
+  await page.getByLabel('Select Lantern in the corridor', {exact: true}).check();
+  await page.getByLabel('Select Silhouette at the gate', {exact: true}).check();
+  await page.getByRole('button', {name: 'Add selected to project…', exact: true}).click();
+  await destinations.selectOption('new');
+  await addProject.getByLabel('Deck title', {exact: true}).fill('Late light');
+  await addProject.getByLabel('Location', {exact: true}).selectOption(interior.id);
+  await addProject.getByRole('button', {name: 'Add 2 shots', exact: true}).click();
+  await addProject.waitFor({state: 'hidden'});
+  const lateLight = (await api('/api/studio/boards')).boards.find(item => item.title === 'Late light');
+  assert.equal(lateLight.parent_id, interior.id);
+  assert.equal(lateLight.frames.length, 2);
+  assert.equal((await api('/api/studio/boards/' + restoredOriginals.id)).board.frames.length, restoredOriginals.frames.length);
+
+  const childRow = projects.locator(`[data-project-item="${lateLight.id}"]`);
+  const targetRow = projects.locator(`[data-project-item="${restoredOriginals.id}"]`);
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/studio/boards/' + lateLight.id) && response.request().method() === 'PUT' && response.ok()),
+    childRow.dragTo(targetRow),
+  ]);
+  await page.reload();
+  await page.getByRole('button', {name: 'Projects', exact: true}).click();
+  await targetRow.locator('..').getByRole('button', {name: 'Late light', exact: true}).waitFor();
+  const reordered = (await api('/api/studio/boards/' + lateLight.id)).board;
+  assert.equal(reordered.parent_id, restoredOriginals.id);
+  assert.deepEqual(reordered.frames, lateLight.frames);
+  check('folders and sub-decks keep stable canvases through moves, and single or bulk shots can be added without changing the active project');
 
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');

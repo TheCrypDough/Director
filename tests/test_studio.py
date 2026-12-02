@@ -71,6 +71,113 @@ class StudioTests(unittest.TestCase):
             self.studio.handle("PUT", "/api/studio/boards/" + stale["id"], stale)
         self.assertEqual(context.exception.status, 409)
 
+    def test_project_hierarchy_keeps_legacy_folder_labels_and_board_ids(self):
+        path = "/api/studio/boards/" + self.board["id"]
+        saved = self.save([{"id": "a", "shot_id": "known-shot", "notes": "keep"}])
+        saved.pop("parent_id")
+        saved["folder"] = "Reference / selects"
+        (self.root / "studio.json").write_text(json.dumps({"version": 1, "boards": [saved]}), encoding="utf-8")
+
+        other = Studio(self.root, self.catalog)
+        listing = other.handle("GET", "/api/studio/boards")
+        folder = listing["folders"][0]
+        self.assertEqual(folder["title"], "Reference / selects")
+        self.assertEqual(listing["boards"][0]["id"], saved["id"])
+        self.assertEqual(listing["boards"][0]["parent_id"], folder["id"])
+        self.assertEqual(other.handle("GET", path)["board"]["frames"], saved["frames"])
+        reopened = Studio(self.root, self.catalog).handle("GET", "/api/studio/boards")
+        self.assertEqual(reopened, listing)
+
+    def test_subdecks_and_folders_move_preserve_canvas_and_reject_cycles(self):
+        parent_path = "/api/studio/boards/" + self.board["id"]
+        folder = self.studio.handle("POST", "/api/studio/folders", {"title": "Location research", "parent_id": self.board["id"]})["folder"]
+        child = self.studio.handle("POST", "/api/studio/boards", {"title": "Blue hour", "parent_id": folder["id"], "frames": [{"shot_id": "known-shot"}]})["board"]
+        saved = self.studio.handle("GET", "/api/studio/boards")
+
+        with self.assertRaisesRegex(StudioError, "inside itself"):
+            self.studio.handle("PUT", parent_path, {**self.board, "parent_id": child["id"]})
+        with self.assertRaisesRegex(StudioError, "Move its projects and folders"):
+            self.studio.handle("DELETE", "/api/studio/folders/" + folder["id"])
+        with self.assertRaisesRegex(StudioError, "Move its projects and folders"):
+            self.studio.handle("DELETE", parent_path)
+        self.assertEqual(self.studio.handle("GET", "/api/studio/boards"), saved)
+
+        moved = self.studio.handle("PUT", "/api/studio/folders/" + folder["id"], {"title": "Scouting", "parent_id": None})["folder"]
+        self.assertEqual(moved["title"], "Scouting")
+        self.assertIsNone(moved["parent_id"])
+        reloaded = Studio(self.root, self.catalog)
+        child_path = "/api/studio/boards/" + child["id"]
+        self.assertEqual(reloaded.handle("GET", child_path)["board"], child)
+        self.assertEqual(reloaded.handle("GET", child_path + "/export")["parent_path"], ["Scouting"])
+
+    def test_nested_board_import_resolves_ancestry_in_another_workspace(self):
+        folder = self.studio.handle("POST", "/api/studio/folders", {"title": "Shared references"})["folder"]
+        source = self.studio.handle("POST", "/api/studio/boards", {"title": "Parent project", "parent_id": folder["id"]})["board"]
+        child = self.studio.handle("POST", "/api/studio/boards", {"title": "Portraits", "parent_id": source["id"]})["board"]
+        packet = self.studio.handle("GET", "/api/studio/boards/" + child["id"] + "/export")
+        self.assertEqual(packet["parent_path"], ["Shared references", "Parent project"])
+        other = Studio(self.root / "destination", self.catalog)
+        imported = other.handle("POST", "/api/studio/import", packet)["board"]
+        self.assertNotEqual(imported["parent_id"], source["id"])
+        reexported = other.handle("GET", "/api/studio/boards/" + imported["id"] + "/export")
+        self.assertEqual(reexported["parent_path"], packet["parent_path"])
+        self.assertEqual(reexported["ancestry"], packet["ancestry"])
+        destination = other.handle("GET", "/api/studio/boards")
+        self.assertEqual(len(destination["folders"]), 2)
+        self.assertEqual(len(destination["boards"]), 2)
+
+    def test_child_first_restore_reuses_placeholder_without_touching_same_name_items(self):
+        destination = Studio(self.root / "destination", self.catalog)
+        source_folder = self.studio.handle("POST", "/api/studio/folders", {"title": "Unit"})["folder"]
+        source_parent = self.studio.handle("POST", "/api/studio/boards", {"title": "Unit", "frames": [{"shot_id": "known-shot"}]})["board"]
+        source_child = self.studio.handle("POST", "/api/studio/boards", {"title": "Portraits", "parent_id": source_parent["id"]})["board"]
+        folder_child = self.studio.handle("POST", "/api/studio/boards", {"title": "Exteriors", "parent_id": source_folder["id"]})["board"]
+        unrelated_folder = destination.handle("POST", "/api/studio/folders", {"title": "Unit"})["folder"]
+        unrelated_board = destination.handle("POST", "/api/studio/boards", {"title": "Unit"})["board"]
+
+        def restore(board):
+            packet = self.studio.handle("GET", "/api/studio/boards/" + board["id"] + "/export")
+            return destination.handle("POST", "/api/studio/import", packet)["board"]
+
+        child = restore(source_child)
+        exteriors = restore(folder_child)
+        self.assertNotIn(child["parent_id"], (unrelated_folder["id"], unrelated_board["id"], None))
+        self.assertNotIn(exteriors["parent_id"], (child["parent_id"], unrelated_folder["id"], unrelated_board["id"], None))
+        self.assertIn(child["parent_id"], [item["id"] for item in destination.handle("GET", "/api/studio/boards")["folders"]])
+
+        destination = Studio(destination.root, self.catalog)
+        restored_parent = restore(source_parent)
+        self.assertEqual(restored_parent["id"], child["parent_id"])
+        self.assertEqual(restored_parent["frames"], source_parent["frames"])
+        reopened = Studio(destination.root, self.catalog)
+        listing = reopened.handle("GET", "/api/studio/boards")
+        self.assertNotIn(restored_parent["id"], [item["id"] for item in listing["folders"]])
+        self.assertIn(unrelated_folder, listing["folders"])
+        self.assertIn(unrelated_board, listing["boards"])
+        self.assertEqual(reopened.handle("GET", "/api/studio/boards/" + child["id"])["board"]["parent_id"], restored_parent["id"])
+
+        repeated = restore(source_parent)
+        self.assertNotEqual(repeated["id"], restored_parent["id"])
+        self.assertEqual(restore(source_child)["parent_id"], restored_parent["id"])
+
+    def test_portable_project_placeholders_fit_beside_full_folder_hierarchy(self):
+        parent_id = None
+        for index in range(200):
+            folder = self.studio.handle("POST", "/api/studio/folders", {"title": f"Folder {index}", "parent_id": parent_id})["folder"]
+            parent_id = folder["id"]
+        parent = self.studio.handle("POST", "/api/studio/boards", {"title": "Parent deck", "parent_id": parent_id})["board"]
+        child = self.studio.handle("POST", "/api/studio/boards", {"title": "Child deck", "parent_id": parent["id"]})["board"]
+        other = Studio(self.root / "destination", self.catalog)
+
+        def copy_project(board):
+            packet = self.studio.handle("GET", "/api/studio/boards/" + board["id"] + "/export")
+            return other.handle("POST", "/api/studio/import", packet)["board"]
+
+        imported_child = copy_project(child)
+        self.assertEqual(len(other.handle("GET", "/api/studio/boards")["folders"]), 201)
+        self.assertEqual(imported_child["parent_id"], copy_project(parent)["id"])
+        self.assertEqual(len(other.handle("GET", "/api/studio/boards")["folders"]), 200)
+
     def test_no_arbitrary_local_or_remote_render_sources(self):
         self.save([{"id": "a", "image_url": "file:///secret.txt", "file": "C:/secret.txt", "shot_id": "unknown"}])
         with patch("director.studio.ffmpeg_path", return_value="ffmpeg"):

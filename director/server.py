@@ -23,6 +23,7 @@ from .desk import Desk
 from .knowledge import Knowledge
 from .studio import Studio
 from .sharing import Sharing
+from .visual_search import VisualSearch
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_BODY = 48 * 1024 * 1024
@@ -48,6 +49,7 @@ class LocalServer(ThreadingHTTPServer):
             self.desk = Desk(data_dir, self.catalog)
             self.studio.clip_path = self.desk.clip_path
             self.sharing = Sharing(data_dir, self.catalog, self.studio)
+            self.visual_search = VisualSearch(self.catalog)
             if schedule:
                 self.catalog.start_scheduler()
             self.workspace_lock.record(self.origin)
@@ -173,12 +175,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"token": server.token, "version": __version__})
         if path == "/api/shots" and method == "GET":
             return self.reply(server.catalog.search(params))
+        if path == "/api/visual-search" and method == "POST":
+            return self.reply(server.visual_search.search(params))
         if path == "/api/shotdeck/status" and method == "GET":
             return self.reply({"total": server.catalog.shotdeck_count()})
         if path == "/api/shotdeck/feed" and method == "GET":
             return self.reply(private_feed(server.catalog, params))
         if path == "/api/library-size" and method == "GET":
             return self.reply({"count": server.catalog.count(params.get("collection"))})
+        if path == "/api/titles" and method == "GET":
+            return self.reply(server.catalog.titles(params.get("collection")))
         if path == "/api/shots" and method == "POST":
             return self.reply(server.catalog.import_shot(params), 201)
         if path.startswith("/api/shots/") and method == "GET":

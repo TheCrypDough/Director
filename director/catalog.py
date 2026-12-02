@@ -491,6 +491,27 @@ class Catalog:
         provenance = COLLECTION_PROVENANCE.get(collection) if isinstance(collection, str) else None
         return (" WHERE json_extract(payload, '$.provenance_kind') = ?", (provenance,)) if provenance else ("", ())
 
+    def titles(self, collection=None):
+        where, args = self._collection_filter(collection)
+        groups = {}
+        with self._db() as db:
+            for (raw,) in db.execute("SELECT payload FROM active_catalog_shots" + where + " ORDER BY library_order DESC", args):
+                shot = json.loads(raw)
+                title = shot.get("film")
+                if not title:
+                    continue
+                entry = groups.setdefault(title.casefold(), {
+                    "title": title, "cover": shot.get("thumbnail_url", ""), "count": 0,
+                    "year": "", "directors": [], "cinematographers": [], "genres": [],
+                })
+                entry["count"] += 1
+                entry["year"] = entry["year"] or shot.get("year", "")
+                for source, target in (("director", "directors"), ("cinematographer", "cinematographers"), ("genre", "genres")):
+                    value = shot.get(source)
+                    if value and value not in entry[target] and len(entry[target]) < 12:
+                        entry[target].append(value)
+        return {"titles": list(groups.values())}
+
     def search(self, params: dict):
         where, args = self._collection_filter(params.get("collection"))
         query = "SELECT payload FROM active_catalog_shots" + where + " ORDER BY library_order DESC"

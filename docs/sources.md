@@ -26,6 +26,12 @@ The server listens on loopback. Programs running on your computer can read the f
 
 Authenticated local imports can set `provenance_kind` to `director_original` on `POST /api/shots`. Include a title, a fictional project in `film`, the framing in `shot_size`, and any visually verified craft metadata. Search this collection using `collection=director_originals`. Supply repeated query keys for multiple choices. A shot can match any value within the same facet and must match each active facet.
 
+## Visual matching and title discovery
+
+Use **Find by image** in the library with a JPEG, PNG, or WebP up to 16 MiB. From a shot, use **Find visually similar stills** to compare it with the selected reference collection. Director uses local FFmpeg to compare color distributions and the placement of light and dark areas. The first search can take longer while Director indexes the collection. The query image stays in memory on your computer. Director caches descriptors for library files in the workspace.
+
+**Discover** shows recently added frames in the active collection and craft studies built from matching metadata. **Titles** uses available title, year, director, cinematographer, and genre annotations. Select **Details** to see those fields and open that title's shots. Imported metadata determines the available detail.
+
 ## Fresh installations and upgrades
 
 Reference collections start empty on fresh installations. **All references** contains the frames you import and any material from feeds you configure. A newer export of a personal deck adds new ShotDeck frames without replacing older pins. A publisher-authorized integration is required for live access to its complete catalog.
