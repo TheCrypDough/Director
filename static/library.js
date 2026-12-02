@@ -13,11 +13,11 @@ import {
 } from "./ui.js";
 
 const labels = {
-  film: "Title",
+  film: "Film",
   year: "Year",
   director: "Director",
   cinematographer: "Cinematographer",
-  shot_size: "Shot size",
+  shot_size: "Shot type",
   composition: "Composition",
   lighting: "Lighting",
   time_of_day: "Time of day",
@@ -33,6 +33,12 @@ const labels = {
   tag: "Subject",
   color: "Color",
 };
+const shotTypes = [
+  "Extreme wide shot", "Wide shot", "Full shot", "Medium wide shot",
+  "Medium shot", "Medium close-up", "Close-up", "Extreme close-up", "Insert shot",
+];
+const shotDeckExportHelp = "https://help.shotdeck.com/decks/export-a-deck/";
+const quickFilters = { film: "All films", shot_size: "All shot types" };
 const colorNames = {
   teal: "#447978",
   black: "#242626",
@@ -68,7 +74,8 @@ function safeLink(s) {
 function card(shot, ctx) {
   const saved = ctx.state.desk.favorites.includes(shot.id),
     selected = ctx.state.selected.has(shot.id);
-  return `<article class="shot-card${selected ? " selected" : ""}" draggable="true" data-shot="${h(shot.id)}"><div class="still"><button data-inspect aria-label="Inspect ${h(shot.title)}"><img src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}" loading="lazy"></button><label class="select-shot"><input type="checkbox" aria-label="Select ${h(shot.title)}" ${selected ? "checked" : ""}></label><button class="pin" data-pin title="Pin to canvas" aria-label="Pin ${h(shot.title)} to canvas">${icon("plus")}</button></div><div class="caption"><div><button class="bare shot-title" data-inspect>${h(shot.title)}</button><p>${h(shot.film || shot.source_name)}${shot.year ? ` <span>(${h(shot.year)})</span>` : ""}</p></div><button class="icon-btn favorite ${saved ? "active" : ""}" aria-pressed="${saved}" data-fave aria-label="Favorite ${h(shot.title)}">${icon("star")}</button></div></article>`;
+  const subject = shot.subject_title ?? shot.title;
+  return `<article class="shot-card${selected ? " selected" : ""}" draggable="true" data-shot="${h(shot.id)}"><div class="still"><button data-inspect aria-label="Inspect ${h(shot.title)}"><img src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}" loading="lazy"></button><label class="select-shot"><input type="checkbox" aria-label="Select ${h(shot.title)}" ${selected ? "checked" : ""}></label><button class="pin" data-pin title="Pin to canvas" aria-label="Pin ${h(shot.title)} to canvas">${icon("plus")}</button></div><div class="caption"><div><button class="bare shot-type${shot.shot_size ? "" : " missing-type"}" data-edit-type>${h(shot.shot_size || "Set shot type")}</button>${subject ? `<button class="bare shot-title" data-inspect>${h(subject)}</button>` : ""}<p>${h(shot.film || shot.source_name)}${shot.year ? ` <span>(${h(shot.year)})</span>` : ""}</p></div><button class="icon-btn favorite ${saved ? "active" : ""}" aria-pressed="${saved}" data-fave aria-label="Favorite ${h(shot.title)}">${icon("star")}</button></div></article>`;
 }
 async function detail(shot, ctx) {
   const clip = ctx.state.desk.clips[shot.id];
@@ -137,8 +144,8 @@ async function detail(shot, ctx) {
       }
     });
 }
-function editMetadata(shot, ctx) {
-  const fields = {
+function editMetadata(shot, ctx, framingOnly = false) {
+  const fields = framingOnly ? { shot_size: "Shot type", title: "Shot title", film: "Film" } : {
     title: "Shot title",
     ...Object.fromEntries(
       Object.entries(labels).filter(
@@ -153,45 +160,56 @@ function editMetadata(shot, ctx) {
     } : {}),
   };
   const box = modal(
-    "Edit shot metadata",
+    framingOnly ? "Set shot type" : "Edit shot metadata",
     `<form class="stack"><div class="form-grid">${Object.entries(fields)
       .map(
-        ([k, n]) =>
-          `<label>${h(n)}<input name="${h(k)}" value="${h(Array.isArray(shot[k]) ? shot[k].join(", ") : shot[k] || "")}" ${k === "title" ? "required" : ""}></label>`,
+        ([k, n]) => {
+          const value = k === "title" ? (shot.subject_title ?? shot.title) : shot[k];
+          const autocomplete = k === "shot_size" ? 'list="shot-type-options" placeholder="Choose or enter a shot type"' : "";
+          return `<label>${h(n)}<input name="${h(k)}" value="${h(Array.isArray(value) ? value.join(", ") : value)}" ${autocomplete} ${k === "title" || (framingOnly && k === "shot_size") ? "required" : ""}></label>`;
+        },
       )
       .join(
         "",
-      )}</div><label>Description<textarea name="description">${h(shot.description)}</textarea></label><button class="primary">Save metadata</button></form>`,
+      )}</div><datalist id="shot-type-options">${shotTypes.map((type) => `<option value="${type}"></option>`).join("")}</datalist>${framingOnly ? "" : `<label>Description<textarea name="description">${h(shot.description)}</textarea></label>`}<button class="primary">${framingOnly ? "Save shot type" : "Save metadata"}</button></form>`,
   );
   $("form", box).onsubmit = guard(async (e) => {
     e.preventDefault();
     const values = formValues(e.target);
-    for (const k of ["tags", "colors"])
-      values[k] = values[k]
-        .split(",")
-        .map((x) => x.trim())
-        .filter(Boolean);
+    if (!framingOnly) {
+      for (const k of ["tags", "colors"])
+        values[k] = values[k].split(",").map((x) => x.trim()).filter(Boolean);
+    }
     const edited = await ctx.api(
       "/api/shots/" + encodeURIComponent(shot.id),
       values,
       "PUT",
     );
     await ctx.route();
-    await detail(edited, ctx);
+    if (framingOnly) closeModal();
+    else await detail(edited, ctx);
     toast("Metadata saved");
   });
 }
 async function mountLibrary(el, ctx) {
   const { state, api } = ctx;
   const kind = state.page;
+  const isFav = kind === "favorites";
+  const isShotDeck = () => !isFav && state.libraryCollection === "shotdeck";
+  function referenceQuery(filters) {
+    const params = new URLSearchParams(filters);
+    params.delete("collection");
+    if (isShotDeck()) params.set("collection", "shotdeck");
+    return params;
+  }
   let f = state.filters;
   if (kind === "titles") {
-    const result = await api("/api/shots?page_size=1");
+    const result = await api("/api/shots?" + referenceQuery({ page_size: 1 }));
     const films = result.facets.film || [];
     el.innerHTML = `<header class="page-head"><h1>Titles</h1><span class="count">${films.length} films</span></header><div class="title-grid"></div>`;
     for (const item of films) {
       const r = await api(
-        "/api/shots?" + new URLSearchParams({ film: item.value, page_size: 1 }),
+        "/api/shots?" + referenceQuery({ film: item.value, page_size: 1 }),
       );
       const s = r.shots[0];
       if (!s) continue;
@@ -206,10 +224,10 @@ async function mountLibrary(el, ctx) {
     }
     return;
   }
-  const isFav = kind === "favorites";
-  el.innerHTML = `<header class="page-head"><div><h1>${isFav ? "Favorites" : "Shot library"}</h1><p class="subhead">${isFav ? "References you’ve marked for another look." : "Find the frame for your next scene."}</p></div><button id="open-board">${icon("canvas")} Canvas</button></header>
+  el.innerHTML = `<header class="page-head"><div><h1>${isFav ? "Favorites" : "Shot library"}</h1>${isFav ? '<p class="subhead">References you’ve marked for another look.</p>' : ""}</div><button id="open-board">${icon("canvas")} Canvas</button></header>
+  ${isFav ? "" : `<div class="reference-toolbar"><div class="reference-scopes" role="group" aria-label="Reference collection"><button type="button" data-reference-scope="shotdeck">ShotDeck</button><button type="button" data-reference-scope="all">All references</button></div><button type="button" id="import-deck" hidden>${icon("plus")} Import ShotDeck deck</button></div>`}
   <form class="searchbar" role="search">${icon("search")}<input id="search" type="search" autocomplete="off" aria-label="Search shots" placeholder="Search light, subject, composition, or film…" value="${h(f.q || "")}"><button type="button" id="filters" aria-expanded="false">${icon("filter")} Filters</button></form>
-  <div class="filter-drawer" hidden></div><div class="query-chips chips"></div><div id="library-body" aria-live="polite"></div>`;
+  <div class="quick-filters" hidden></div><div class="filter-drawer" hidden></div><div class="query-chips chips"></div><div id="library-body" aria-live="polite"></div>`;
   $("#open-board", el).onclick = () => {
     state.canvasOpen = !state.canvasOpen;
     ctx.sidebars();
@@ -221,27 +239,47 @@ async function mountLibrary(el, ctx) {
     facets = null,
     selection = false;
   const body = $("#library-body", el),
-    filterBox = $(".filter-drawer", el);
+    filterBox = $(".filter-drawer", el),
+    searchbar = $(".searchbar", el),
+    quick = $(".quick-filters", el),
+    importDeck = $("#import-deck", el);
+  function setFilter(key, value) {
+    if (value) f[key] = value;
+    else delete f[key];
+    page = 1;
+    return load();
+  }
+  function resetFilters() {
+    clearTimeout(timer);
+    state.filters = f = {};
+    $("#search", el).value = "";
+    page = 1;
+  }
+  const scopes = $$("[data-reference-scope]", el);
+  for (const button of scopes) {
+    button.onclick = guard(async () => {
+      if (state.libraryCollection === button.dataset.referenceScope) return;
+      state.libraryCollection = button.dataset.referenceScope;
+      state.selected.clear();
+      selection = false;
+      resetFilters();
+      await load();
+    });
+  }
+  if (importDeck) importDeck.onclick = () => importShotDeck(ctx);
   function filterControls() {
     const opts = Object.entries(labels).filter(
       ([k]) =>
-        (facets[k === "tag" ? "tags" : k === "color" ? "colors" : k] || [])
+        !Object.hasOwn(quickFilters, k) && (facets[k === "tag" ? "tags" : k === "color" ? "colors" : k] || [])
           .length,
     );
     filterBox.innerHTML = `<div class="filter-fields">${opts.map(([k, n]) => `<label>${h(n)}<select data-filter="${k}"><option value="">All</option>${(facets[k === "tag" ? "tags" : k === "color" ? "colors" : k] || []).map((v) => `<option ${f[k] === v.value ? "selected" : ""} value="${h(v.value)}">${h(v.value)} (${v.count})</option>`).join("")}</select></label>`).join("")}</div><div class="row"><button data-save>Save search</button><button data-reset>Reset filters</button></div>${state.desk.searches.length ? `<h3>Saved searches</h3><div class="saved-list">${state.desk.searches.map((s, i) => `<span><button data-load="${i}">${h([...new URLSearchParams(s).values()].join(" / "))}</button><button data-forget="${i}" aria-label="Remove saved search">${icon("close")}</button></span>`).join("")}</div>` : ""}`;
     $$("[data-filter]", filterBox).forEach(
       (s) =>
-        (s.onchange = guard(async () => {
-          if (s.value) f[s.dataset.filter] = s.value;
-          else delete f[s.dataset.filter];
-          page = 1;
-          await load();
-        })),
+        (s.onchange = guard(() => setFilter(s.dataset.filter, s.value))),
     );
     $("[data-reset]", filterBox).onclick = guard(async () => {
-      state.filters = f = {};
-      $("#search", el).value = "";
-      page = 1;
+      resetFilters();
       await load();
     });
     $("[data-save]", filterBox).onclick = guard(async () => {
@@ -257,6 +295,7 @@ async function mountLibrary(el, ctx) {
           state.filters = f = Object.fromEntries(
             new URLSearchParams(state.desk.searches[+b.dataset.load]),
           );
+          delete f.collection;
           $("#search", el).value = f.q || "";
           page = 1;
           await load();
@@ -278,10 +317,32 @@ async function mountLibrary(el, ctx) {
     const n = ++request;
     const params = { ...f, page: String(page), page_size: "24" };
     if (isFav) params.ids = state.desk.favorites.join(",");
-    const r = await api("/api/shots?" + new URLSearchParams(params));
+    const r = await api("/api/shots?" + referenceQuery(params));
     if (n !== request || !el.isConnected) return;
     facets = r.facets;
     knownSize = r.library_total;
+    const needsDeck = isShotDeck() && !knownSize;
+    for (const button of scopes) {
+      button.setAttribute("aria-pressed", String(state.libraryCollection === button.dataset.referenceScope));
+    }
+    searchbar.hidden = needsDeck;
+    quick.hidden = needsDeck;
+    if (importDeck) importDeck.hidden = !isShotDeck() || needsDeck;
+    if (needsDeck) {
+      filterBox.hidden = true;
+      $("#filters", el).setAttribute("aria-expanded", "false");
+      $(".query-chips", el).replaceChildren();
+      body.innerHTML = `<div class="empty shotdeck-empty"><h2>Import a ShotDeck deck</h2><p>Choose a deck ZIP exported from your ShotDeck account.</p><div class="row"><button class="primary" data-choose-deck>${icon("plus")} Choose a deck ZIP</button><a href="${shotDeckExportHelp}" target="_blank" rel="noopener noreferrer">How to export a deck</a><a href="https://shotdeck.com/" target="_blank" rel="noopener noreferrer">Browse ShotDeck</a></div></div>`;
+      $("[data-choose-deck]", body).onclick = () => importShotDeck(ctx);
+      return;
+    }
+    quick.innerHTML = Object.entries(quickFilters).map(([field, placeholder]) => {
+      const options = facets[field] || [];
+      return `<label>${labels[field]}<select data-quick="${field}" ${options.length ? "" : "disabled"}><option value="">${placeholder}</option>${options.map(({ value }) => `<option value="${h(value)}" ${f[field] === value ? "selected" : ""}>${h(value)}</option>`).join("")}</select></label>`;
+    }).join("");
+    for (const select of $$("[data-quick]", quick)) {
+      select.onchange = guard(() => setFilter(select.dataset.quick, select.value));
+    }
     if (!filterBox.hidden) filterControls();
     $(".query-chips", el).innerHTML = Object.entries(f)
       .filter(([k]) => k !== "sort" && k !== "q")
@@ -365,6 +426,7 @@ async function mountLibrary(el, ctx) {
       $$("[data-inspect]", node).forEach(
         (b) => (b.onclick = guard(() => detail(shot, ctx))),
       );
+      $("[data-edit-type]", node).onclick = () => editMetadata(shot, ctx, true);
       $("[data-pin]", node).onclick = guard(async () => {
         await ctx.pin([shot.id]);
         ctx.openCanvas();
@@ -412,7 +474,9 @@ async function mountLibrary(el, ctx) {
     if (!el.isConnected) return;
     try {
       if (!document.hidden && !document.querySelector("dialog[open]") && !selection) {
-        const {count} = await api("/api/library-size");
+        const count = isShotDeck()
+          ? (await api("/api/shots?" + referenceQuery({ page_size: 1 }))).library_total
+          : (await api("/api/library-size")).count;
         if (count !== knownSize && el.isConnected) await load();
       }
     } catch {
@@ -421,6 +485,34 @@ async function mountLibrary(el, ctx) {
     if (el.isConnected) setTimeout(checkForArrivals, 45000);
   }
   setTimeout(checkForArrivals, 45000);
+}
+function importShotDeck(ctx) {
+  const box = modal(
+    "Import a ShotDeck deck",
+    `<form class="stack"><label>ShotDeck deck ZIP<input name="deck" type="file" accept=".zip,application/zip,application/x-zip-compressed" required></label><div class="row"><button type="submit" class="primary">Import deck</button><a href="${shotDeckExportHelp}" target="_blank" rel="noopener noreferrer">How to export a deck</a></div><output role="status"></output></form>`,
+  );
+  const form = $("form", box);
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const file = form.elements.deck.files[0];
+    if (!file) return;
+    const out = $("output", form), button = $("button", form);
+    button.disabled = true;
+    out.textContent = "Importing deck…";
+    try {
+      const result = await ctx.api("/api/shotdeck/import", file.slice(0, file.size, "application/zip"));
+      ctx.state.libraryCollection = "shotdeck";
+      ctx.state.filters = {};
+      ctx.state.selected.clear();
+      closeModal();
+      toast(result.imported ? `${result.imported} ShotDeck ${result.imported === 1 ? "frame" : "frames"} imported` : "This deck’s frames are already in the library.");
+      ctx.go("library");
+    } catch (err) {
+      out.textContent = err.message;
+    } finally {
+      button.disabled = false;
+    }
+  };
 }
 function importShot(ctx) {
   const box = modal(

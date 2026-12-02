@@ -14,8 +14,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
+from . import __version__
 from .runtime import WorkspaceInUse, WorkspaceLock, default_data_dir
 from .catalog import Catalog
+from .shotdeck import MAX_ARCHIVE, receive_deck
 from .chat import Conversations
 from .desk import Desk
 from .knowledge import Knowledge
@@ -144,6 +146,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.headers.get("X-Director-Token", ""), server.token
             ):
                 return self.reply({"error": "Reload Director to reconnect to this workspace."}, 403)
+            if path == "/api/shotdeck/import" and method == "POST":
+                if self.headers.get("Origin") != server.origin:
+                    return self.reply({"error": "Import the deck from the local Director workspace."}, 403)
+                if self.headers.get_content_type() != "application/zip":
+                    return self.reply({"error": "Choose a ShotDeck JPEG ZIP."}, 415)
+                size = int(self.headers.get("Content-Length", "0"))
+                if size > MAX_ARCHIVE:
+                    return self.reply({"error": "ShotDeck ZIPs can be up to 256 MiB."}, 413)
+                return self.reply(receive_deck(server.catalog, self.rfile, size, params), 201)
             if self.headers.get_content_type() != "application/json":
                 return self.reply({"error": "Expected JSON."}, 415)
             size = int(self.headers.get("Content-Length", "0"))
@@ -153,7 +164,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(params, dict):
                 raise ValueError("Expected an object.")
         if path == "/api/session" and method == "GET":
-            return self.reply({"token": server.token, "version": "0.1.0"})
+            return self.reply({"token": server.token, "version": __version__})
         if path == "/api/shots" and method == "GET":
             return self.reply(server.catalog.search(params))
         if path == "/api/library-size" and method == "GET":

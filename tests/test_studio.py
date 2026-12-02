@@ -188,7 +188,7 @@ class StudioTests(unittest.TestCase):
         tools = dispatch({"method": "tools/list"}, self.root)["tools"]
         self.assertEqual({tool["name"] for tool in tools}, {"director_list_boards", "director_get_board", "director_get_frame"})
 
-    def test_mcp_frame_image_is_pinned_catalog_media_only(self):
+    def pinned_bridge_image(self, shot):
         self.save([{"id": "pinned-frame", "shot_id": "known-shot", "title": "Selected still"}])
         media = self.root / "media"
         media.mkdir()
@@ -196,10 +196,14 @@ class StudioTests(unittest.TestCase):
         raw = (Path(__file__).resolve().parents[1] / "director" / "seeds" / "sintel-03.jpg").read_bytes()
         (media / filename).write_bytes(raw)
         with closing(sqlite3.connect(self.root / "catalog.sqlite3")) as connection:
-            connection.execute("CREATE TABLE shots (id TEXT PRIMARY KEY, media TEXT)")
-            connection.execute("INSERT INTO shots VALUES (?,?)", ("known-shot", filename))
+            connection.execute("CREATE TABLE shots (id TEXT PRIMARY KEY, media TEXT, payload TEXT NOT NULL)")
+            connection.execute("INSERT INTO shots VALUES (?,?,?)", ("known-shot", filename, json.dumps(shot)))
             connection.commit()
         request = {"method": "tools/call", "params": {"name": "director_get_frame", "arguments": {"board_id": self.board["id"], "frame_id": "pinned-frame"}}}
+        return request, raw
+
+    def test_mcp_frame_image_is_pinned_catalog_media_only(self):
+        request, raw = self.pinned_bridge_image({"provenance_kind": "personal_import"})
         result = dispatch(request, self.root)
         self.assertEqual(result["content"][1]["mimeType"], "image/jpeg")
         self.assertEqual(base64.b64decode(result["content"][1]["data"]), raw)
@@ -212,6 +216,25 @@ class StudioTests(unittest.TestCase):
             connection.commit()
         with self.assertRaisesRegex(ValueError, "Invalid catalog"):
             dispatch(request, self.root)
+
+    def test_shotdeck_frame_returns_text_framing_without_image_or_source_links(self):
+        request, raw = self.pinned_bridge_image({
+            "provenance_kind": "shotdeck_reference", "license": "CC0 1.0", "film": "Fixture film",
+            "shot_size": "Close-up", "lighting": "Practical light", "colors": ["Blue"],
+            "image_url": "/media/known-shot", "source_url": "https://private.example/still?private=token",
+            "description": "Browse https://private.example/cropped-still for the larger image",
+        })
+        result = dispatch(request, self.root)
+        self.assertEqual(["text"], [block["type"] for block in result["content"]])
+        metadata = result["structuredContent"]
+        self.assertTrue(metadata["reference_only"])
+        self.assertEqual("Close-up", metadata["visual_metadata"]["shot_size"])
+        self.assertEqual("Practical light", metadata["visual_metadata"]["lighting"])
+        self.assertEqual(["Blue"], metadata["visual_metadata"]["colors"])
+        serialized = json.dumps(result)
+        self.assertNotIn("private.example", serialized)
+        self.assertNotIn("/media/", serialized)
+        self.assertNotIn(base64.b64encode(raw).decode("ascii"), serialized)
 
     def test_remote_mcp_sse_stops_at_matching_response(self):
         class Response(io.BytesIO):

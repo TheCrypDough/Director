@@ -2,6 +2,8 @@
 
 Version 0.1.0 · 2026-12-01 UTC. Public sharing is disabled by default. Director does not provision hosting, change firewall rules, deploy a service, upload the live workspace, or publish anything when the export dialog opens.
 
+ShotDeck deck exports are for private reference. Director excludes those original JPEGs from public snapshots. Local contact sheets carry the credit and reference-use notice. [ShotDeck image-use guidance](https://help.shotdeck.com/content/how-can-i-use-the-images-on-shotdeck/)
+
 ## Operator setup
 
 An operator may separately provision an ordinary static web host with a dedicated writable directory and public HTTPS directory URL, then set both variables before launching Director:

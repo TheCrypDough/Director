@@ -67,6 +67,12 @@ One bounded probe was unsuitable: `core-feature-find <Director/static/studio.js>
 
 The same bounded commands were rerun on Director's expanded public UI on December 2 UTC. REA parsed nine JavaScript files and reported 13,397 AST nodes, 21 findings and zero parse failures. Its graph remains partial. Craft's inventory hashed 185,677 bytes over 14 files. Its map reported 10 modules, 136 functions, 242 nodes and 396 edges. Its summary lists four endpoint observations while the detailed inventory contains five, including three expressions with a dynamic component and the literal Higgsfield help link. The [sanitized measurement record](evidence/release-tool-measurements.json) preserves the observations and hashes for the scanned assets.
 
+## ShotDeck import and caption verification
+
+On December 2 at 14:02 UTC, a fresh offline Director workspace opened the empty ShotDeck library. The browser imported a ZIP containing one synthetic 120 × 80 JPEG and assigned **Wide shot** using Director's editor. REA 7.0.0 ran `inspect-web-page` against that loopback tab and observed the locally served `IMG` and a non-ignored accessibility button named **Wide shot**. Chromium measured the shot-type line 8 CSS pixels below the image, with the subject title underneath. The served JPEG matched the input byte for byte.
+
+This run verified Director's local implementation with a synthetic fixture. It involved no real ShotDeck deck or catalog access. REA evidence ID `ev_b488cf7e4eccb3b11bea0f36c52ad2cf69cac84e17705da3a03d6bdb0f73d5c5`. Raw evidence SHA-256 `223413311305ed09b4a9d11de68eb2200cac5e6be051f4286e4f7625b5f00214`. The temporary workspace and fixture were removed after capture.
+
 ## What the artifacts establish
 
 Both tools recognized the application's shared `api(path)` request wrapper. REA represented its fetch target as unresolved `path`; Craft represented it as `{path}`. They also found the literal `/api/session` request. Consequently their endpoint totals do not inventory every application's dynamic API call. We confirmed this by reading `static/ui.js` and the explicit `api('/api/studio/...')` call sites. The correct follow-up is affected API/browser tests, not an inference that only two application endpoints exist.

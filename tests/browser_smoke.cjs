@@ -6,13 +6,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {spawn} = require('node:child_process');
+const {execFileSync, spawn} = require('node:child_process');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const root = path.resolve(__dirname, '..');
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'director-browser-smoke-'));
 const hosted = path.join(fixture, 'static-output');
 fs.mkdirSync(hosted);
-const server = spawn(process.env.PYTHON || 'python', ['-m', 'director', '--port', '0', '--offline', '--no-browser', '--data-dir', path.join(fixture, 'private')], {
+const python = process.env.PYTHON || 'python';
+const server = spawn(python, ['-m', 'director', '--port', '0', '--offline', '--no-browser', '--data-dir', path.join(fixture, 'private')], {
   cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
   env: {...process.env, DIRECTOR_SHARE_DIR: hosted, DIRECTOR_SHARE_BASE_URL: 'https://snapshot.example.invalid/'}
 });
@@ -43,11 +44,28 @@ const check = text => {checks.push(text); console.log('PASS ' + text);};
   page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
   await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-  await page.goto(origin);
+  function libraryResponse(collection, filter = {}) {
+    return page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/shots' && url.searchParams.get('collection') === collection &&
+        Object.entries(filter).every(([field, value]) => url.searchParams.get(field) === value) && response.ok();
+    });
+  }
+  async function chooseCollection(name, collection) {
+    await Promise.all([libraryResponse(collection), page.getByRole('button', {name, exact: true}).click()]);
+    await page.locator(`[data-reference-scope="${collection || 'all'}"][aria-pressed="true"]`).waitFor();
+  }
+  await Promise.all([libraryResponse('shotdeck'), page.goto(origin)]);
+  await page.getByRole('heading', {name: 'Import a ShotDeck deck', exact: true}).waitFor();
+  assert.equal(await page.locator('.shot-card').count(), 0);
+  assert.equal(await page.getByRole('link', {name: 'How to export a deck'}).getAttribute('href'), 'https://help.shotdeck.com/decks/export-a-deck/');
+  assert.equal(await page.getByRole('link', {name: 'Browse ShotDeck'}).getAttribute('href'), 'https://shotdeck.com/');
+  check('startup shows the empty ShotDeck library and links to the official deck export instructions');
+  await chooseCollection('All references', null);
   await page.locator('.shot-card').first().waitFor();
   const initialCount = await page.locator('.shot-card').count();
   assert(initialCount > 1, 'Starter library must load');
-  check('library loads local seeded shots without external requests');
+  check('All references deliberately reveals the existing local library');
   const api = async (route, payload, method) => page.evaluate(async ({route, payload, method}) => {
     const {token} = await (await fetch('/api/session')).json();
     const response = await fetch(route, {method: method || (payload ? 'POST' : 'GET'), headers: {'X-Director-Token': token, 'Content-Type': 'application/json'}, body: payload ? JSON.stringify(payload) : undefined});
@@ -91,17 +109,6 @@ const check = text => {checks.push(text); console.log('PASS ' + text);};
   assert(await page.locator('#right-panel').isHidden());
   await page.locator('#open-board').click();
   await page.locator('#right-panel:not([hidden])').waitFor();
-  if (process.env.DIRECTOR_README_SCREENSHOT) {
-    await page.locator('#nav a[href="#library"]').click();
-    await page.getByLabel('Search shots', {exact: true}).fill('Tears of Steel');
-    await page.waitForResponse(response => response.url().includes('/api/shots?') && response.url().includes('q=Tears'));
-    await page.locator('.shot-card img').first().waitFor();
-    await page.waitForFunction(() => [...document.querySelectorAll('.shot-card img')].every(image => image.complete));
-    await page.locator('#notice.visible').waitFor({state: 'hidden'});
-    await page.getByRole('heading', {name: 'Shot library', exact: true}).click();
-    fs.mkdirSync(path.dirname(process.env.DIRECTOR_README_SCREENSHOT), {recursive: true});
-    await page.screenshot({path: process.env.DIRECTOR_README_SCREENSHOT, animations: 'disabled'});
-  }
   await page.locator('.shot-card').first().dragTo(page.locator('#right-panel .drawer-drop'));
   await page.waitForFunction(() => document.querySelectorAll('#right-panel .mini-frame').length === 2);
   check('pin, retractable canvas drawer and drag-to-pin work');
@@ -181,7 +188,10 @@ const check = text => {checks.push(text); console.log('PASS ' + text);};
   await page.getByRole('heading', {name: 'Isolated second project', exact: true}).waitFor();
   const secondBoard = (await api('/api/studio/boards')).boards.find(board => board.title === 'Isolated second project');
   assert.equal(secondBoard.frames.length, 0);
-  await page.locator('#nav a[href="#library"]').click(); await page.locator('.shot-card').first().waitFor();
+  await page.locator('#nav a[href="#library"]').click();
+  await page.getByRole('heading', {name: 'Import a ShotDeck deck', exact: true}).waitFor();
+  await chooseCollection('All references', null);
+  await page.locator('.shot-card').first().waitFor();
   await page.locator('.shot-card').first().locator('[data-pin]').click();
   await page.locator('#right-panel .mini-frame').first().waitFor();
   assert.equal((await api('/api/studio/boards/' + secondBoard.id)).board.frames.length, 1);
@@ -224,6 +234,76 @@ const check = text => {checks.push(text); console.log('PASS ' + text);};
   await page.locator('#dialog[open]').waitFor({state: 'hidden'});
   assert((await api('/api/shots?q=Smoke+fixture+image+import')).shots.some(shot => shot.title === 'Smoke fixture image import'));
   check('local owned-image import succeeds');
+
+  await chooseCollection('ShotDeck', 'shotdeck');
+  const fixtureImages = await page.evaluate(() => ['#126888', '#5d354f'].map(color => {
+    const image = document.createElement('canvas');
+    image.width = 96;
+    image.height = 72;
+    const drawing = image.getContext('2d');
+    drawing.fillStyle = color;
+    drawing.fillRect(0, 0, image.width, image.height);
+    drawing.fillStyle = '#f2deb8';
+    drawing.fillRect(11, 7, 61, 40);
+    return image.toDataURL('image/jpeg', 0.9).split(',')[1];
+  }));
+  const deck = path.join(fixture, 'synthetic-deck.zip');
+  execFileSync(python, ['-c', [
+    'import base64, json, sys, zipfile',
+    'with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as deck:',
+    '    for index, image in enumerate(json.load(sys.stdin), 1):',
+    '        deck.writestr(f"Fixture/Synthetic frame {index}.jpg", base64.b64decode(image))'
+  ].join('\n'), deck], {input: JSON.stringify(fixtureImages)});
+  await page.getByRole('button', {name: 'Choose a deck ZIP', exact: true}).click();
+  await page.getByLabel('ShotDeck deck ZIP', {exact: true}).setInputFiles(deck);
+  const [deckResponse] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/shotdeck/import'),
+    page.getByRole('button', {name: 'Import deck', exact: true}).click()
+  ]);
+  assert.equal(deckResponse.status(), 201);
+  assert.equal(await deckResponse.request().headerValue('content-type'), 'application/zip');
+  const {imported, ids} = await deckResponse.json();
+  assert.equal(imported, 2);
+  const firstDeckCard = page.locator(`.shot-card[data-shot="${ids[0]}"]`);
+  await firstDeckCard.waitFor();
+  assert.equal(await page.locator('.shot-card').count(), 2);
+  assert.equal(await page.getByRole('button', {name: 'Set shot type', exact: true}).count(), 2);
+  const originalImage = await page.request.get(origin + await firstDeckCard.locator('img').getAttribute('src'));
+  assert.deepEqual(await originalImage.body(), Buffer.from(fixtureImages[0], 'base64'));
+  assert.equal(await firstDeckCard.locator('img').evaluate(image => getComputedStyle(image).objectFit), 'contain');
+  check('ShotDeck ZIP import keeps each original JPEG private and unmodified, with no inferred shot type');
+
+  await firstDeckCard.getByRole('button', {name: 'Set shot type', exact: true}).click();
+  const framingDialog = page.getByRole('dialog', {name: 'Set shot type'});
+  await framingDialog.getByLabel('Shot type', {exact: true}).fill('Wide shot');
+  await framingDialog.getByLabel('Film', {exact: true}).fill('Synthetic fixture film');
+  await framingDialog.getByLabel('Shot title', {exact: true}).fill('A rectangular field');
+  await framingDialog.getByRole('button', {name: 'Save shot type', exact: true}).click();
+  await firstDeckCard.getByRole('button', {name: 'Wide shot', exact: true}).waitFor();
+  assert.equal(await firstDeckCard.locator('.caption > div > :first-child').textContent(), 'Wide shot');
+  assert.equal(await firstDeckCard.locator('.shot-title').textContent(), 'A rectangular field');
+  assert.equal(await firstDeckCard.locator('.caption p').textContent(), 'Synthetic fixture film');
+  await firstDeckCard.locator('[data-pin]').click();
+  await page.locator('#right-panel .mini-frame').filter({hasText: 'Wide shot · A rectangular field'}).waitFor();
+  const pinned = (await api('/api/studio/boards/' + originalBoard.id)).board.frames.find(frame => frame.shot_id === ids[0]);
+  assert.equal(pinned.title, 'Wide shot · A rectangular field');
+  assert.deepEqual(await page.getByRole('combobox', {name: 'Film', exact: true}).locator('option').allTextContents(), ['All films', 'Synthetic fixture film']);
+  await Promise.all([
+    libraryResponse('shotdeck', {shot_size: 'Wide shot'}),
+    page.getByRole('combobox', {name: 'Shot type', exact: true}).selectOption('Wide shot')
+  ]);
+  await page.getByText('Shot type / Wide shot', {exact: true}).waitFor();
+  assert.equal(await page.locator('.shot-card').count(), 1);
+  await Promise.all([
+    libraryResponse('shotdeck', {q: 'Smoke fixture image import'}),
+    page.getByLabel('Search shots', {exact: true}).fill('Smoke fixture image import')
+  ]);
+  await page.getByRole('heading', {name: 'No matching shots', exact: true}).waitFor();
+  await page.locator('a[href="#titles"]').click();
+  await page.getByRole('button', {name: /Synthetic fixture film/}).waitFor();
+  assert.equal(await page.locator('.film-tile').count(), 1);
+  check('assigned framing appears immediately below the still, with scoped filters, search and title counts');
+
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   if (process.env.DIRECTOR_SMOKE_OUTPUT) {
     fs.mkdirSync(process.env.DIRECTOR_SMOKE_OUTPUT, {recursive: true});

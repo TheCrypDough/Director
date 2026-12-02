@@ -47,8 +47,9 @@ async function api(path, payload, method) {
   const verb = method || (payload === undefined ? "GET" : "POST");
   const options = { method: verb, headers: { "X-Director-Token": token } };
   if (verb !== "GET") {
-    options.headers["Content-Type"] = "application/json";
-    options.body = JSON.stringify(payload ?? {});
+    const binary = payload instanceof Blob;
+    options.headers["Content-Type"] = binary ? payload.type : "application/json";
+    options.body = binary ? payload : JSON.stringify(payload ?? {});
   }
   const response = await fetch(path, options);
   const body = await response.json();
