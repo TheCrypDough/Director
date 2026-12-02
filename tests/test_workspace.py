@@ -1,6 +1,7 @@
 """HTTP integration tests through the same entry points used by the browser."""
 import base64
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -56,6 +57,38 @@ class WorkspaceHTTP(unittest.TestCase):
         with urllib.request.urlopen(self.server.origin + "/") as page:
             self.assertIn(b"Director", page.read())
             self.assertEqual(page.getheader("Cross-Origin-Resource-Policy"), "same-origin")
+
+    def test_frozen_mac_static_link_serves_app_without_exposing_sibling_resources(self):
+        contents = Path(self.temp.name) / "Director.app" / "Contents"
+        frameworks = contents / "Frameworks"
+        resources = contents / "Resources"
+        static = resources / "static"
+        static.mkdir(parents=True)
+        frameworks.mkdir()
+        (static / "index.html").write_text("<html>Director fixture</html>", encoding="utf-8")
+        (static / "app.js").write_text("/* Director fixture */", encoding="utf-8")
+        (resources / "private.txt").write_text("Sibling resource", encoding="utf-8")
+
+        def link_directory(link, destination):
+            if os.name == "nt":
+                subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(destination)],
+                               check=True, capture_output=True)
+            else:
+                link.symlink_to(destination, target_is_directory=True)
+
+        link_directory(frameworks / "static", static)
+        link_directory(static / "outside", resources)
+        with patch("director.server.ROOT", frameworks):
+            with urllib.request.urlopen(self.server.origin + "/") as page:
+                self.assertIn(b"Director fixture", page.read())
+                self.assertIsNone(page.getheader("Content-Disposition"))
+            with urllib.request.urlopen(self.server.origin + "/app.js") as script:
+                self.assertEqual("text/javascript; charset=utf-8", script.getheader("Content-Type"))
+            for path in ("/outside/private.txt", "/%2e%2e/private.txt"):
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    self.fetch(path)
+                self.assertEqual(404, error.exception.code)
+                error.exception.close()
 
     def test_chat_persists_answer_in_its_project_and_loads_public_skill(self):
         board = self.fetch("/api/studio/boards")["boards"][0]["id"]

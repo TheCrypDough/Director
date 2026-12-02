@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import traceback
 import urllib.request
 import webbrowser
 import zipfile
@@ -378,7 +379,9 @@ def main():
                 print("Director source refresh failed: " + str(error), file=sys.stderr)
             return 1
         if options.self_test_output:
-            options.self_test_output.write_text(json.dumps({"status": "failed", "error": str(error)}), encoding="utf-8")
+            failure = {"status": "failed", "error": str(error)[:2000],
+                       "traceback": traceback.format_exc(limit=12)[-6000:]}
+            options.self_test_output.write_text(json.dumps(failure, indent=2) + "\n", encoding="utf-8")
             raise SystemExit(1)
         try:
             from tkinter import messagebox

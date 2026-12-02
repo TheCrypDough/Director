@@ -117,7 +117,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         if kind.startswith("video/"):
             self.send_header("Accept-Ranges", "bytes")
-        if download or kind in {"text/html", "image/svg+xml"} and path.parent != ROOT / "static":
+        if download or kind in {"text/html", "image/svg+xml"} and path.parent != (ROOT / "static").resolve():
             from urllib.parse import quote
             self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(path.name))
         self.end_headers()
@@ -205,7 +205,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.serve_file(server.knowledge.file(path), True)
             if path.startswith("/clips/"):
                 return self.serve_file(server.desk.file(path))
-            root = ROOT / "static"
+            root = (ROOT / "static").resolve()
             static = (root / ("index.html" if path == "/" else path.lstrip("/"))).resolve()
             if static.is_relative_to(root):
                 return self.serve_file(static)
