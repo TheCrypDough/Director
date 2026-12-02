@@ -1,5 +1,5 @@
 import { $, $$, h, icon, api, toast, guard } from "./ui.js";
-import { mountLibrary, mountSources, importShot } from "./library.js";
+import { mountLibrary, mountSources, importShot, originalsCollection, libraryFilterParams, readLibraryFilters } from "./library.js";
 import { mountCanvas, mountCanvasDrawer, newProject } from "./canvas.js";
 import { mountChat } from "./chat.js";
 import { installCanvasDock } from "./canvas-dock.js";
@@ -17,6 +17,8 @@ const pages = {
   book: "Field guide",
   feeds: "Shot sources",
 };
+let defaultLibraryCollection = "shotdeck";
+const referenceCollections = new Set(["shotdeck", "all", originalsCollection]);
 const state = {
   page: "library",
   board: null,
@@ -35,6 +37,7 @@ const ctx = {
   state,
   api,
   go,
+  syncLibraryHistory,
   updateBoards,
   selectBoard,
   pin,
@@ -48,9 +51,19 @@ document.body.insertAdjacentHTML(
   `<aside id="left-panel" class="drawer left" hidden aria-label="Workspace panel"></aside><aside id="right-panel" class="drawer right" hidden aria-label="Canvas drawer"></aside><button id="float-chat" class="float-chat">${icon("film")} Ask Director</button><aside id="chat-float-panel" class="chat-float-panel" aria-label="Floating AI chat" hidden></aside>`,
 );
 const updateDock = installCanvasDock(ctx);
+function pageHash(page) {
+  const params = libraryFilterParams(["library", "favorites"].includes(page) ? state.filters : {});
+  if (["library", "titles"].includes(page)) params.set("collection", state.libraryCollection);
+  return `#${page}${params.size ? "?" + params : ""}`;
+}
 function go(page) {
-  if (location.hash === "#" + page) route();
-  else location.hash = page;
+  const hash = pageHash(page);
+  if (location.hash === hash) return route();
+  location.hash = hash;
+}
+function syncLibraryHistory() {
+  const hash = pageHash(state.page);
+  if (location.hash !== hash) history.pushState(null, "", hash);
 }
 async function refreshDesk() {
   state.desk = await api("/api/desk/state");
@@ -124,6 +137,13 @@ function nav() {
           `<a href="#${key}" ${state.page === key ? 'aria-current="page"' : ""}>${icon(key === "favorites" ? "star" : key)}<span>${h(label)}</span></a>`,
       )
       .join("")}</div>`;
+  for (const anchor of $$(".rail-pages a", $("#nav"))) {
+    anchor.onclick = event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+      event.preventDefault();
+      go(anchor.hash.slice(1));
+    };
+  }
   $$("[data-left]").forEach(
     (b) =>
       (b.onclick = guard(async () => {
@@ -200,11 +220,18 @@ async function route() {
     cleanupPage = null;
   }
   const revision = ++state.version;
-  const target = location.hash.slice(1);
-  state.page = pages[target] ? target : "library";
+  const [target, query] = location.hash.slice(1).split("?", 2);
+  state.page = Object.hasOwn(pages, target) ? target : "library";
+  const params = new URLSearchParams(query);
+  if (["library", "favorites"].includes(state.page)) state.filters = readLibraryFilters(params);
+  if (["library", "titles"].includes(state.page)) {
+    const collection = params.get("collection");
+    state.libraryCollection = referenceCollections.has(collection) ? collection : defaultLibraryCollection;
+  }
   document.title = pages[state.page] + " — Director";
   nav();
   await sidebars();
+  if (revision !== state.version) return;
   root.innerHTML = "";
   const mount = document.createElement("section");
   root.append(mount);
@@ -239,7 +266,13 @@ window.addEventListener("keydown", (e) => {
 });
 async function boot() {
   try {
-    await Promise.all([updateBoards(), refreshDesk()]);
+    const [, , originals] = await Promise.all([
+      updateBoards(),
+      refreshDesk(),
+      api("/api/library-size?" + new URLSearchParams({collection: originalsCollection})),
+    ]);
+    defaultLibraryCollection = originals.count ? originalsCollection : "shotdeck";
+    state.libraryCollection = defaultLibraryCollection;
     await route();
   } catch (error) {
     root.innerHTML = `<h1>Workspace unavailable</h1><p>${h(error.message)}</p><button id="reload">Reconnect</button>`;

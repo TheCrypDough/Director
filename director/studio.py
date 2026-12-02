@@ -21,14 +21,22 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import zipfile
 from contextlib import contextmanager
+
+from .catalog import MAX_IMAGE, image_extension
 
 
 MCP_URL = "https://mcp.higgsfield.ai/mcp"
+MAX_DECK_MEDIA = 210 * 1024 * 1024
 
 
 def now():
     return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+def deck_slug(title):
+    return re.sub(r"[^\w]+", "-", title.lower()).strip("-")[:80].rstrip("-") or "untitled"
 
 
 class StudioError(ValueError):
@@ -196,6 +204,7 @@ class Studio:
         self.lock = threading.RLock()
         self.retired = False
         self.render_lock = threading.Lock()
+        self.deck_export_lock = threading.Lock()
         self.mcp = RemoteMCP()
         self.quote_lock = threading.Lock()
         self.quotes = {}
@@ -377,6 +386,66 @@ class Studio:
             return None
         result = (self.exports / name).resolve()
         return result if result.parent == self.exports.resolve() and result.is_file() else None
+
+    @contextmanager
+    def export_deck(self, board_id, revision=None):
+        with self.lock:
+            if self.retired:
+                raise StudioError("This Director workspace has closed.", 409)
+            board = self._find(board_id)
+            if not board:
+                raise StudioError("Board not found", 404)
+            if revision is not None and revision != str(board["revision"]):
+                raise StudioError("This board changed in another window. Reload Director and try again.", 409)
+            board = copy.deepcopy(board)
+        if not any(frame.get("shot_id") and frame.get("type") != "note" for frame in board["frames"]):
+            raise StudioError("Pin at least one reference before exporting a still deck.")
+        if not self.deck_export_lock.acquire(blocking=False):
+            raise StudioError("Another deck is downloading. Wait for it to finish and try again.", 409)
+        try:
+            with tempfile.TemporaryDirectory(prefix="director-deck-") as folder:
+                archive = Path(folder) / ("director-" + deck_slug(board["title"]) + ".zip")
+                self._write_deck(archive, board)
+                yield archive
+        finally:
+            self.deck_export_lock.release()
+
+    def _write_deck(self, archive, board):
+        manifest = [board["title"], "Director still deck · Private local export"]
+        if board.get("notes"):
+            manifest.extend(("", "Project notes", str(board["notes"])))
+        media_bytes = 0
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as deck:
+            for index, frame in enumerate(board["frames"], 1):
+                shot_id = None if frame.get("type") == "note" else frame.get("shot_id")
+                shot = self.catalog.get(shot_id) if shot_id else None
+                title = frame.get("title") or (shot or {}).get("title") or "Untitled"
+                manifest.extend(("", f"{index}. {title}"))
+                if frame.get("notes"):
+                    manifest.append(frame["notes"])
+                if not shot_id:
+                    continue
+                source = self.catalog.media_path(shot_id)
+                if not shot or not source:
+                    raise StudioError(f"Reference {index} is missing its catalog image.")
+                try:
+                    with source.open("rb") as file:
+                        data = file.read(MAX_IMAGE + 1)
+                    extension = image_extension(data)
+                except (OSError, ValueError) as error:
+                    raise StudioError(f"Could not read the original image for reference {index}.") from error
+                media_bytes += len(data)
+                if len(data) > MAX_IMAGE or media_bytes > MAX_DECK_MEDIA:
+                    raise StudioError("This still deck exceeds the export limit. Export a smaller set of references.")
+                filename = f"stills/{index:03d}-{deck_slug(title)}{extension}"
+                deck.writestr(filename, data)
+                manifest.append(f"Image: {filename}")
+                for key, label in (("film", "Title"), ("shot_size", "Shot type"), ("source_name", "Source"),
+                                   ("attribution", "Credit"), ("license", "Rights"), ("license_url", "Rights link"),
+                                   ("source_url", "Source link"), ("original_filename", "Original filename")):
+                    if shot.get(key):
+                        manifest.append(f"{label}: {shot[key]}")
+            deck.writestr("manifest.txt", "\n".join(manifest) + "\n")
 
     def handoff(self, board, options):
         shots = [{key: frame.get(key) for key in ("id", "shot_id", "title", "prompt", "notes", "duration")} for frame in board["frames"] if frame.get("type") != "note"]

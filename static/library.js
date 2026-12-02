@@ -39,7 +39,29 @@ const shotTypes = [
 ];
 const shotDeckExportHelp = "https://help.shotdeck.com/decks/export-a-deck/";
 const shotDeckNewReleases = "https://community.shotdeck.com/tuesday-drops/";
+const originalsCollection = "director_originals";
 const quickFilters = { film: "All films", shot_size: "All shot types" };
+const facetValues = value => Array.isArray(value) ? value : value ? [value] : [];
+function libraryFilterParams(filters) {
+  const params = new URLSearchParams();
+  for (const [field, value] of Object.entries(filters)) {
+    for (const item of facetValues(value)) params.append(field, item);
+  }
+  return params;
+}
+function readLibraryFilters(params) {
+  const filters = {};
+  for (const [field, value] of params) {
+    if (!value) continue;
+    if (Object.hasOwn(labels, field)) {
+      const chosen = filters[field] ??= [];
+      if (!chosen.includes(value)) chosen.push(value);
+    } else if (field === "q" || field === "sort") {
+      filters[field] = value;
+    }
+  }
+  return filters;
+}
 const colorNames = {
   teal: "#447978",
   black: "#242626",
@@ -72,18 +94,25 @@ function safeLink(s) {
     return "";
   }
 }
+function collectionForShot(shot) {
+  if (shot.provenance_kind === "director_original") return originalsCollection;
+  if (shot.provenance_kind === "shotdeck_reference") return "shotdeck";
+  return "all";
+}
 function card(shot, ctx) {
   const saved = ctx.state.desk.favorites.includes(shot.id),
     selected = ctx.state.selected.has(shot.id);
   const subject = shot.subject_title ?? shot.title;
-  return `<article class="shot-card${selected ? " selected" : ""}" draggable="true" data-shot="${h(shot.id)}"><div class="still"><button data-inspect aria-label="Inspect ${h(shot.title)}"><img src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}" loading="lazy"></button><label class="select-shot"><input type="checkbox" aria-label="Select ${h(shot.title)}" ${selected ? "checked" : ""}></label><button class="pin" data-pin title="Pin to canvas" aria-label="Pin ${h(shot.title)} to canvas">${icon("plus")}</button></div><div class="caption"><div><button class="bare shot-type${shot.shot_size ? "" : " missing-type"}" data-edit-type>${h(shot.shot_size || "Set shot type")}</button>${subject ? `<button class="bare shot-title" data-inspect>${h(subject)}</button>` : ""}<p>${h(shot.film || shot.source_name)}${shot.year ? ` <span>(${h(shot.year)})</span>` : ""}</p></div><button class="icon-btn favorite ${saved ? "active" : ""}" aria-pressed="${saved}" data-fave aria-label="Favorite ${h(shot.title)}">${icon("star")}</button></div></article>`;
+  const showSource = shot.film && collectionForShot(shot) === originalsCollection;
+  return `<article class="shot-card${selected ? " selected" : ""}" draggable="true" data-shot="${h(shot.id)}"><div class="still"><button data-inspect aria-label="Inspect ${h(shot.title)}"><img src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}" loading="lazy"></button><label class="select-shot"><input type="checkbox" aria-label="Select ${h(shot.title)}" ${selected ? "checked" : ""}></label><button class="pin" data-pin title="Pin to canvas" aria-label="Pin ${h(shot.title)} to canvas">${icon("plus")}</button></div><div class="caption"><div><button class="bare shot-type${shot.shot_size ? "" : " missing-type"}" data-edit-type>${h(shot.shot_size || "Set shot type")}</button>${subject ? `<button class="bare shot-title" data-inspect>${h(subject)}</button>` : ""}<p>${h(shot.film || shot.source_name)}${shot.year ? ` <span>(${h(shot.year)})</span>` : ""}${showSource ? ` · ${h(shot.source_name)}` : ""}</p></div><button class="icon-btn favorite ${saved ? "active" : ""}" aria-pressed="${saved}" data-fave aria-label="Favorite ${h(shot.title)}">${icon("star")}</button></div></article>`;
 }
 async function detail(shot, ctx) {
   const clip = ctx.state.desk.clips[shot.id];
   const link = safeLink(shot.source_url);
+  const original = collectionForShot(shot) === originalsCollection;
   const box = modal(
     shot.title,
-    `<div class="detail-view">${clip ? `<video controls preload="metadata" src="${h(clip)}"></video>` : `<img class="detail-image" src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}">`}<div class="detail-info"><div class="row spread"><h3>${h(shot.film || "Personal shot")} ${h(shot.year || "")}</h3><button class="primary" data-add>${icon("plus")} Pin to canvas</button></div><p>${h(shot.description)}</p><dl class="specs">${Object.entries(
+    `<div class="detail-view">${clip ? `<video controls preload="metadata" src="${h(clip)}"></video>` : `<img class="detail-image" src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}">`}<div class="detail-info"><div class="row spread"><h3>${h(shot.film || (original ? shot.source_name : "Personal shot"))} ${h(shot.year || "")}</h3><button class="primary" data-add>${icon("plus")} Pin to canvas</button></div><p>${h(shot.description)}</p>${original ? `<p class="muted">${h(shot.metadata_origin)}</p>` : ""}<dl class="specs">${Object.entries(
       labels,
     )
       .filter(([k]) => shot[k] && k !== "film")
@@ -114,6 +143,7 @@ async function detail(shot, ctx) {
   const related = document.createElement("button");
   related.textContent = "Find related shots";
   related.onclick = () => {
+    if (ctx.state.page === "favorites") ctx.state.libraryCollection = collectionForShot(shot);
     ctx.state.filters = shot.shot_size
       ? { shot_size: shot.shot_size }
       : shot.tags?.length
@@ -131,6 +161,7 @@ async function detail(shot, ctx) {
   $$("[data-tag]", box).forEach(
     (b) =>
       (b.onclick = () => {
+        if (ctx.state.page === "favorites") ctx.state.libraryCollection = collectionForShot(shot);
         ctx.state.filters = { tag: b.dataset.tag };
         closeModal();
         ctx.go("library");
@@ -168,6 +199,7 @@ function editMetadata(shot, ctx, framingOnly = false) {
       source_name: "Source name", source_url: "Source URL"
     } : {}),
   };
+  if (collectionForShot(shot) === originalsCollection) fields.film = "Project";
   const box = modal(
     framingOnly ? "Set shot type" : "Edit shot metadata",
     `<form class="stack"><div class="form-grid">${Object.entries(fields)
@@ -206,18 +238,21 @@ async function mountLibrary(el, ctx) {
   const revision = state.version;
   const isCurrent = () => el.isConnected && state.version === revision;
   const isFav = kind === "favorites";
-  const isShotDeck = () => !isFav && state.libraryCollection === "shotdeck";
+  const collection = () => isFav ? "all" : state.libraryCollection;
+  const isShotDeck = () => collection() === "shotdeck";
+  const isOriginals = () => collection() === originalsCollection;
   function referenceQuery(filters) {
-    const params = new URLSearchParams(filters);
+    const params = libraryFilterParams(filters);
     params.delete("collection");
-    if (isShotDeck()) params.set("collection", "shotdeck");
+    if (collection() !== "all") params.set("collection", collection());
     return params;
   }
   let f = state.filters;
   if (kind === "titles") {
     const result = await api("/api/shots?" + referenceQuery({ page_size: 1 }));
     const films = result.facets.film || [];
-    el.innerHTML = `<header class="page-head"><h1>Titles</h1><span class="count">${films.length} films</span></header><div class="title-grid"></div>`;
+    const group = isOriginals() ? "project" : "film";
+    el.innerHTML = `<header class="page-head"><h1>Titles</h1><span class="count">${films.length} ${group}${films.length === 1 ? "" : "s"}</span></header><div class="title-grid"></div>`;
     for (const item of films) {
       const r = await api(
         "/api/shots?" + referenceQuery({ film: item.value, page_size: 1 }),
@@ -226,7 +261,7 @@ async function mountLibrary(el, ctx) {
       if (!s) continue;
       const b = document.createElement("button");
       b.className = "film-tile";
-      b.innerHTML = `<img src="${h(s.thumbnail_url)}" alt=""><strong>${h(item.value)}</strong><span>${item.count} shots</span>`;
+      b.innerHTML = `<img src="${h(s.thumbnail_url)}" alt=""><strong>${h(item.value)}</strong><span>${item.count} ${item.count === 1 ? "shot" : "shots"}</span>`;
       b.onclick = () => {
         state.filters = { film: item.value };
         ctx.go("library");
@@ -237,7 +272,7 @@ async function mountLibrary(el, ctx) {
   }
   el.innerHTML = `<header class="page-head"><div><h1>${isFav ? "Favorites" : "Shot library"}</h1>${isFav ? '<p class="subhead">References you’ve marked for another look.</p>' : ""}</div></header>
   ${isFav ? "" : `<div class="reference-toolbar">
-    <div class="reference-scopes" role="group" aria-label="Reference collection"><button type="button" data-reference-scope="shotdeck">ShotDeck</button><button type="button" data-reference-scope="all">All references</button></div>
+    <div class="reference-scopes" role="group" aria-label="Reference collection"><button type="button" data-reference-scope="${originalsCollection}">Director originals</button><button type="button" data-reference-scope="shotdeck">ShotDeck</button><button type="button" data-reference-scope="all">All references</button></div>
     <div class="row" id="shotdeck-actions" ${isShotDeck() ? "" : "hidden"}>
       <a href="${shotDeckNewReleases}" target="_blank" rel="noopener noreferrer">New on ShotDeck</a>
       <button type="button" id="import-deck" hidden>${icon("plus")} Import ShotDeck deck</button>
@@ -261,11 +296,23 @@ async function mountLibrary(el, ctx) {
     quick = $(".quick-filters", el),
     shotDeckActions = $("#shotdeck-actions", el),
     importDeck = $("#import-deck", el);
-  function setFilter(key, value) {
-    if (value) f[key] = value;
-    else delete f[key];
+  const filterLabel = field => isOriginals() && field === "film" ? "Project" : labels[field];
+  const facetRows = field => facets[field === "tag" ? "tags" : field === "color" ? "colors" : field] || [];
+  function facetOptions(field, placeholder, showCount = false) {
+    const selected = facetValues(f[field]);
+    return `<option value="">${h(placeholder)}</option>${selected.length ? `<option selected disabled hidden>Add another (${selected.length} selected)</option>` : ""}${facetRows(field).map(({value, count}) =>
+      `<option value="${h(value)}" ${selected.includes(value) ? "disabled" : ""}>${h(value)}${showCount ? ` (${count})` : ""}</option>`
+    ).join("")}`;
+  }
+  function applyFilters() {
     page = 1;
+    ctx.syncLibraryHistory();
     return load();
+  }
+  function setFilter(key, value) {
+    if (value) f[key] = [...new Set([...facetValues(f[key]), value])];
+    else delete f[key];
+    return applyFilters();
   }
   function resetFilters() {
     clearTimeout(timer);
@@ -283,7 +330,7 @@ async function mountLibrary(el, ctx) {
       selection = false;
       resetFilters();
       try {
-        await load();
+        await applyFilters();
       } finally {
         scheduleArrivals();
       }
@@ -291,22 +338,18 @@ async function mountLibrary(el, ctx) {
   }
   if (importDeck) importDeck.onclick = () => importShotDeck(ctx);
   function filterControls() {
-    const opts = Object.entries(labels).filter(
-      ([k]) =>
-        !Object.hasOwn(quickFilters, k) && (facets[k === "tag" ? "tags" : k === "color" ? "colors" : k] || [])
-          .length,
-    );
-    filterBox.innerHTML = `<div class="filter-fields">${opts.map(([k, n]) => `<label>${h(n)}<select data-filter="${k}"><option value="">All</option>${(facets[k === "tag" ? "tags" : k === "color" ? "colors" : k] || []).map((v) => `<option ${f[k] === v.value ? "selected" : ""} value="${h(v.value)}">${h(v.value)} (${v.count})</option>`).join("")}</select></label>`).join("")}</div><div class="row"><button data-save>Save search</button><button data-reset>Reset filters</button></div>${state.desk.searches.length ? `<h3>Saved searches</h3><div class="saved-list">${state.desk.searches.map((s, i) => `<span><button data-load="${i}">${h([...new URLSearchParams(s).values()].join(" / "))}</button><button data-forget="${i}" aria-label="Remove saved search">${icon("close")}</button></span>`).join("")}</div>` : ""}`;
+    const opts = Object.keys(labels).filter(field => !Object.hasOwn(quickFilters, field) && facetRows(field).length);
+    filterBox.innerHTML = `<div class="filter-fields">${opts.map(field => `<label>${h(filterLabel(field))}<select data-filter="${field}">${facetOptions(field, "All", true)}</select></label>`).join("")}</div><div class="row"><button data-save>Save search</button><button data-reset>Reset filters</button></div>${state.desk.searches.length ? `<h3>Saved searches</h3><div class="saved-list">${state.desk.searches.map((s, i) => `<span><button data-load="${i}">${h([...new URLSearchParams(s).values()].join(" / "))}</button><button data-forget="${i}" aria-label="Remove saved search">${icon("close")}</button></span>`).join("")}</div>` : ""}`;
     $$("[data-filter]", filterBox).forEach(
       (s) =>
         (s.onchange = guard(() => setFilter(s.dataset.filter, s.value))),
     );
     $("[data-reset]", filterBox).onclick = guard(async () => {
       resetFilters();
-      await load();
+      await applyFilters();
     });
     $("[data-save]", filterBox).onclick = guard(async () => {
-      const query = new URLSearchParams(f).toString();
+      const query = libraryFilterParams(f).toString();
       await api("/api/desk/search", { query, saved: true });
       await ctx.refreshDesk();
       filterControls();
@@ -315,13 +358,11 @@ async function mountLibrary(el, ctx) {
     $$("[data-load]", filterBox).forEach(
       (b) =>
         (b.onclick = guard(async () => {
-          state.filters = f = Object.fromEntries(
+          state.filters = f = readLibraryFilters(
             new URLSearchParams(state.desk.searches[+b.dataset.load]),
           );
-          delete f.collection;
           $("#search", el).value = f.q || "";
-          page = 1;
-          await load();
+          await applyFilters();
         })),
     );
     $$("[data-forget]", filterBox).forEach(
@@ -353,11 +394,12 @@ async function mountLibrary(el, ctx) {
     facets = r.facets;
     knownSize = r.library_total;
     const needsDeck = isShotDeck() && !knownSize;
+    const needsOriginals = isOriginals() && !knownSize;
     for (const button of scopes) {
       button.setAttribute("aria-pressed", String(state.libraryCollection === button.dataset.referenceScope));
     }
-    searchbar.hidden = needsDeck;
-    quick.hidden = needsDeck;
+    searchbar.hidden = needsDeck || needsOriginals;
+    quick.hidden = searchbar.hidden;
     if (shotDeckActions) {
       shotDeckActions.hidden = !isShotDeck();
       importDeck.hidden = needsDeck;
@@ -370,27 +412,41 @@ async function mountLibrary(el, ctx) {
       $("[data-choose-deck]", body).onclick = () => importShotDeck(ctx);
       return;
     }
+    if (needsOriginals) {
+      filterBox.hidden = true;
+      $("#filters", el).setAttribute("aria-expanded", "false");
+      $(".query-chips", el).replaceChildren();
+      body.innerHTML = `<div class="empty"><h2>No Director originals yet</h2><p>AI-generated frames created for Director appear here.</p></div>`;
+      return;
+    }
+    const activeFacet = document.activeElement?.dataset;
     quick.innerHTML = Object.entries(quickFilters).map(([field, placeholder]) => {
-      const options = facets[field] || [];
-      return `<label>${labels[field]}<select data-quick="${field}" ${options.length ? "" : "disabled"}><option value="">${placeholder}</option>${options.map(({ value }) => `<option value="${h(value)}" ${f[field] === value ? "selected" : ""}>${h(value)}</option>`).join("")}</select></label>`;
+      const projectFilter = isOriginals() && field === "film";
+      return `<label>${h(filterLabel(field))}<select data-quick="${field}" ${facetRows(field).length ? "" : "disabled"}>${facetOptions(field, projectFilter ? "All projects" : placeholder)}</select></label>`;
     }).join("");
     for (const select of $$("[data-quick]", quick)) {
       select.onchange = guard(() => setFilter(select.dataset.quick, select.value));
     }
     if (!filterBox.hidden) filterControls();
+    const activeField = activeFacet?.quick || activeFacet?.filter;
+    if (Object.hasOwn(labels, activeField)) {
+      $(`[data-${activeFacet.quick ? "quick" : "filter"}="${activeField}"]`, el)?.focus({preventScroll: true});
+    }
     $(".query-chips", el).innerHTML = Object.entries(f)
-      .filter(([k]) => k !== "sort" && k !== "q")
-      .map(
-        ([k, v]) =>
-          `<button data-clear="${h(k)}">${h(labels[k] || k)} / ${h(v)} ${icon("close")}</button>`,
+      .filter(([field]) => Object.hasOwn(labels, field))
+      .flatMap(([field, values]) => facetValues(values).map(value =>
+        `<button data-clear="${h(field)}" data-value="${h(value)}" aria-label="Remove ${h(filterLabel(field))} filter ${h(value)}">${h(filterLabel(field))} / ${h(value)} ${icon("close")}</button>`,
+      ),
       )
       .join("");
     $$("[data-clear]", el).forEach(
       (b) =>
-        (b.onclick = guard(async () => {
-          delete f[b.dataset.clear];
-          page = 1;
-          await load();
+        (b.onclick = guard(() => {
+          const {clear: field, value} = b.dataset;
+          const remaining = facetValues(f[field]).filter(selected => selected !== value);
+          if (remaining.length) f[field] = remaining;
+          else delete f[field];
+          return applyFilters();
         })),
     );
     body.innerHTML = `<div class="results-bar"><div class="result-name">${icon("grid")}<strong>Contact sheet</strong><span>${r.total} ${r.total === 1 ? "shot" : "shots"}</span></div><div class="row"><button class="quiet" id="multi">${selection ? "Done" : "Select"}</button><select id="sort" aria-label="Sort shots">${[
@@ -409,8 +465,7 @@ async function mountLibrary(el, ctx) {
       )}</select></div></div><div class="multi-actions" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button></div><div class="shot-grid ${selection ? "selecting" : ""}">${r.shots.map((s) => card(s, ctx)).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : "No matching shots"}</h2><p>${isFav ? "Star a shot in the library to keep it here." : "Try a broader search, clear a filter, or import a reference."}</p></div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
     $("#sort", body).onchange = guard(async (e) => {
       f.sort = e.target.value;
-      page = 1;
-      await load();
+      await applyFilters();
     });
     $("#multi", body).onclick = guard(async () => {
       selection = !selection;
@@ -494,8 +549,7 @@ async function mountLibrary(el, ctx) {
     const val = $("#search", el).value.trim();
     if (val) f.q = val;
     else delete f.q;
-    page = 1;
-    await load();
+    await applyFilters();
   });
   $(".searchbar", el).onsubmit = (e) => {
     e.preventDefault();
@@ -520,7 +574,7 @@ async function mountLibrary(el, ctx) {
     try {
       const count = isShotDeck()
         ? (await api("/api/shotdeck/status")).total
-        : (await api("/api/library-size")).count;
+        : (await api("/api/library-size?" + referenceQuery({}))).count;
       if (version === request && count !== knownSize && canRefresh())
         await load({ background: true });
     } catch {
@@ -593,8 +647,9 @@ function importShot(ctx) {
         .map((x) => x.trim())
         .filter(Boolean);
       payload[clip ? "video_base64" : "image_base64"] = await file64(file);
-      await ctx.api(clip ? "/api/desk/import-clip" : "/api/shots", payload);
+      const imported = await ctx.api(clip ? "/api/desk/import-clip" : "/api/shots", payload);
       await ctx.refreshDesk();
+      ctx.state.libraryCollection = collectionForShot(imported);
       ctx.state.filters = {};
       closeModal();
       toast("Shot imported");
@@ -654,4 +709,4 @@ async function mountSources(el, ctx) {
   });
 }
 
-export { mountLibrary, importShot, mountSources };
+export { mountLibrary, importShot, mountSources, collectionForShot, originalsCollection, libraryFilterParams, readLibraryFilters };

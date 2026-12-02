@@ -4,7 +4,7 @@ Current version: 2026-12-02 UTC. This is the canonical source, attribution, and 
 
 ## ShotDeck references
 
-The opening library view reads only JPEGs imported into this workspace through **Import a ShotDeck deck** or previously exported Director projects carrying that provenance. To use specific contemporary film frames, export the corresponding personal deck as a ZIP in ShotDeck. The importer preserves the original JPEG bytes and filenames. Duplicate imports keep the existing IDs. An export with no supplied framing shows **Set shot type** until a reviewer enters it. [Export guide](https://help.shotdeck.com/decks/export-a-deck/) · [Use of images](https://help.shotdeck.com/content/how-can-i-use-the-images-on-shotdeck/)
+The **ShotDeck** view reads JPEGs imported into this workspace through **Import a ShotDeck deck** or previously exported Director projects carrying that provenance. To use specific contemporary film frames, export the corresponding personal deck as a ZIP in ShotDeck. The importer preserves the original JPEG bytes and filenames. Duplicate imports keep the existing IDs. An export with no supplied framing shows **Set shot type** until a reviewer enters it. [Export guide](https://help.shotdeck.com/decks/export-a-deck/) · [Use of images](https://help.shotdeck.com/content/how-can-i-use-the-images-on-shotdeck/)
 
 **How shot types appear.** A shot type you enter for the deck takes priority. Otherwise Director reads explicit filename labels such as `scene [Close-up].jpg`, `scene - full shot - 002.jpg`, `scene__shot-size=MCU__002.jpg` and `clip_07_medium_close_up.jpg`. It also recognizes whole framing keywords in a JPEG’s XMP Dublin Core subject list or Photoshop IPTC Keywords, and framing values in the XMP Dynamic Media `shotSize` field. Short codes such as `MCU` require a named framing field. [Adobe shot-size field](https://developer.adobe.com/xmp/docs/xmp-namespaces/xmp-dm/) · [IPTC keyword specification](https://iptc.org/std/photometadata/specification/IPTC-PhotoMetadata-2025.1.html)
 
@@ -20,9 +20,15 @@ For a local script, request `/api/shotdeck/feed?limit=50` from the running works
 
 The server listens on loopback. Programs running on your computer can read the feed without a token. On first upgrade, Director orders existing frames by their original library import. Subsequent frames enter the feed when they join the ShotDeck collection.
 
+## Director originals
+
+**Director originals** contains AI-generated frames staged for fictional projects. The generated origin stays attached when you edit craft labels, pin a frame or restore an editable project. **Titles** groups the frames by project. When there are originals in the workspace, the library opens to this collection.
+
+Authenticated local imports can set `provenance_kind` to `director_original` on `POST /api/shots`. Include a title, a fictional project in `film`, the framing in `shot_size`, and any visually verified craft metadata. Search this collection using `collection=director_originals`. Supply repeated query keys for multiple choices. A shot can match any value within the same facet and must match each active facet.
+
 ## Fresh installations and upgrades
 
-Both reference collections start empty. The app includes zero film stills and zero preconfigured remote image feeds. **All references** contains the frames you import and any material from feeds you configure. A newer export of a personal deck adds new ShotDeck frames without replacing older pins. A publisher-authorized integration is required for live access to its complete catalog.
+Reference collections start empty on fresh installations. **All references** contains the frames you import and any material from feeds you configure. A newer export of a personal deck adds new ShotDeck frames without replacing older pins. A publisher-authorized integration is required for live access to its complete catalog.
 
 Upgrading an older workspace retires the introductory catalog and its default feeds from browsing. Existing canvas references retain their identities. If the previous installation’s image folder is available, Director preserves the original bytes for older pins. [Upgrade instructions](install.md)
 

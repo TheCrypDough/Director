@@ -16,7 +16,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from . import __version__
 from .runtime import WorkspaceInUse, WorkspaceLock, default_data_dir
-from .catalog import Catalog
+from .catalog import Catalog, FACET_FIELDS
 from .shotdeck import MAX_ARCHIVE, initialize_private_feed, private_feed, receive_deck
 from .chat import Conversations
 from .desk import Desk
@@ -140,8 +140,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "Use the local Director URL printed at launch."}, 403)
         parsed = urlsplit(self.path)
         path = unquote(parsed.path)
-        params = dict(parse_qsl(parsed.query, keep_blank_values=True, max_num_fields=80))
         method = "GET" if self.command == "HEAD" else self.command
+        params = {}
+        for key, value in parse_qsl(parsed.query, keep_blank_values=True, max_num_fields=80):
+            if path == "/api/shots" and method == "GET" and key in FACET_FIELDS:
+                params.setdefault(key, []).append(value)
+            else:
+                params[key] = value
         if method != "GET":
             if self.headers.get("Origin", server.origin) != server.origin or not hmac.compare_digest(
                 self.headers.get("X-Director-Token", ""), server.token
@@ -173,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/shotdeck/feed" and method == "GET":
             return self.reply(private_feed(server.catalog, params))
         if path == "/api/library-size" and method == "GET":
-            return self.reply({"count": server.catalog.count()})
+            return self.reply({"count": server.catalog.count(params.get("collection"))})
         if path == "/api/shots" and method == "POST":
             return self.reply(server.catalog.import_shot(params), 201)
         if path.startswith("/api/shots/") and method == "GET":
@@ -187,6 +192,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(server.catalog.configure_sources(params))
         if path == "/api/sync" and method == "POST":
             return self.reply(server.catalog.sync())
+        if method == "GET" and (match := re.fullmatch(r"/api/studio/boards/([0-9a-f]{32})/deck\.zip", path)):
+            with server.studio.export_deck(match[1], params.get("revision")) as archive:
+                return self.serve_file(archive, download=True)
         if path.startswith("/api/studio/"):
             return self.reply(server.studio.handle(method, path, params))
         if path.startswith("/api/sharing/"):
