@@ -260,6 +260,7 @@ dt,
 .mini-frame[draggable="true"],
 .drawer-map [draggable="true"],
 .study-card[draggable="true"],
+.production-pin-clip[draggable="true"],
 [data-inspection-match][draggable="true"] { cursor: grab; }
 .dialog-head h2 { margin-right: auto; }
 dialog.with-canvas[open] {
@@ -918,6 +919,37 @@ dialog.with-canvas > .drawer.right {
   .right-open .float-chat {
     right: 12px;
   }
+  .right-open:has(> .chat-float-panel:not([hidden])) {
+    --chat-dock-height: min(400px, 42dvh);
+  }
+  .right-open:has(> .chat-float-panel:not([hidden])) > .drawer.right {
+    bottom: calc(var(--chat-dock-height) + 73px);
+  }
+  .right-open .chat-float-panel {
+    max-height: var(--chat-dock-height);
+    overflow: auto;
+  }
+  .right-open .chat-float-panel .chat-history {
+    min-height: 0;
+    max-height: 12dvh;
+  }
+}
+@media (max-width: 650px) and (max-height: 480px) {
+  .right-open:has(> .chat-float-panel:not([hidden])) {
+    --chat-dock-height: max(0px, calc(100dvh - var(--top) - 68px));
+    --compact-canvas-width: min(var(--right), 47vw);
+  }
+  .right-open:has(> .chat-float-panel:not([hidden])) > .drawer.right {
+    width: var(--compact-canvas-width);
+    bottom: 0;
+  }
+  .right-open:has(> .chat-float-panel:not([hidden])) .float-chat,
+  .right-open .chat-float-panel:not([hidden]) {
+    right: calc(var(--compact-canvas-width) + 12px);
+  }
+  .right-open .chat-float-panel:not([hidden]) {
+    width: min(370px, calc(100% - var(--compact-canvas-width) - 22px));
+  }
 }
 .chat-history {
   max-height: min(43vh, 430px);
@@ -1248,6 +1280,30 @@ dialog.wide {
 .stage-frame p {
   display: block;
   padding: 9px 12px;
+}
+.stage-frame .stage-transfer {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--pane);
+  color: var(--ink);
+  cursor: grab;
+}
+.stage-frame .stage-transfer:hover,
+.stage-frame .stage-transfer:active {
+  border-color: var(--accent);
+}
+.stage-frame .stage-transfer svg {
+  width: 17px;
+  height: 17px;
+  pointer-events: none;
 }
 .stage-frame p {
   font-weight: 400;

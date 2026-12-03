@@ -2,6 +2,7 @@ import { $, $$, guard, toast } from "./ui.js";
 
 export const shotDrag = "application/x-director-shot";
 export const pinDrag = "application/x-director-pin";
+export const transferPinDrag = "application/x-director-transfer-pin";
 
 export function dragShot(node, shotId) {
   node.draggable = true;
@@ -11,7 +12,7 @@ export function dragShot(node, shotId) {
   };
 }
 
-export function dragPin(node, board, frame) {
+export function dragPin(node, board, frame, transferOnly = false) {
   if (!frame.shot_id) return;
   node.draggable = true;
   node.ondragstart = event => {
@@ -19,6 +20,7 @@ export function dragPin(node, board, frame) {
     transfer.effectAllowed = "copyMove";
     transfer.setData(shotDrag, frame.shot_id);
     transfer.setData(pinDrag, JSON.stringify({ board: board.id, frame: frame.id }));
+    if (transferOnly) transfer.setData(transferPinDrag, "1");
     document.body.classList.add("dragging-pin");
   };
 }

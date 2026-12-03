@@ -55,7 +55,7 @@ Save the completed MP4 from your production service. In the destination project,
 
 Under **Use clip for**, select a planned shot and choose **Link take to shot**. The reference stays visible on the canvas and keeps its notes, timing and position. A local film render uses the linked motion for that shot, and an editable project package includes the reference and the original take. Use **Play linked take** to review the footage or **Unlink take** to return to the reference. You can also choose **Add as new shot**. This creates a pin at the end of the canvas with the measured video duration capped at 30 seconds.
 
-When the MP4 is already in Director, choose **Library clip** under **Clip source**. Search the library, select the saved clip and choose the storyboard shot under **Use clip for**. **Link take to shot** connects the saved MP4 and its library credit to that frame. Restore an archived or trashed clip to make it available for a new link.
+When the MP4 is already in Director, choose **Library clip** under **Clip source**. Search the library and select the saved clip. Drag **Pin clip to canvas** into the right Canvas, or click it to add a separate storyboard shot. To attach the clip to a storyboard shot you already pinned, select that shot under **Use clip for** and choose **Link take to shot**. Restore an archived or trashed clip to make it available for a new link.
 
 You can edit or rearrange shots in the right Canvas while Production is open. The shot menu updates and keeps your clip search and selection. If you remove the destination shot, choose another pinned shot before linking the take.
 

@@ -1,5 +1,5 @@
 import {mountSharing} from "./sharing.js";
-import { dragPin, movePin, pinDrag, shotDrag } from "./canvas-dock.js";
+import { dragPin, movePin, pinDrag, shotDrag, transferPinDrag } from "./canvas-dock.js";
 import { changeProjectLifecycle, projectOptions } from "./project-folders.js";
 import { mountContactSheet } from "./contact-sheet.js";
 import {
@@ -113,7 +113,7 @@ function frameEditor(ctx, id) {
 }
 function droppable(node, ctx, coordinates) {
   node.ondragover = (e) => {
-    if (e.dataTransfer.types.includes(shotDrag)) {
+    if (e.dataTransfer.types.includes(shotDrag) && !e.dataTransfer.types.includes(transferPinDrag)) {
       e.preventDefault();
       e.dataTransfer.dropEffect = e.dataTransfer.types.includes(pinDrag) ? "move" : "copy";
       node.classList.add("drop-active");
@@ -125,6 +125,7 @@ function droppable(node, ctx, coordinates) {
   node.ondrop = guard(async (e) => {
     e.preventDefault();
     node.classList.remove("drop-active");
+    if (e.dataTransfer.types.includes(transferPinDrag)) return;
     if (e.dataTransfer.types.includes(pinDrag)) {
       e.stopPropagation();
       document.body.classList.remove("dragging-pin");
@@ -374,7 +375,10 @@ async function mountCanvas(el, ctx) {
     ? b.frames
         .map(
           (f, i) =>
-            `<button class="stage-frame ${f.type === "note" ? "paper-note" : ""}" style="left:${Number(f.x)}px;top:${Number(f.y)}px;width:${Number(f.width)}px" data-frame="${h(f.id)}">${source(f) ? `<img draggable="false" src="${h(source(f))}" alt="">` : ""}<span>${String(i + 1).padStart(2, "0")} / ${h(f.title)}</span>${f.type === "note" ? `<p>${h(f.notes)}</p>` : ""}</button>`,
+            `<button class="stage-frame ${f.type === "note" ? "paper-note" : ""}" style="left:${Number(f.x)}px;top:${Number(f.y)}px;width:${Number(f.width)}px" data-frame="${h(f.id)}">
+              ${source(f) ? `<img draggable="false" src="${h(source(f))}" alt=""><span class="stage-transfer" data-stage-transfer title="Drag shot to chat or unpin" aria-hidden="true">${icon("arrow")}</span>` : ""}
+              <span>${String(i + 1).padStart(2, "0")} / ${h(f.title)}</span>${f.type === "note" ? `<p>${h(f.notes)}</p>` : ""}
+            </button>`,
         )
         .join("")
     : `<div class="stage-intro"><h2>Start with a frame.</h2><p>Pin references from the shot library to build this canvas.</p><button data-library>Browse shots</button></div>`;
@@ -392,10 +396,12 @@ async function mountCanvas(el, ctx) {
   });
   $$("[data-frame]", stage).forEach((node) => {
     const f = b.frames.find((x) => x.id === node.dataset.frame);
+    const transfer = $("[data-stage-transfer]", node);
+    if (transfer) dragPin(transfer, b, f, true);
     let start = null,
       moved = false;
     node.onpointerdown = (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || e.target.closest("[data-stage-transfer]")) return;
       start = { cx: e.clientX, cy: e.clientY };
       moved = false;
       node.setPointerCapture(e.pointerId);
@@ -411,6 +417,7 @@ async function mountCanvas(el, ctx) {
       }
     };
     node.onpointerup = guard(async () => {
+      if (!start) return;
       start = null;
       if (!moved) return;
       const next = structuredClone(b);
