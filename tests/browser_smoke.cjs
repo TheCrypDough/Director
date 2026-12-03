@@ -502,8 +502,43 @@ function writeDeck(file, images, stem) {
   assert.equal(await fileInput.evaluate(input => input.files[0].name), 'synthetic-deck.zip');
   await page.getByRole('dialog', {name: 'Import a ShotDeck deck'}).getByRole('button', {name: 'Close', exact: true}).click();
   await page.clock.fastForward(6000);
-  await page.locator('.shot-card').filter({hasText: 'Inbox frame 1'}).waitFor({timeout: 5000});
+  const inboxCard = page.locator('.shot-card').filter({hasText: 'Inbox frame 1'});
+  await inboxCard.getByRole('button', {name: 'Set shot type', exact: true}).waitFor({timeout: 5000});
   check('the running inbox imports a new ZIP into the open library after its import dialog closes');
+
+  const inboxShotId = await inboxCard.getAttribute('data-shot');
+  const openLibrary = await page.locator('#library-body').elementHandle();
+  const libraryUrl = page.url();
+  const statusUrl = origin + '/api/shotdeck/status';
+  const beforeMetadata = await (await page.request.get(statusUrl)).json();
+  const {token: syncToken} = await (await page.request.get(origin + '/api/session')).json();
+  const inboxImage = Buffer.from(fixtureImages[2], 'base64');
+  const inboxDigest = createHash('sha256').update(inboxImage).digest('hex');
+  const inboxSource = 'https://shotdeck.com/shots?shotId=INBOX123';
+  const sidecar = `${arrival}.metadata.json`;
+  fs.writeFileSync(sidecar, JSON.stringify({
+    [inboxDigest]: {source_url: inboxSource, shot_size: 'Close-up', shot_type: ['Profile']},
+  }));
+  fs.renameSync(sidecar, path.join(inbox, path.basename(sidecar)));
+  const sync = await page.request.post(origin + '/api/sync', {headers: {'X-Director-Token': syncToken}, data: {}});
+  assert.equal(sync.ok(), true);
+  assert.equal((await sync.json()).imported, 0);
+  await page.clock.fastForward(6000);
+  await inboxCard.getByRole('button', {name: 'Close-up', exact: true}).waitFor({timeout: 20000});
+  await inboxCard.getByText('Profile', {exact: true}).waitFor();
+  assert.equal(await inboxCard.getAttribute('data-shot'), inboxShotId);
+  assert.equal(await page.locator('.shot-card').count(), 1);
+  assert.equal(page.url(), libraryUrl);
+  assert.equal(await openLibrary.evaluate(element => element.isConnected), true);
+  const afterMetadata = await (await page.request.get(statusUrl)).json();
+  assert.equal(afterMetadata.total, beforeMetadata.total);
+  assert.notEqual(afterMetadata.revision, beforeMetadata.revision);
+  const enrichedShot = await (await page.request.get(origin + '/api/shots/' + inboxShotId)).json();
+  assert.equal(enrichedShot.source_url, inboxSource);
+  assert.equal(enrichedShot.original_sha256, inboxDigest);
+  const originalInboxImage = await page.request.get(origin + enrichedShot.image_url);
+  assert.deepEqual(await originalInboxImage.body(), inboxImage);
+  check('late inbox metadata updates the open ShotDeck gallery with the same count, shot ID and original JPEG');
 
   await page.getByRole('button', {name: 'Import ShotDeck deck', exact: true}).click();
   await fileInput.setInputFiles(deck);
@@ -518,7 +553,7 @@ function writeDeck(file, images, stem) {
   const firstDeckCard = page.locator(`.shot-card[data-shot="${ids[0]}"]`);
   await firstDeckCard.waitFor();
   assert.equal(await page.locator('.shot-card').count(), 3);
-  assert.equal(await page.getByRole('button', {name: 'Set shot type', exact: true}).count(), 3);
+  assert.equal(await page.getByRole('button', {name: 'Set shot type', exact: true}).count(), 2);
   const originalImage = await page.request.get(origin + await firstDeckCard.locator('img').getAttribute('src'));
   assert.deepEqual(await originalImage.body(), Buffer.from(fixtureImages[0], 'base64'));
   assert.equal(await firstDeckCard.locator('img').evaluate(image => getComputedStyle(image).objectFit), 'contain');
