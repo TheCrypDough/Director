@@ -11,6 +11,11 @@ def words(value):
     return tuple(singular(token) for token in tokens)
 
 
+def annotation_words(shot, field):
+    value = shot.get(field, "")
+    return (words(item) for item in (value if isinstance(value, list) else (value,)) if item)
+
+
 def singular(token):
     if token in ("lens", "lenses"):
         return "lens"
@@ -139,11 +144,7 @@ class CatalogQuery:
             return 0
         if not self.concepts and not self.terms:
             fields = ("title", "film")
-        annotations = {}
-        for field in fields:
-            value = shot.get(field, "")
-            values = value if isinstance(value, list) else (value,)
-            annotations[field] = [" ".join(words(item)) for item in values if item]
+        annotations = {field: [" ".join(tokens) for tokens in annotation_words(shot, field)] for field in fields}
         if self.text in annotations["title"] or self.text in annotations["film"]:
             return 1000 + len(self.text)
         score = 0

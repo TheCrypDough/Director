@@ -103,6 +103,81 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.catalog.search({"page": 10**40})["shots"], [])
         self.assertEqual(self.catalog.search({"ids": ""})["shots"], [])
 
+    def test_indexed_browse_matches_existing_facet_and_id_semantics(self):
+        fixtures = [
+            dict(id="first", title="First", film="Straße", tags=["Été", "ÉTÉ"], provenance_kind="shotdeck_reference", shot_size="Wide shot"),
+            dict(id="second", title="Second", film="STRASSE", tags=["Winter"], provenance_kind="director_original"),
+            dict(id="third", title="Third", film="Straße", tags=["Autumn"], provenance_kind="shotdeck_reference", shot_size="Close-up"),
+            dict(id="fourth", title="Fourth", film="Other", tags=["Été"], media_type="Movie"),
+            dict(id="fifth", title="Fifth", film="Straße", tags=["Été"], provenance_kind="director_original"),
+            dict(id="hidden", title="Hidden", film="Straße", tags=["Été"], provenance_kind="shotdeck_reference", shot_size="Wide shot"),
+        ]
+        with self.catalog._db() as db:
+            db.executemany("INSERT INTO shots VALUES (?, NULL, NULL, ?, 'reference.jpg')",
+                           [(fixture["id"], json.dumps(fixture)) for fixture in fixtures])
+            db.execute("INSERT INTO retired_catalog_shots VALUES ('hidden')")
+        cases = (
+            {"film": " STRASSE ", "tag": ["été", "winter"], "media_type": "unclassified", "page_size": 2},
+            {"film": "strasse", "tag": ["hiver", "winter", "été"], "page_size": 2, "page": 2, "sort": "relevance"},
+            {"tag": "été", "page_size": 2},
+            {"tag": "e\u0301te\u0301"},
+            {"collection": "shotdeck", "film": "strasse", "tag": "été", "page_size": 1},
+            {"collection": "director_originals", "ids": "first,second,fifth,fifth,hidden", "tag": "été"},
+            {"ids": "first,hidden,first,missing"},
+            {"ids": ",".join(["first", *(f"missing{i}" for i in range(1100))])},
+            {"ids": "second,third", "film": ["strasse", "other"], "page": 10**40},
+            {"ids": ""},
+            {"film": ["other", "missing"], "tag": "unknown"},
+        )
+        for params in cases:
+            with self.subTest(params=params):
+                expected = self.catalog.search(dict(params, sort="existing-order"))
+                with patch("director.catalog.visible_shot", wraps=visible_shot) as hydrate:
+                    actual = self.catalog.search(params)
+                self.assertEqual(actual, expected)
+                self.assertEqual(hydrate.call_count, len(expected["shots"]))
+
+    def test_newest_facets_backfill_older_terms_and_refresh_across_writers(self):
+        first = self.catalog._store(dict(title="Initial", film="Straße"), self.image)[0]
+        with closing(sqlite3.connect(self.catalog.db_path)) as db, db:
+            if any(col[1] == "folded" for col in db.execute("PRAGMA table_info(browse_terms)")):
+                db.execute("DROP INDEX browse_terms_folded")
+                db.execute("DROP INDEX browse_terms_unfolded")
+                db.execute("ALTER TABLE browse_terms DROP COLUMN folded")
+        upgrade = Catalog(Path(self.tmp.name))
+        self.assertEqual(upgrade.search({"film": "STRASSE"})["shots"][0]["id"], first["id"])
+        writer = Catalog(Path(self.tmp.name))
+        writer.update_shot(first["id"], {"film": "İstanbul"})
+        self.assertEqual(upgrade.search({"film": "STRASSE"})["total"], 0)
+        self.assertEqual(upgrade.search({"film": "I\u0307STANBUL"})["shots"][0]["id"], first["id"])
+        self.assertEqual(upgrade.search({"film": "ISTANBUL"})["total"], 0)
+        with closing(sqlite3.connect(self.catalog.db_path)) as db, db:
+            db.execute("UPDATE browse_terms SET folded=NULL WHERE field='film' AND value=?", ("İstanbul",))
+        self.assertEqual(upgrade.search({"film": "I\u0307STANBUL"})["shots"][0]["id"], first["id"])
+
+    def test_facets_preserve_runtime_casefold_across_projection_versions(self):
+        shot = self.catalog._store(dict(title="Initial", film="Straße"), self.image)[0]
+        workspace = Path(self.tmp.name)
+        with patch("director.browse_index.FOLD_VERSION", "different-unicode", create=True):
+            newer = Catalog(workspace)
+            with closing(sqlite3.connect(newer.db_path)) as db, db:
+                db.execute("UPDATE browse_terms SET folded='different-fold' WHERE field='film' AND value='Straße'")
+
+        params = {"film": "STRASSE"}
+        self.assertEqual([shot["id"]], [row["id"] for row in self.catalog.search(params)["shots"]])
+
+        self.catalog.update_shot(shot["id"], {"film": "İstanbul"})
+        with closing(sqlite3.connect(newer.db_path)) as db:
+            folded = db.execute("SELECT folded FROM browse_terms WHERE field='film' AND value='İstanbul'").fetchone()[0]
+        self.assertIsNone(folded)
+        with patch("director.browse_index.FOLD_VERSION", "different-unicode", create=True):
+            self.assertEqual(newer.search({"film": "I\u0307STANBUL"})["total"], 1)
+
+        reopened = Catalog(workspace)
+        with closing(sqlite3.connect(reopened.db_path)) as db:
+            folded = db.execute("SELECT folded FROM browse_terms WHERE field='film' AND value='Straße'").fetchone()[0]
+        self.assertEqual(folded, "strasse")
+
     def test_browse_projection_migrates_and_tracks_edits_and_retirement_across_connections(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

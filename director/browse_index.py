@@ -1,14 +1,18 @@
 """Durable counts and facets for browsing the newest shots."""
+import json
 from collections import Counter
 from functools import lru_cache
+from unicodedata import unidata_version
 
 
 SCOPES = {None: 0, "shotdeck_reference": 1, "director_original": 2}
+FOLD_VERSION = "1:" + unidata_version
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS browse_totals (
         scope INTEGER PRIMARY KEY, amount INTEGER NOT NULL)""",
     """CREATE TABLE IF NOT EXISTS browse_terms (
-        term INTEGER PRIMARY KEY, field TEXT NOT NULL, value TEXT NOT NULL, UNIQUE(field, value))""",
+        term INTEGER PRIMARY KEY, field TEXT NOT NULL, value TEXT NOT NULL, folded TEXT,
+        UNIQUE(field, value))""",
     """CREATE TABLE IF NOT EXISTS browse_members (
         scope INTEGER NOT NULL, term INTEGER NOT NULL, library_order INTEGER NOT NULL,
         amount INTEGER NOT NULL, position INTEGER NOT NULL,
@@ -18,6 +22,8 @@ SCHEMA = (
         PRIMARY KEY(scope, term)) WITHOUT ROWID""",
     """CREATE TABLE IF NOT EXISTS browse_changes (
         id TEXT PRIMARY KEY, library_order INTEGER, payload TEXT) WITHOUT ROWID""",
+    """CREATE TABLE IF NOT EXISTS browse_fold_version (
+        version TEXT PRIMARY KEY) WITHOUT ROWID""",
 )
 
 
@@ -48,9 +54,12 @@ def _install_change_tracking(db):
 
 
 def _term_ids(db):
+    compatible = _current_fold(db)
+
     @lru_cache(maxsize=4096)
     def get(field, value):
-        db.execute("INSERT OR IGNORE INTO browse_terms(field, value) VALUES (?, ?)", (field, value))
+        db.execute("INSERT OR IGNORE INTO browse_terms(field, value, folded) VALUES (?, ?, ?)",
+                   (field, value, value.casefold() if compatible else None))
         return db.execute("SELECT term FROM browse_terms WHERE field=? AND value=?", (field, value)).fetchone()[0]
     return get
 
@@ -64,6 +73,15 @@ def initialize(db, project):
     """Backfill existing workspaces once, in the same transaction as the index installation."""
     for statement in SCHEMA:
         db.execute(statement)
+    if not any(column[1] == "folded" for column in db.execute("PRAGMA table_info(browse_terms)")):
+        db.execute("ALTER TABLE browse_terms ADD COLUMN folded TEXT")
+    db.execute("CREATE INDEX IF NOT EXISTS browse_terms_folded ON browse_terms(field, folded)")
+    db.execute("CREATE INDEX IF NOT EXISTS browse_terms_unfolded ON browse_terms(term) WHERE folded IS NULL")
+    if not _current_fold(db):
+        db.execute("UPDATE browse_terms SET folded=NULL WHERE folded IS NOT NULL")
+        db.execute("DELETE FROM browse_fold_version")
+        db.execute("INSERT INTO browse_fold_version VALUES (?)", (FOLD_VERSION,))
+    _fold_older_terms(db)
     if db.execute("SELECT 1 FROM browse_totals WHERE scope=0").fetchone() is None:
         term_id = _term_ids(db)
         counts = dict.fromkeys(SCOPES.values(), 0)
@@ -137,10 +155,25 @@ def flush(db, project):
 def snapshot(db, project):
     """Keep the index and the page on the same SQLite snapshot."""
     db.execute("BEGIN")
-    if db.execute("SELECT 1 FROM browse_changes LIMIT 1").fetchone() is not None:
+    if (db.execute("SELECT 1 FROM browse_changes LIMIT 1").fetchone()
+            or (_current_fold(db) and db.execute("SELECT 1 FROM browse_terms WHERE folded IS NULL LIMIT 1").fetchone())):
         db.rollback()
         db.execute("BEGIN IMMEDIATE")
         flush(db, project)
+        if _current_fold(db):
+            _fold_older_terms(db)
+
+
+def _current_fold(db):
+    return db.execute("SELECT 1 FROM browse_fold_version WHERE version=?", (FOLD_VERSION,)).fetchone() is not None
+
+
+def _fold_older_terms(db):
+    # An older Director can still insert into the same catalog without this column.
+    pending = "SELECT term, value FROM browse_terms WHERE folded IS NULL LIMIT 512"
+    while batch := db.execute(pending).fetchall():
+        db.executemany("UPDATE browse_terms SET folded=? WHERE term=?",
+                       ((value.casefold(), term) for term, value in batch))
 
 
 def count(db, provenance):
@@ -159,3 +192,79 @@ def rows(db, provenance):
         FROM browse_facets f JOIN browse_terms t USING (term)
         WHERE f.scope=?
         ORDER BY newest DESC, first_position""", (SCOPES[provenance],))
+
+
+def _selected_terms(db, scope, chosen_facets):
+    """Resolve exact Unicode labels, starting with the smallest indexed member group."""
+    if not chosen_facets:
+        return []
+    folded = "term.folded"
+    if not _current_fold(db):
+        # A process using another Unicode version may still be open after
+        # a catalog migration. Fold its facet labels using its own runtime.
+        db.create_function("director_browse_casefold", 1, str.casefold, deterministic=True)
+        folded = "director_browse_casefold(term.value)"
+    selected = {field: [] for field in chosen_facets}
+    estimated_members = Counter()
+    encoded = json.dumps({field: sorted(values) for field, values in chosen_facets.items()})
+    for field, term, amount in db.execute(f"""
+        SELECT chosen.key, term.term, facet.amount
+        FROM json_each(?) AS chosen
+        CROSS JOIN json_each(chosen.value) AS choice
+        CROSS JOIN browse_terms AS term ON term.field=chosen.key AND {folded}=choice.value
+        CROSS JOIN browse_facets AS facet ON facet.scope=? AND facet.term=term.term""", (encoded, scope)):
+        selected[field].append(term)
+        estimated_members[field] += amount
+    return [selected[field] for field in sorted(selected, key=estimated_members.__getitem__)]
+
+
+def filter_page(db, provenance, chosen_facets, selected_ids, offset, limit):
+    """Count and page indexed facet/ID matches while leaving shot payloads on disk."""
+    scope = SCOPES[provenance]
+    group_terms = _selected_terms(db, scope, chosen_facets)
+    if any(not terms for terms in group_terms):
+        return 0, ()
+    args = {"scope": scope, "provenance": provenance, "offset": offset, "limit": limit}
+    if selected_ids is not None:
+        args["ids"] = json.dumps(sorted(selected_ids))
+        candidates = """
+            SELECT s.library_order FROM json_each(:ids) AS selected
+            CROSS JOIN active_catalog_shots AS s ON s.id=selected.value
+        """
+        if provenance is not None:
+            candidates += " WHERE json_extract(s.payload, '$.provenance_kind')=:provenance"
+    else:
+        seed = group_terms.pop(0)
+        if len(seed) == 1:
+            args["seed"] = seed[0]
+            candidates = "SELECT library_order FROM browse_members WHERE scope=:scope AND term=:seed"
+        else:
+            args["seed"] = json.dumps(seed)
+            candidates = """
+                SELECT DISTINCT member.library_order
+                FROM json_each(:seed) AS seed
+                CROSS JOIN browse_members AS member ON member.scope=:scope AND member.term=seed.value
+            """
+    matches = "SELECT c.library_order FROM candidates AS c"
+    if group_terms:
+        args["groups"] = json.dumps(group_terms)
+        matches += """
+            WHERE NOT EXISTS (
+                SELECT 1 FROM json_each(:groups) AS wanted
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM json_each(wanted.value) AS choice
+                    CROSS JOIN browse_members AS member ON member.scope=:scope
+                        AND member.term=choice.value AND member.library_order=c.library_order
+                )
+            )
+        """
+    query = f"WITH candidates AS ({candidates}), matches AS ({matches}) "
+    total = db.execute(query + "SELECT count(*) FROM matches", args).fetchone()[0]
+    if offset >= total:
+        return total, ()
+    return total, db.execute(query + """
+        SELECT s.payload FROM (
+            SELECT library_order FROM matches ORDER BY library_order DESC LIMIT :limit OFFSET :offset
+        ) AS page
+        CROSS JOIN shots AS s ON s.rowid=page.library_order
+        ORDER BY page.library_order DESC""", args)
