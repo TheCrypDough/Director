@@ -215,7 +215,9 @@ class _ModelEngine:
 
 class SemanticModel:
     def __init__(self, data_dir):
-        self._workspace = Path(data_dir).absolute()
+        workspace = Path(data_dir).absolute()
+        # Canonicalize ancestor aliases while still checking the workspace entry itself.
+        self._workspace = workspace.parent.resolve() / workspace.name
         self._directory = self._workspace / "semantic-model"
         self._package = self._directory / f"{MODEL_FINGERPRINT}.bin"
         self._state_lock = threading.Lock()

@@ -98,18 +98,34 @@ class ModelInstallTests(unittest.TestCase):
                 worker.join(5)
         self.assertEqual(outcome[0]["model_state"], "ready")
 
+    def link_directory(self, link, target):
+        try:
+            if os.name == "nt":
+                subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(target)],
+                               check=True, capture_output=True)
+            else:
+                link.symlink_to(target, target_is_directory=True)
+        except (OSError, subprocess.CalledProcessError, NotImplementedError):
+            self.skipTest("Creating symlinks requires platform support and permission")
+
+    def test_workspace_parent_alias_resolves_without_allowing_workspace_links(self):
+        parent = self.workspace.parent / "parent"
+        parent.mkdir()
+        workspace = parent / "workspace"
+        workspace.mkdir()
+        alias = parent.with_name("alias")
+        self.link_directory(alias, parent)
+        with patch.object(semantic_model, "_open_download", self.open_fixture):
+            model = SemanticModel(alias / workspace.name)
+            self.assertEqual(model.status()["model_state"], "missing")
+            self.assertEqual(model.install()["model_state"], "ready")
+        self.assertEqual(SemanticModel(workspace).status()["model_state"], "ready")
+        self.assertEqual(SemanticModel(alias).status()["model_state"], "error")
+
     def test_model_directory_link_is_rejected_without_touching_target(self):
         outside = self.workspace.parent / "outside"
         outside.mkdir()
-        link = self.workspace / "semantic-model"
-        try:
-            if os.name == "nt":
-                subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(outside)],
-                               check=True, capture_output=True)
-            else:
-                link.symlink_to(outside, target_is_directory=True)
-        except (OSError, subprocess.CalledProcessError, NotImplementedError):
-            self.skipTest("Creating symlinks requires platform support and permission")
+        self.link_directory(self.workspace / "semantic-model", outside)
         with patch.object(semantic_model, "_open_download", side_effect=AssertionError("network")):
             self.assertEqual(self.model.status()["model_state"], "error")
             self.assertEqual(self.model.install()["model_state"], "error")

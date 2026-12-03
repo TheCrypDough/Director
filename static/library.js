@@ -830,7 +830,11 @@ async function mountLibrary(el, ctx) {
     } finally {
       if (n === request) loading = false;
     }
-    if (n !== request || !isCurrent() || (background && !canRefresh())) return;
+    if (n !== request || !isCurrent()) return;
+    if (background && !canRefresh()) {
+      if (visual) scheduleIndexRefresh();
+      return;
+    }
     const waitingForImageResults = Boolean(imageQuery && r.semantic?.state !== "ready");
     if (!waitingForImageResults && (f.motion || imageQuery) && page > Math.max(1, r.pages)) {
       page = Math.max(1, r.pages);
