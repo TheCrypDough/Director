@@ -131,6 +131,10 @@ Run the native executable with `--sync` for a single refresh without opening a w
 
 Use plain `--sync` or **Refresh now** to check enabled feeds ahead of their normal schedule. Both scheduled and manual refreshes respect retry delays. A single process lock coordinates the app's scheduler, manual refresh and the headless command for each data folder. If another refresh owns the lock, the command reports `already_running` and leaves that refresh in progress. The native executable exits `0` for a completed check or a lock skip, `1` for an incomplete refresh or startup failure, and `2` for invalid arguments. It writes the result as JSON when a console stream is available. On Windows Task Scheduler, inspect **Last Run Result** for the exit code. Director's **Sources** view shows the saved per-source status and retry information.
 
+## Community Reference Feed
+
+Add the [public feed](https://raw.githubusercontent.com/TheCrypDough/Director/main/reference-feed/index.json) in **Shot sources → Add a shot feed**. Use **Community Reference Feed** as the name. Connect it once and choose how often Director should check. **Refresh now** checks for a new release on demand. Browse **All references** and select the **Community reference feed** tag to see its stills. Each still identifies the production, framing and reuse terms. [Feed credits and curation](../reference-feed/README.md)
+
 ## Optional JSON feeds
 
 Add a public HTTPS JSON feed in Sources. Use an authorized feed with explicit image rights and credit. The feed must work without account credentials, cookies, API keys, or secret query parameters. Director checks resolved addresses before network requests and validates redirects. Feed pages and feed redirects stay on the configured hostname. Images may come from a separate public HTTPS host.
