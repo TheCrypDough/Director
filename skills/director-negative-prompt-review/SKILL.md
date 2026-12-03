@@ -1,9 +1,9 @@
 ---
 name: director-negative-prompt-review
-description: Use when asked to target observed generation defects without relying on magic exclusion lists.
+description: Use to correct repeatable visible defects with a targeted positive-prompt revision and, when supported, a negative-field test.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: prompts
   author: Director project
   tags: [cinema, production, prompts]
@@ -13,32 +13,35 @@ metadata:
 
 ## Purpose
 
-A defect diagnosis, revised positive prompt, bounded exclusions and comparison criteria.
+A defect diagnosis and comparison record for choosing between the original prompt, a positive revision, and an optional negative-field variant.
 
 ## Prerequisites
 
-Use the current approved sample output, concrete defects and the selected model’s current negative-prompt support. Preserve settled creative decisions. If a required input is missing, state the assumption or identify the exact missing reference before depending on it.
+Collect the problem output, exact original prompt and settings, approved visual details to preserve, and the selected interface's negative-field support. Set a small comparison size within the approved test allowance. If repeat controls are unavailable, label the comparison exploratory and keep the sample count equal.
 
 ## Instructions
 
-1. Identify visible defects individually and separate prompt ambiguity from model or settings limitations.
-2. Fix positive spatial and action instructions before adding exclusions.
-3. Use a short defect-specific negative list only where the chosen model supports it.
-4. Compare an otherwise identical revision and record whether the defect actually improves.
-5. Keep source shot IDs and relevant private knowledge references attached to the decision. Validate the result against the scene purpose and the deliverable above.
+1. Select one visible defect and describe where to check it. Record at least one approved detail that must survive the revision.
+2. Keep the original prompt and output as the baseline. Fix its positive wording about position, action or contact while keeping the negative field unchanged. Compare both versions under the same model, references, duration or crop, settings, and repeat controls when available.
+3. If the defect persists and the interface supports a negative field, keep the revised positive prompt and change only that field. Compare the positive-only and negative-field variants using the same check.
+4. Keep the simplest version that improves the defect and preserves the required detail. Stop at the planned sample count or when a variant passes both checks. Record each prompt change, the settings, the observed result, and the version selected or the next repair route.
 
 ## Examples
 
-For a duplicated hand, first clarify the hand position and occlusion; then test an anatomy exclusion if the model supports negatives.
+- "The baker has a second hand on the same edge." Hold the source still, model, framing and available seed fixed. Compare the current prompt against a revision specifying one hand resting on the counter and the other behind the bowl. If duplication persists and the field is supported, keep that wording and test only a short duplicated-hand exclusion. Score both hand count and the intended occlusion.
+- "The curtains flicker and this interface has no negative field." Compare the baseline against a positive revision that calls for a still curtain and a single pass of the actor. Keep the camera and duration fixed. If flicker recurs at the planned limit, keep the evidence for a shorter-shot or model-capability check.
+- "Suppressing duplicate reflections removed the required shop window." Reject that variant even if it fixed the duplicate. Restore the positive-only version and note which reflection remains unresolved before deciding whether to repair it in the composite.
 
 ## Validation
 
-Check that the deliverable is specific enough for another production step to use, that continuity constraints are explicit, and that the proposed result can be judged from observable evidence. Record uncertainty and failed checks rather than inventing measurements.
+Inspect the same area or frame interval for every version. Mark the targeted defect and the protected detail separately. State which settings could be repeated and include the specific frames or timecodes supporting the result.
 
 ## Troubleshooting
 
-Negative prompts do not establish rights or consent and cannot guarantee anatomical or temporal correctness.
+- When the negative field is unavailable, stop after the positive-only comparison. Route unknown support or a suspected model limit to Platform Capability Check.
+- If the defect recurs at the test limit, retain the baseline and evidence. Choose a smaller shot, a different authorized tool, or a compositing repair according to the fault.
+- If a variant damages a required detail, revert it and record the regression before considering another change.
 
 ## Limitations
 
-This planning and review guidance does not execute production tools or establish rights to source material. Private references remain local. Model behavior, paid runs, publication and access changes follow the current task's authority and require current evidence where relevant.
+Use Token Experiment for an exploratory wording comparison without a known defect, Dialogue Sync Review for timing against speech, and Delivery Quality Check for export specifications. Prompt revisions govern shot appearance and motion. Rights and any authorized test spend are established separately.

@@ -3,7 +3,7 @@ name: director-storyboard-shotlist
 description: Use when asked to turn scene beats into an economical storyboard and shot list.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: production
   author: Director project
   tags: [cinema, production, production]
@@ -29,7 +29,8 @@ Use the current approved scene brief, location, characters, emotional beats and 
 
 ## Examples
 
-A 12-second arrival uses a three-second geography frame, a five-second approach and a four-second reaction at the closed gate.
+- For a 12-second arrival, use S01 wide, 3 seconds, to place the closed gate at frame right. Track right with the courier in S02 medium wide, 5 seconds. Cut on the planted right foot to S03 close reaction, 4 seconds, and preserve the gate's screen side.
+- For a silent answer after a question, start on S04 medium two-shot with both eye lines readable. Cut to S05 close reaction on the listener's held breath. Hold S05 for the full pause before cutting away and retain the two-shot as alternate coverage.
 
 ## Validation
 

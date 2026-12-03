@@ -1,9 +1,9 @@
 ---
 name: director-production-handoff
-description: Use when asked to prepare a production handoff from approved planning decisions.
+description: Use when a receiving crew needs dependencies, versions and acceptance criteria for approved production work.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: production
   author: Director project
   tags: [cinema, production, production]
@@ -13,32 +13,33 @@ metadata:
 
 ## Purpose
 
-A source-linked production handoff with ready inputs, expected outputs, review checks and open dependencies.
+Create an execution brief the receiving crew can pick up without reconstructing approvals or asset lineage.
 
 ## Prerequisites
 
-Use the current approved approved brief, shot list, references, tools, review criteria and unresolved dependencies. Preserve settled creative decisions. If a required input is missing, state the assumption or identify the exact missing reference before depending on it.
+Get the approved brief and shot-list revision, approved assets or asset IDs, receiving owners and delivery requirements. Confirm access to the files required by the first executable step.
 
 ## Instructions
 
-1. Identify the current approved version and locked creative decisions.
-2. Connect each shot to its references, input assets, responsible step and expected output.
-3. Separate image, motion, dialogue, score, effects and editorial work with explicit interfaces.
-4. Record the next action, acceptance criteria and unresolved authority or access gates.
-5. Keep source shot IDs and relevant private knowledge references attached to the decision. Validate the result against the scene purpose and the deliverable above.
+1. Pin the package to the approved plan revision. Mark the locks that constrain the receiving team, including adjacent-shot details that need a match.
+2. Give each shot and workstream an actionable row. Include the responsible role, source versions, next operation, required dependency and expected deliverable. Specify properties the next step consumes, such as duration, frame rate, handles, start/end pose or dialogue cue, where applicable.
+3. Identify who reviews each deliverable and what they inspect. Pair each blocker with the missing item, who can resolve it and what changes its status to ready. Continue preparing work with independent inputs.
+4. Record the applicable approvals for paid work, external transfers, access changes and publication. Put restricted source IDs in the handoff the recipient is authorized to receive.
 
 ## Examples
 
-Hand off shot 07 with approved keyframe A, the five-second motion plan, fixed scarf continuity and the exact end pose needed by shot 08.
+The compositor receives S07 take 3, its matching foreground matte and the last-frame pose needed by S08. Editorial checks the proposed frame count and cut pose. S08 remains blocked until its revised background plate is approved.
+
+On a mixed-source spot, an uncleared archival insert blocks the online conform. Assign the clearance decision and evidence to the producer while sound editorial works against the approved dialogue tracks. For checks on the finished export, use Delivery Quality Check.
 
 ## Validation
 
-Check that the deliverable is specific enough for another production step to use, that continuity constraints are explicit, and that the proposed result can be judged from observable evidence. Record uncertainty and failed checks rather than inventing measurements.
+A receiving owner can locate each ready input and state the result they owe. Every missing prerequisite has a named owner or an explicit unassigned status.
 
 ## Troubleshooting
 
-If a required asset is absent, mark that shot blocked by the named input while continuing independent preparation.
+When a source revision changes, trace affected rows and acceptance checks before marking the replacement ready.
 
 ## Limitations
 
-This planning and review guidance does not execute production tools or establish rights to source material. Private references remain local. Model behavior, paid runs, publication and access changes follow the current task's authority and require current evidence where relevant.
+A ready row records dependencies and review criteria. Existing approval requirements still govern execution and delivery.

@@ -3,7 +3,7 @@ name: director-lens-focus-plan
 description: Use when asked to choose perspective and focus for a specific shot.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: cinematography
   author: Director project
   tags: [cinema, production, cinematography]
@@ -29,11 +29,13 @@ Use the current approved subject distance, sensor or output assumptions, emotion
 
 ## Examples
 
-Keep a close subject physically near the camera for immediate perspective, then choose the lens that retains the needed environment.
+- "Keep the counter and the baker in a medium shot." Start with a 36 mm-wide sensor area at the 16:9 delivery crop, a 35 mm lens, and a camera mark 1.8 m from the baker. If the near edge dominates the frame, test 50 mm at 2.6 m for similar framing and compare how the counter reads.
+- "Pull attention from the map to the person who finds it." Mark the map at 1.2 m and the visitor's eyes at 3 m. Hold the map until the visitor puts a finger on the marked location. Begin the pull on contact and land on the eyes before the line starts.
+- "Keep both dancers readable as they trade places." Use the actual rehearsal marks to find the nearest and farthest positions. Test a shared focus setting and aperture at those marks, then rehearse a transfer if either dancer leaves the sharp range.
 
 ## Validation
 
-Check that the deliverable is specific enough for another production step to use, that continuity constraints are explicit, and that the proposed result can be judged from observable evidence. Record uncertainty and failed checks rather than inventing measurements.
+Record sensor or crop, focal length, camera distance, and focus marks in the lens note. Inspect the actual crop and verify the intended subject is sharp at each mark. For a pull, retain the cue and the frame where the destination comes into focus.
 
 ## Troubleshooting
 

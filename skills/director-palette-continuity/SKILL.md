@@ -1,9 +1,9 @@
 ---
 name: director-palette-continuity
-description: Use when asked to build and check a sequence color palette.
+description: Use to plan or review a pre-shoot palette board across sets, costumes, props, and light, or settle an intended color progression before grading.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: lighting
   author: Director project
   tags: [cinema, production, lighting]
@@ -13,32 +13,33 @@ metadata:
 
 ## Purpose
 
-A palette continuity sheet with locked anchors, intentional changes and frame comparison checks.
+Build a color script that tells each department which story colors to protect and where the palette changes.
 
 ## Prerequisites
 
-Use the current approved approved reference frames, scene locations, skin or material priorities and time progression. Preserve settled creative decisions. If a required input is missing, state the assumption or identify the exact missing reference before depending on it.
+Gather the ordered story beats, locations and times of day. Identify approved wardrobe, prop and set colors, recurring visual motifs, and reference images with recorded usage terms. Use a named color family when the material is still undecided.
 
 ## Instructions
 
-1. Identify dominant, supporting and accent colors with narrative purpose.
-2. Separate object color, light color and grade intent so they can be controlled independently.
-3. Define which palette anchors stay locked and which change across story beats.
-4. Compare adjacent frames together for neutral balance, saturation and exposure consistency.
-5. Keep source shot IDs and relevant private knowledge references attached to the decision. Validate the result against the scene purpose and the deliverable above.
+1. Lay out one tile per beat. Give the dominant field, supporting colors and accent a job in the scene. Mark the story event that introduces or removes a color.
+2. Label the source of each important color as a surface, a light source, or a finishing intention. Give the corresponding department an instruction it can carry out, such as keeping the painted sign readable under the planned fixture.
+3. Follow recurring objects across the board. Mark identities that hold, light that can change their recorded appearance, and accents that may compete with them.
+4. Compare adjacent tiles and representative lighting or material tests at the transitions that matter. If a concept swatch stands in for an untested material, label it provisional.
 
 ## Examples
 
-Keep the traveler’s muted red scarf constant while the environment shifts from blue dawn to warm interior.
+An amber ticket is the only warm object at the platform. In the lobby, tungsten light takes over the warmth while the ticket stays readable against the clerk's dark sleeve. The door opening marks the change.
+
+A green coat must read as the same garment from daylight to a streetlight scene. Give wardrobe a swatch target and lighting a test under the intended source; compare the beat tiles and a camera test. For a visible mismatch in an existing cut, use Color Match Review.
 
 ## Validation
 
-Check that the deliverable is specific enough for another production step to use, that continuity constraints are explicit, and that the proposed result can be judged from observable evidence. Record uncertainty and failed checks rather than inventing measurements.
+Deliver a strip of beat tiles with palette roles, recurring elements, transition triggers and the setup or sample needed to resolve each open choice. Review the strip at thumbnail size to check whether the planned progression reads.
 
 ## Troubleshooting
 
-If adjacent frames mismatch, identify whether the cause is lighting, source appearance or grading before correcting it.
+When an accent disappears in a lighting test, check the surface and source together before changing the established motif.
 
 ## Limitations
 
-This planning and review guidance does not execute production tools or establish rights to source material. Private references remain local. Model behavior, paid runs, publication and access changes follow the current task's authority and require current evidence where relevant.
+Route changes to approved story colors through the creative owner. Keep board imagery within its permitted use.

@@ -3,7 +3,7 @@ name: director-dialogue-sync-review
 description: Use when asked to plan or review dialogue and lip synchronization.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: sound
   author: Director project
   tags: [cinema, production, sound]
@@ -17,23 +17,27 @@ A dialogue timing and sync review with exact problem locations and correction pr
 
 ## Prerequisites
 
-Use the current approved approved text, character voice references, audio timing and picture sequence. Preserve settled creative decisions. If a required input is missing, state the assumption or identify the exact missing reference before depending on it.
+For planning, get approved wording and pronunciation, voice references, picture timing if known, and visible speech cues. For review, get the matching picture and audio versions, take IDs and the timeline frame rate. Keep findings provisional if either track is missing.
 
 ## Instructions
 
-1. Lock the spoken wording and pronunciation before aligning picture.
+1. Lock the spoken wording and pronunciation before aligning picture. For planning, create a provisional cue sheet with line or source ID, expected audible and visible cues, and a known or estimated time range. Mark timing unmeasurable without the needed picture or audio, and identify the asset needed to confirm it. Continue with playback review once matching tracks are available.
 2. Review syllable onsets, consonant contacts, pauses and visible mouth closure.
 3. Check voice identity, emotion, acoustic perspective and intelligibility against the scene.
 4. Inspect synchronization at normal speed and selected slow checks without treating one good frame as proof.
-5. Keep source shot IDs and relevant private knowledge references attached to the decision. Validate the result against the scene purpose and the deliverable above.
+5. Log each issue with clip or take, versions, time range, audible and visible cues, apparent offset or drift, proposed correction and retest. Check well-spaced cues before treating an offset as constant. Keep a localized mismatch separate from whole-track timing.
 
 ## Examples
 
-At the final word, check that the visible mouth closure matches the spoken consonant and that the reaction pause survives the edit.
+In D07 take 2, speech is two frames late at both 00:00:04:08 and 00:00:10:02. Verify the matching versions, test a two-frame advance, and replay both cues plus the reaction pause at normal speed.
+
+In D11 take 4, the opening syllable aligns but the final consonant is six frames late. Record both timecodes and check timeline rate, source timing and sync interpretation before editing individual mouth poses. If a single consonant still disagrees after the timing issue is resolved, log it as a local repair.
+
+Before an animatic exists, use script line L08, "Bring the blue box," to cue the first lip closure and release on the initial B. Record the expected position after the preceding reaction, mark the timecode unmeasurable, and request the matching animatic and read before checking sync.
 
 ## Validation
 
-Check that the deliverable is specific enough for another production step to use, that continuity constraints are explicit, and that the proposed result can be judged from observable evidence. Record uncertainty and failed checks rather than inventing measurements.
+For a planning cue sheet, check that each line names the expected cue and its timing status. For a review, use normal-speed playback to close each logged issue and spot-check the cues at the start and end of the affected passage. Mark timing unverified where picture or audio evidence is incomplete.
 
 ## Troubleshooting
 

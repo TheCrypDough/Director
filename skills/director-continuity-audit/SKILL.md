@@ -3,7 +3,7 @@ name: director-continuity-audit
 description: Use when asked to audit adjacent shots for character, world and edit continuity.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: continuity
   author: Director project
   tags: [cinema, production, continuity]
@@ -29,7 +29,9 @@ Use the current approved ordered shot sequence and the approved character/locati
 
 ## Examples
 
-Shot 04 ends with the courier holding the parcel in the left hand; shot 05 begins with it in the right without a visible transfer.
+On the S04 → S05 cut, the parcel jumps from the courier's left hand to the right. The parcel is the focus of the cut, so prioritize the issue. Try the S05 alternate that starts with the parcel in the left hand. Replay the join and verify both the hand and action phase match.
+
+On the S08 → S09 cut, the watch changes wrists. The approved plan calls for the actor to refasten it on the other wrist at the end of S08, and the first frame of S09 matches. Record the change as intentional and cite the frame where the new wrist is visible.
 
 ## Validation
 

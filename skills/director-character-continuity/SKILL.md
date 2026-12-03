@@ -1,9 +1,9 @@
 ---
 name: director-character-continuity
-description: Use when asked to build a usable character continuity specification.
+description: Use to create a character continuity card, check a new shot against identity or wardrobe references, or correct visible drift.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: continuity
   author: Director project
   tags: [cinema, production, continuity]
@@ -17,7 +17,7 @@ A character continuity card, reference requirements and shot-level acceptance ch
 
 ## Prerequisites
 
-Use the current approved approved character images, identity traits, wardrobe and allowed story changes. Preserve settled creative decisions. If a required input is missing, state the assumption or identify the exact missing reference before depending on it.
+Use the current approved character images, identity traits, wardrobe and allowed story changes. Preserve settled creative decisions. If a required input is missing, state the assumption or identify the exact missing reference before depending on it.
 
 ## Instructions
 
@@ -29,7 +29,9 @@ Use the current approved approved character images, identity traits, wardrobe an
 
 ## Examples
 
-Lock the courier’s face proportions, short dark curls and red scarf; track coat wetness separately as the rain scene progresses.
+On the courier card, link front C01 and profile C02 for face proportions and short dark curls. Keep the red scarf from W03 through S14–S18. Mark the coat as dry through S15 and wet from S16 onward, after the courier steps into the rain.
+
+In S19, the profile render changes the nose outline seen in C02. Log the mismatch against that reference, keep the approved wet coat, and compare the replacement profile to C02 before marking it ready.
 
 ## Validation
 
