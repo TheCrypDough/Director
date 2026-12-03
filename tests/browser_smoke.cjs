@@ -928,6 +928,46 @@ function writeDeck(file, images, stem) {
   assert.equal(await page.getByRole('checkbox', {name: 'Select Synthetic lighting study', exact: true}).isChecked(), true);
   check('title facets and list view preserve multi-title selections across visits and open the combined shot library');
 
+  const sample = await api('/api/desk/import-clip', {
+    title: 'Rendered evidence clip',
+    video_base64: (await (await page.request.get(origin + filmSource)).body()).toString('base64')
+  });
+  const clipPath = (await api('/api/desk/state')).clips[sample.id];
+  const references = path.join(fixture, 'Evidence references');
+  fs.mkdirSync(references);
+  fs.writeFileSync(path.join(references, 'Evidence index.md'), [
+    '# Evidence index', '', `[Open reference still](http://127.0.0.1:7123/media/${ids[0]})`,
+    `[Open timed example](http://127.0.0.1:7123${clipPath}#t=0.5,1.5)`,
+    '[Open source rows](Source%20Rows.csv)', '[Unsafe link](javascript:alert())', ''
+  ].join('\n'));
+  fs.writeFileSync(path.join(references, 'Source Rows.csv'), 'row,evidence\r\n' +
+    Array.from({length: 9500}, (_, index) => `${index},local source excerpt for verification\r\n`).join(''));
+  execFileSync(python, ['-m','director.knowledge','import','--data-dir',workspace,'--source',references], {cwd: root});
+  await page.goto(origin + '/#book');
+  await page.getByRole('button', {name: 'Documents & maps', exact: true}).click();
+  await page.locator('.knowledge-card').filter({hasText:'Evidence index'}).click();
+  await page.getByRole('link', {name:'Open reference still',exact:true}).click();
+  const inspector = page.locator('#dialog[open]');
+  await inspector.getByRole('button', {name:'Pin to canvas',exact:true}).waitFor();
+  await page.locator('#close-dialog').click();
+  await page.getByRole('link', {name:'Open timed example',exact:true}).click();
+  await inspector.getByRole('link', {name:'Download clip',exact:true}).waitFor();
+  await page.waitForFunction(() => document.querySelector('#dialog[open] video')?.currentTime === 0.5);
+  await page.locator('#close-dialog').click();
+  await page.getByRole('button', {name:'Open source rows',exact:true}).click();
+  await page.locator('.knowledge-detail h2').getByText('Source Rows',{exact:true}).waitFor();
+  const documentText = page.locator('.knowledge-detail .knowledge-content');
+  const firstRows = await documentText.textContent();
+  assert(firstRows.startsWith('row,evidence'));
+  assert(firstRows.length <= 80000);
+  await page.getByRole('button', {name:'Next page',exact:true}).click();
+  const nextRows = await documentText.textContent();
+  assert(nextRows.length <= 80000 && nextRows !== firstRows);
+  await page.getByRole('button', {name:'Back to Evidence index',exact:true}).click();
+  await page.getByRole('link', {name:'Open reference still',exact:true}).waitFor();
+  assert.equal(await page.getByRole('link', {name:'Unsafe link',exact:true}).count(), 0);
+  check('Field guide opens safe linked stills and timed clips, pages large companions, and returns to the original');
+
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');
   assert.deepEqual(chatSends, [], 'No chat send requests');

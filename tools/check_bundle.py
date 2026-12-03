@@ -9,6 +9,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from desktop_launcher import self_test_jpeg
+from director import __version__
 from director.catalog import Catalog
 from director.shotdeck import INBOX_NAME
 
@@ -52,7 +53,8 @@ def main():
     output = options.output.resolve()
     result = run_self_test(executable.resolve(), output)
     workspace_check = result.get("workspace_reopen", {})
-    if (result.get("status") != "ok" or result.get("frozen") is not True or result.get("shots") != 0 or
+    if (result.get("status") != "ok" or result.get("version") != __version__ or
+            result.get("frozen") is not True or result.get("shots") != 0 or
             result.get("private_fixture_import") != "byte-identical" or workspace_check.get("documents") != 2 or
             workspace_check.get("existing_project") != "reopened"):
         raise SystemExit("Frozen app verification failed: " + str(result))

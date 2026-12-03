@@ -1,5 +1,58 @@
-/* Private references: all imported content is rendered as text, never HTML. */
-export async function mountKnowledge(container, api) {
+import {guard, modal, toast} from './ui.js';
+
+const TEXT_PAGE_SIZE = 80_000;
+
+export function textPageOffsets(text) {
+  const offsets = [0];
+  for (let start = 0; start < text.length;) {
+    let end = Math.min(start + TEXT_PAGE_SIZE, text.length);
+    if (end < text.length) {
+      const newline = text.slice(start, end).lastIndexOf('\n');
+      if (newline >= 0) {
+        end = start + newline + 1;
+      } else {
+        const before = text.charCodeAt(end - 1);
+        const after = text.charCodeAt(end);
+        const splitsCharacter = before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+        if (splitsCharacter || (before === 13 && after === 10)) end--;
+      }
+    }
+    offsets.push(end);
+    start = end;
+  }
+  return offsets;
+}
+
+// Rebase the workspace's supported routes without visiting an imported host or port.
+export function referenceTarget(target, fromPath) {
+  const local = target.replace(/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?(?=\/)/, '');
+  const shot = local.match(/^\/media\/([a-zA-Z0-9_-]{1,100})$/);
+  if (shot) return {kind: 'shot', href: local, id: shot[1]};
+  const clip = local.match(/^\/clips\/[0-9a-f]{32}\.(mp4|gif)(?:#t=\d+(?:\.\d+)?(?:,\d+(?:\.\d+)?)?)?$/);
+  if (clip) return {kind: 'clip', href: local, video: clip[1] === 'mp4'};
+  if (/^\/?#library(?:\?[^#\s]*)?$/.test(local)) {
+    return {kind: 'library', href: local.replace(/^\//, '')};
+  }
+
+  let relative;
+  try { relative = decodeURIComponent(local); }
+  catch { return null; }
+  if (!fromPath || relative.startsWith('/') || /[\\:?#\x00-\x1f\x7f]/.test(relative)) return null;
+  if (!/\.[a-z0-9]+$/i.test(relative)) return null;
+  const parts = fromPath.split('/').slice(0, -1);
+  for (const part of relative.split('/')) {
+    if (part === '..') {
+      if (!parts.length) return null;
+      parts.pop();
+    } else if (part !== '.' && part) {
+      parts.push(part);
+    }
+  }
+  const path = parts.join('/');
+  return path === fromPath ? null : {kind: 'document', path};
+}
+
+export async function mountKnowledge(container, api, inspectShot) {
   container.innerHTML = `<style>
     .knowledge{color:var(--ink);max-width:1440px;margin:auto;font:14px/1.55 var(--body)}
     .knowledge h1{font:normal 3.65rem/.98 var(--serif);letter-spacing:-.025em;margin:0 0 5px}.knowledge h2{font-size:20px;margin:0 0 12px}
@@ -12,8 +65,11 @@ export async function mountKnowledge(container, api) {
     .knowledge-card[aria-pressed=true]{border-color:var(--accent);background:var(--raised)}.knowledge-detail{min-width:0;background:var(--pane);border:1px solid var(--edge);border-radius:5px;padding:22px}
     .knowledge-content{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font:14px/1.7 ui-monospace,monospace;max-height:65vh;overflow:auto;padding:18px;background:var(--shade);border-radius:5px;margin-top:18px}
     .knowledge-detail img{display:block;width:100%;height:auto;margin-top:20px;max-height:80vh;object-fit:contain}.knowledge-detail a{color:var(--accent)}
+    .knowledge-content button.knowledge-reference-link{display:inline;border:0;padding:0;background:transparent;color:var(--accent);text-decoration:underline;overflow-wrap:anywhere}
+    .knowledge-back{display:block;margin-bottom:12px}
     .knowledge-meta{font-size:12px;color:var(--muted);overflow-wrap:anywhere}.knowledge-tabs{display:flex;gap:8px}.knowledge-tabs [aria-pressed=true],.knowledge .knowledge-use{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
     .knowledge-error{color:var(--issue)}.knowledge-pagination{display:flex;align-items:center;gap:12px;margin:16px 0}.knowledge-empty{padding:32px;text-align:center;color:var(--muted)}
+    .knowledge-document-pages{flex-wrap:wrap}.knowledge-document-pages input{flex:none;min-width:0;width:5.5rem}.knowledge-content-paged{white-space:pre;overflow-wrap:normal;word-break:normal}
     .knowledge-outline{max-height:150px;overflow:auto;border-bottom:1px solid var(--edge);padding-bottom:12px;margin-top:14px}.knowledge-outline button{font-size:12px;padding:3px 6px;margin:2px;background:transparent;border-color:transparent;text-align:left}
     @media(max-width:800px){.knowledge-main{grid-template-columns:1fr}.knowledge-list{max-height:35vh}.knowledge-toolbar>*{width:100%}.knowledge h1{font-size:3rem}}
   </style><section class="knowledge" aria-label="Production field guide">
@@ -53,7 +109,121 @@ export async function mountKnowledge(container, api) {
     status.textContent = `Unable to load references: ${error.message || error}`;
     status.classList.add('knowledge-error');
   }
-  async function openDocument(id) {
+  function paginateText(content, text) {
+    const offsets = textPageOffsets(text);
+    const total = offsets.length - 1;
+    const navigation = textElement('nav', '', 'knowledge-pagination knowledge-document-pages');
+    navigation.setAttribute('aria-label', 'Document preview pages');
+    const previous = textElement('button', 'Previous page');
+    const next = textElement('button', 'Next page');
+    previous.type = next.type = 'button';
+    const field = document.createElement('input');
+    field.type = 'number';
+    field.min = '1';
+    field.max = String(total);
+    field.setAttribute('aria-label', 'Jump to document page');
+    const status = textElement('span', '');
+    status.setAttribute('role', 'status');
+    navigation.append(previous, field, status, next);
+    let page = 0;
+    function renderPage(index = page) {
+      page = index;
+      field.value = String(page + 1);
+      status.textContent = `Page ${page + 1} of ${total}`;
+      previous.disabled = page === 0;
+      next.disabled = page === total - 1;
+      content.textContent = text.slice(offsets[page], offsets[page + 1]);
+      content.setAttribute('aria-label', `Reference text, page ${page + 1} of ${total}`);
+      content.scrollTop = 0;
+      content.scrollLeft = 0;
+    }
+    function jumpToPage() {
+      const requested = field.valueAsNumber;
+      if (Number.isInteger(requested)) renderPage(Math.min(total, Math.max(1, requested)) - 1);
+      else field.value = String(page + 1);
+    }
+    field.onchange = jumpToPage;
+    field.onkeydown = event => { if (event.key === 'Enter') jumpToPage(); };
+    previous.onclick = () => renderPage(page - 1);
+    next.onclick = () => renderPage(page + 1);
+    return {navigation, renderPage};
+  }
+  function openClip(reference, title) {
+    const body = modal(title, '<div class="detail-view"></div>', true);
+    const media = document.createElement(reference.video ? 'video' : 'img');
+    if (reference.video) {
+      media.controls = true;
+      media.preload = 'metadata';
+      media.playsInline = true;
+      body.closest('dialog').addEventListener('close', () => media.pause(), {once: true});
+    } else {
+      media.className = 'detail-image';
+      media.alt = title;
+    }
+    media.onerror = () => toast('This clip could not be opened in the current workspace.');
+    media.src = reference.href;
+    body.firstElementChild.append(media);
+    const download = textElement('a', 'Download clip');
+    download.href = reference.href.split('#', 1)[0];
+    download.download = '';
+    body.append(download);
+  }
+  async function findLinkedDocument(doc, path, isCurrent) {
+    const params = new URLSearchParams({q: path, collection: doc.collection, page_size: 100});
+    for (let page = 1; isCurrent(); page++) {
+      params.set('page', page);
+      const result = await api(`/api/knowledge?${params}`);
+      const match = result.documents.find(item => item.source_root === doc.source_root && item.relative_path === path);
+      if (match) return match;
+      if (page * result.page_size >= result.total) break;
+    }
+    if (isCurrent()) throw Error('Import the linked document into this workspace to open it.');
+  }
+  function renderDocumentText(content, doc, trail) {
+    // Keep imported markup as text. Construct controls only for recognized local references.
+    const fragment = document.createDocumentFragment();
+    const links = /(?<![!\\])\[([^\[\]\r\n]+)\]\((<[^<>\r\n]+>|[^()<>\r\n]+)\)/g;
+    let offset = 0;
+    for (const match of doc.text.matchAll(links)) {
+      const [, label, destination] = match;
+      const target = destination.trim().replace(/^<(.+)>$/, '$1');
+      const reference = referenceTarget(target, doc.relative_path);
+      if (!reference) continue;
+      fragment.append(doc.text.slice(offset, match.index));
+      const control = textElement(reference.kind === 'document' ? 'button' : 'a', label);
+      if (reference.kind === 'document') {
+        control.type = 'button';
+        control.className = 'knowledge-reference-link';
+      } else {
+        control.href = reference.href;
+      }
+      if (reference.kind !== 'library') {
+        control.onclick = guard(async event => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+          event.preventDefault();
+          const request = detailGeneration;
+          const isCurrent = () => request === detailGeneration && control.isConnected;
+          if (reference.kind === 'shot') {
+            const shot = await api(`/api/shots/${encodeURIComponent(reference.id)}`);
+            if (isCurrent()) inspectShot(shot);
+          } else if (reference.kind === 'clip') {
+            openClip(reference, label);
+          } else {
+            const linked = await findLinkedDocument(doc, reference.path, isCurrent);
+            if (linked && isCurrent()) {
+              const previous = {id: doc.id, title: doc.title, scrollTop: content.scrollTop};
+              await openDocument(linked.id, [...trail, previous], 0, true);
+            }
+          }
+        });
+      }
+      fragment.append(control);
+      offset = match.index + match[0].length;
+    }
+    fragment.append(doc.text.slice(offset));
+    content.replaceChildren(fragment);
+  }
+  async function openDocument(id, trail = [], scrollTop = 0, moveFocus = false) {
     const request = ++detailGeneration;
     try {
       const doc = await api(`/api/knowledge/documents/${encodeURIComponent(id)}`);
@@ -61,7 +231,15 @@ export async function mountKnowledge(container, api) {
       if (!doc) throw new Error('Reference not found.');
       selectedId = id;
       for (const card of list.children) card.setAttribute('aria-pressed', String(card.dataset.id === id));
-      detail.replaceChildren(textElement('h2', doc.title));
+      const heading = textElement('h2', doc.title);
+      detail.replaceChildren(heading);
+      if (trail.length) {
+        const previous = trail.at(-1);
+        const back = textElement('button', `Back to ${previous.title}`, 'knowledge-back');
+        back.type = 'button';
+        back.onclick = () => openDocument(previous.id, trail.slice(0, -1), previous.scrollTop, true);
+        heading.before(back);
+      }
       detail.append(textElement('p', `${doc.collection.replaceAll('_', ' ')} / ${doc.category.replaceAll('_', ' ')}`, 'knowledge-meta'));
       const original = document.createElement('a');
       original.href = `/knowledge-files/${encodeURIComponent(doc.id)}`;
@@ -90,22 +268,45 @@ export async function mountKnowledge(container, api) {
         }
       } else if (doc.type === 'text') {
         detail.append(textElement('p', 'Complete original text and an improved working companion. Historical model, pricing and token-effectiveness claims need verification before production.', 'knowledge-meta'));
-        const content = textElement('pre', doc.text, 'knowledge-content');
+        const content = textElement('pre', '', 'knowledge-content');
+        const markdown = /\.(?:md|markdown)$/i.test(doc.filename);
+        const paged = !markdown && doc.text.length > TEXT_PAGE_SIZE ? paginateText(content, doc.text) : null;
+        const renderOriginal = () => {
+          content.setAttribute('aria-label', 'Complete reference text');
+          if (paged) {
+            paged.navigation.hidden = false;
+            content.classList.add('knowledge-content-paged');
+            paged.renderPage();
+          } else if (markdown) {
+            renderDocumentText(content, doc, trail);
+          } else {
+            content.textContent = doc.text;
+          }
+        };
+        renderOriginal();
         content.tabIndex = 0;
-        content.setAttribute('aria-label', 'Complete reference text');
         if (doc.working_edition?.text) {
           const toggle = textElement('button', 'Read improved working companion');
           toggle.type = 'button';
           let working = false;
           toggle.onclick = () => {
             working = !working;
-            content.textContent = working ? doc.working_edition.text : doc.text;
+            if (working) {
+              if (paged) {
+                paged.navigation.hidden = true;
+                content.classList.remove('knowledge-content-paged');
+              }
+              content.setAttribute('aria-label', 'Improved working companion');
+              content.textContent = doc.working_edition.text;
+            } else {
+              renderOriginal();
+            }
             toggle.textContent = working ? 'Read complete preserved original' : 'Read improved working companion';
             content.scrollTop = 0;
           };
           detail.append(toggle);
         }
-        if (doc.headings?.length) {
+        if (!paged && doc.headings?.length) {
           const outline = document.createElement('details');
           outline.className = 'knowledge-outline';
           outline.append(textElement('summary', `Document outline · ${doc.headings.length} sections`));
@@ -122,9 +323,15 @@ export async function mountKnowledge(container, api) {
           }
           detail.append(outline);
         }
+        if (paged) detail.append(paged.navigation);
         detail.append(content);
+        content.scrollTop = scrollTop;
       } else {
         detail.append(textElement('p', 'This original is preserved for download. Inline display is available for text and raster image references.'));
+      }
+      if (moveFocus) {
+        heading.tabIndex = -1;
+        heading.focus();
       }
     } catch (error) { if (request === detailGeneration) showError(error); }
   }

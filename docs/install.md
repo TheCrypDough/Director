@@ -1,12 +1,12 @@
 # Install and distribute Director
 
-Current version: 0.2.1, 2026-12-02 UTC. This is the canonical desktop installation and build guide.
+This is the canonical installation and build guide. The app reports its version through the local session endpoint, and the build verification report checks that version against the source.
 
 ## Desktop download
 
 The native build packages Python, Director's interface, 27 public production skills and the installation guides. A fresh workspace has zero images and zero remote feeds. The app opens in the system browser and the native window controls its lifetime. Original code and skills use the [PolyForm Noncommercial License 1.0.0](../LICENSE). The bundled interpreter, libraries and font retain their [third-party notices](third-party.md).
 
-Get the archive and matching `.sha256` file for your system from the [Director 0.2.1 release](https://github.com/TheCrypDough/Director/releases/tag/v0.2.1). The public release downloads work without a GitHub account. Development builds are also available from the **Artifacts** section of each successful [desktop workflow](https://github.com/TheCrypDough/Director/actions/workflows/desktop.yml).
+Get the archive and matching `.sha256` file for your system from the latest release. The public release downloads work without a GitHub account. Development builds are available from **Artifacts** on a successful desktop workflow run. [Latest Director release](https://github.com/TheCrypDough/Director/releases/latest) · [Desktop workflow](https://github.com/TheCrypDough/Director/actions/workflows/desktop.yml)
 
 | System | Native download | Open |
 | --- | --- | --- |

@@ -3,6 +3,7 @@ from contextlib import ExitStack
 from pathlib import PurePosixPath
 import json
 import os
+import re
 import stat
 import tempfile
 import time
@@ -15,6 +16,8 @@ MAX_ARCHIVE = 256 * 1024 * 1024
 MAX_ENTRIES = 10000
 REFERENCE_RIGHTS = "Private visual reference only. Rights remain with the respective copyright holders."
 RIGHTS_FIELDS = ("source_name", "source_url", "license", "license_url", "attribution", "metadata_origin")
+SOURCE_HOME = "https://shotdeck.com/"
+SOURCE_SHOT = re.compile(r"https://shotdeck\.com/shots\?shotId=([A-Za-z0-9]{8,32})")
 INBOX_NAME = "shotdeck-inbox"
 INBOX_BATCH = 2
 INBOX_MAX_ENTRIES = 4096
@@ -71,17 +74,34 @@ def private_feed(catalog, params):
                 next_page = f"/api/shotdeck/feed?limit={limit}&cursor={last_sequence}"
                 break
             shot = visible_shot(json.loads(raw))
-            shots.append(dict(id=sid, title=shot["title"], shot_size=shot.get("shot_size", ""),
-                              film=shot.get("film", ""), year=shot.get("year", ""),
-                              added_at=added_at, image_url="/media/" + sid))
+            item = dict(id=sid, title=shot["title"], shot_size=shot.get("shot_size", ""),
+                        film=shot.get("film", ""), year=shot.get("year", ""), added_at=added_at,
+                        image_url="/media/" + sid)
+            if shot.get("shotdeck_id"):
+                item.update(shotdeck_id=shot["shotdeck_id"], source_url=shot["source_url"])
+            shots.append(item)
             last_sequence = sequence
     return dict(shots=shots, next=next_page)
+
+
+def exact_source(payload, digest):
+    source = payload.get("source_url") or SOURCE_HOME
+    supplied_id = payload.get("shotdeck_id")
+    if source == SOURCE_HOME and supplied_id in (None, ""):
+        return {}
+    match = SOURCE_SHOT.fullmatch(source) if isinstance(source, str) else None
+    if not match or supplied_id not in (None, "", match[1]):
+        raise ValueError("Provide the exact ShotDeck shot URL and, if supplied, its matching shot ID.")
+    checksum = payload.get("original_sha256")
+    if not isinstance(checksum, str) or checksum.lower() != digest:
+        raise ValueError("The ShotDeck shot URL requires the original JPEG's matching SHA-256.")
+    return {"source_url": source, "shotdeck_id": match[1]}
 
 
 def reference_metadata(payload):
     filename = str(payload.get("original_filename") or "ShotDeck reference.jpg").replace("\\", "/").split("/")[-1]
     filename = "".join(ch for ch in filename if ch.isprintable())[:255] or "ShotDeck reference.jpg"
-    return dict(payload, original_filename=filename, source_name="ShotDeck", source_url="https://shotdeck.com/",
+    return dict(payload, original_filename=filename, source_name="ShotDeck", source_url=SOURCE_HOME,
                 license=REFERENCE_RIGHTS, license_url="", attribution="Image rights remain with the respective owners.",
                 metadata_origin="User-supplied ShotDeck reference. Descriptive labels are entered by the user.")
 

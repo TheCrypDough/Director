@@ -73,6 +73,52 @@ class ShotDeckImportTests(unittest.TestCase):
         later = self.catalog.import_shot(dict(image_base64=base64.b64encode(JPEG).decode(), license="Public domain"))
         self.assertEqual(later["license"], REFERENCE_RIGHTS)
 
+    def test_private_import_restores_exact_reference_and_preserves_existing_edits(self):
+        initialize_private_feed(self.catalog)
+        sid, = import_deck(self.catalog, deck(("frame.jpg", JPEG)))["ids"]
+        self.catalog.update_shot(sid, {"subject_title": "My framing note", "shot_size": "Close-up"})
+        source = "https://shotdeck.com/shots?shotId=AbCd1234"
+        payload = {"provenance_kind": "shotdeck_reference", "source_url": source,
+                   "original_sha256": hashlib.sha256(JPEG).hexdigest(),
+                   "image_base64": base64.b64encode(JPEG).decode(), "title": "Incoming title"}
+        linked = self.catalog.import_shot(payload)
+        self.assertEqual((linked["id"], linked["title"], linked["shotdeck_id"]),
+                         (sid, "Close-up · My framing note", "AbCd1234"))
+        self.assertEqual(linked["original_provenance"]["source_url"], source)
+        self.assertEqual(self.catalog.media_path(sid).read_bytes(), JPEG)
+        feed = private_feed(self.catalog, {})["shots"]
+        self.assertEqual([(row["id"], row["shotdeck_id"], row["source_url"]) for row in feed],
+                         [(sid, "AbCd1234", source)])
+
+        self.assertEqual(self.catalog.import_shot(payload), linked)
+        self.assertEqual(import_deck(self.catalog, deck(("renamed.jpg", JPEG)))["imported"], 0)
+        self.assertEqual(Catalog(self.root).get(sid), linked)
+        other = Catalog(self.root / "restored")
+        restored = other.import_shot(dict(linked, image_base64=payload["image_base64"]))
+        self.assertEqual((restored["id"], restored["source_url"], restored["shotdeck_id"], restored["title"]),
+                         (sid, source, "AbCd1234", linked["title"]))
+
+        conflicting = "https://shotdeck.com/shots?shotId=Other123"
+        with self.assertRaisesRegex(ValueError, "different ShotDeck source"):
+            self.catalog.import_shot(dict(payload, source_url=conflicting))
+        for patch in ({"source_url": conflicting}, {"shotdeck_id": "Other123"}):
+            with self.assertRaisesRegex(ValueError, "read-only"):
+                self.catalog.update_shot(sid, patch)
+        self.assertEqual(self.catalog.get(sid), linked)
+
+    def test_exact_reference_rejects_unmatched_bytes_and_noncanonical_links(self):
+        source = "https://shotdeck.com/shots?shotId=AbCd1234"
+        payload = {"provenance_kind": "shotdeck_reference", "source_url": source, "shotdeck_id": "AbCd1234",
+                   "original_sha256": hashlib.sha256(JPEG).hexdigest(),
+                   "image_base64": base64.b64encode(JPEG).decode()}
+        for patch in ({"source_url": "https://shotdeck.com.evil.example/shots?shotId=AbCd1234"},
+                      {"source_url": source + "&token=extra"}, {"shotdeck_id": "Other123"},
+                      {"original_sha256": ""}, {"original_sha256": hashlib.sha256(PATTERN_JPEG).hexdigest()}):
+            with self.subTest(patch=patch), self.assertRaisesRegex(ValueError, "ShotDeck shot URL"):
+                self.catalog.import_shot(dict(payload, **patch))
+        self.assertEqual(self.catalog.shotdeck_count(), 0)
+        self.assertEqual(list(self.catalog.media_dir.iterdir()), [])
+
     def test_all_or_nothing_and_contained_media(self):
         for filename, junk in (("bad.jpg", b"invalid"), ("../escape.jpg", JPEG), ("manifest.json", b"{}")):
             with self.subTest(filename=filename), self.assertRaises(ValueError):
@@ -126,6 +172,21 @@ class ShotDeckImportTests(unittest.TestCase):
                                  (sid, "Wide shot · test.jpg", "Wide shot", "/media/" + sid))
                 with loopback.open(server.origin + shot["image_url"], timeout=5) as response:
                     self.assertEqual(response.read(),JPEG)
+                provider_url = "https://shotdeck.com/shots?shotId=AbCd1234"
+                exact = {"provenance_kind": "shotdeck_reference", "source_url": provider_url,
+                         "original_sha256": hashlib.sha256(JPEG).hexdigest(),
+                         "image_base64": base64.b64encode(JPEG).decode()}
+                request = urllib.request.Request(server.origin + "/api/shots", method="POST",
+                                                 headers=dict(base, **{"Content-Type": "application/json"}),
+                                                 data=json.dumps(exact).encode())
+                with loopback.open(request, timeout=5) as response:
+                    linked = json.load(response)
+                self.assertEqual((linked["id"], linked["source_url"], linked["shotdeck_id"]),
+                                 (sid, provider_url, "AbCd1234"))
+                with loopback.open(server.origin + "/api/shotdeck/feed", timeout=5) as response:
+                    linked, = json.load(response)["shots"]
+                self.assertEqual((linked["id"], linked["source_url"], linked["shotdeck_id"]),
+                                 (sid, provider_url, "AbCd1234"))
                 for query in ("limit=0", "limit=101", "cursor=-1", "cursor=1.5", "cursor=9223372036854775808"):
                     with self.assertRaises(urllib.error.HTTPError) as invalid:
                         loopback.open(server.origin + "/api/shotdeck/feed?" + query, timeout=5)
