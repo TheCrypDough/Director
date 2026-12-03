@@ -236,6 +236,8 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and (match := re.fullmatch(r"/api/studio/boards/([0-9a-f]{32})/deck\.zip", path)):
             with server.studio.export_deck(match[1], params.get("revision")) as archive:
                 return self.serve_file(archive, download=True)
+        if method == "POST" and (match := re.fullmatch(r"/api/studio/boards/([0-9a-f]{32})/import-clip", path)):
+            return self.reply(server.studio.import_production_clip(match[1], params, server.desk))
         if path.startswith("/api/studio/"):
             return self.reply(server.studio.handle(method, path, params))
         if path.startswith("/api/sharing/"):

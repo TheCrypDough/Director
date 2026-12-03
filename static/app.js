@@ -57,6 +57,7 @@ const ctx = {
   sidebars,
   route,
   refreshDesk,
+  refreshProductionClip,
 };
 document.body.insertAdjacentHTML(
   "beforeend",
@@ -80,6 +81,19 @@ function syncLibraryHistory() {
 async function refreshDesk() {
   state.desk = await api("/api/desk/state");
   state.shotLayout ??= state.desk.shot_layout;
+}
+async function refreshProductionClip(board) {
+  const previousRevision = state.board?.revision;
+  if (state.activeBoardIds.has(board.id)) rememberBoard(board);
+  const refreshCanvas = state.page === "canvas" && state.board?.id === board.id && state.board.revision !== previousRevision;
+  const viewVersion = state.version;
+  try {
+    await refreshDesk();
+    if (refreshCanvas && state.version === viewVersion) await route();
+    else await sidebars();
+  } catch {
+    toast("Clip saved. Reload Director to refresh the workspace.");
+  }
 }
 async function updateBoards() {
   const data = await api("/api/studio/boards");
@@ -275,7 +289,7 @@ async function route() {
     if (state.page === "discover") await mountDiscover(mount, ctx);
     if (state.page === "canvas") await mountCanvas(mount, ctx);
     if (state.page === "film") {
-      if (state.board) cleanupPage = mountProduction(mount, state.board, api);
+      if (state.board) cleanupPage = mountProduction(mount, state.board, ctx);
       else mount.innerHTML = '<header class="page-head"><h1>Production</h1></header><p>Create or restore a project from Projects to open production.</p>';
     }
     if (state.page === "book") await mountKnowledge(mount, api, shot => inspectShot(shot, ctx));

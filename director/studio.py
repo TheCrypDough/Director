@@ -5,6 +5,7 @@ come from the server environment; the usual OAuth path belongs to the user's hos
 """
 from __future__ import annotations
 
+import base64
 import copy
 import datetime as dt
 import hashlib
@@ -25,6 +26,7 @@ import zipfile
 from contextlib import contextmanager, nullcontext
 
 from .catalog import MAX_IMAGE, image_extension
+from .desk import MAX_CLIP_BYTES
 
 
 MCP_URL = "https://mcp.higgsfield.ai/mcp"
@@ -487,16 +489,19 @@ class Studio:
     def _find(self, board_id):
         return next((board for board in self.state["boards"] if board["id"] == board_id), None)
 
-    def _pin_shots(self, payload):
+    def _require_pin_destination(self, board, projects):
+        if board is None:
+            raise StudioError("Destination project not found. Refresh the project list and try again.", 404)
+        if self._inactive_project(board, projects):
+            raise StudioError(f"Restore {board['title']} from Archive or Trash before adding shots.", 409)
+
+    def _pin_shots(self, payload, *, higgsfield_job_id=None, duration=3, title_override=None):
         project_ids = pin_selection(payload.get("project_ids"), "project", MAX_BOARDS)
         shot_ids = pin_selection(payload.get("shot_ids"), "shot", MAX_FRAMES)
         boards = {board["id"]: board for board in self.state["boards"]}
         projects = self._projects()
         for project_id in project_ids:
-            if project_id not in boards:
-                raise StudioError("Destination project not found. Refresh the project list and try again.", 404)
-            if self._inactive_project(boards[project_id], projects):
-                raise StudioError(f"Restore {boards[project_id]['title']} from Archive or Trash before adding shots.", 409)
+            self._require_pin_destination(boards.get(project_id), projects)
 
         shots = {}
         for shot_id in shot_ids:
@@ -508,28 +513,88 @@ class Studio:
             if framing and normalized_title != normalized_framing and not normalized_title.startswith(normalized_framing + " · "):
                 title = f"{framing} · {title}"
             shots[shot_id] = {"type": "shot", "shot_id": shot_id, "image_url": shot["thumbnail_url"],
-                              "title": title, "notes": "", "prompt": "", "duration": 3, "width": 300, "height": 170}
+                              "title": title_override or title, "notes": "", "prompt": "", "duration": duration,
+                              "width": 300, "height": 170}
+            if higgsfield_job_id:
+                shots[shot_id]["higgsfield_job_id"] = higgsfield_job_id
 
         added = 0
+        changed = False
         for project_id in project_ids:
             board = boards[project_id]
             frames = board["frames"].copy()
-            pinned = {frame["shot_id"] for frame in frames
-                      if frame.get("type") != "note" and isinstance(frame.get("shot_id"), str)}
+            pinned = set()
+            for index, frame in enumerate(frames):
+                shot_id = frame.get("shot_id")
+                if frame.get("type") == "note" or not isinstance(shot_id, str):
+                    continue
+                if higgsfield_job_id and shot_id in shots and shot_id not in pinned:
+                    previous = frame.get("higgsfield_job_id")
+                    if previous and previous != higgsfield_job_id:
+                        raise StudioError("This clip already has a different user-supplied job ID on this canvas.", 409)
+                    frames[index] = {**frame, "higgsfield_job_id": higgsfield_job_id}
+                pinned.add(shot_id)
             new_shots = [shot for shot_id, shot in shots.items() if shot_id not in pinned]
-            if not new_shots:
-                continue
             for index, shot in enumerate(new_shots, start=len(frames)):
                 frames.append({**shot, "x": 40 + index % 4 * 350, "y": 40 + index // 4 * 235})
+            if frames == board["frames"]:
+                continue
             try:
                 boards[project_id] = self._board({**board, "frames": frames}, board)
             except StudioError as error:
                 raise StudioError(f"Cannot add shots to {board['title']}. {error}", error.status) from error
             added += len(new_shots)
+            changed = True
 
-        if added:
+        if changed:
             self._save_projects(list(boards.values()), self.state["folders"])
         return {"boards": copy.deepcopy([boards[project_id] for project_id in project_ids]), "added": added}
+
+    @contextmanager
+    def _production_clip_destination(self, board_id):
+        with self.lock:
+            if self.retired:
+                raise StudioError("This Director workspace has closed.", 409)
+            self._require_pin_destination(self._find(board_id), self._projects())
+            yield
+
+    def import_production_clip(self, board_id, payload, desk):
+        if payload.keys() - {"video_base64", "title", "higgsfield_job_id"}:
+            raise StudioError("Choose a local MP4 and optionally enter a title and Higgsfield job ID.")
+        encoded = payload.get("video_base64")
+        if not isinstance(encoded, str) or not encoded or len(encoded) > 4 * ((MAX_CLIP_BYTES + 2) // 3):
+            raise StudioError("Choose an MP4 up to 32 MiB.")
+        title = payload.get("title", "")
+        if not isinstance(title, str) or len(title) > 300:
+            raise StudioError("Enter a clip title of up to 300 characters.")
+        title = title.strip()
+        job_id = payload.get("higgsfield_job_id", "")
+        if not isinstance(job_id, str) or len(job_id) > 200:
+            raise StudioError("Enter a plain-text Higgsfield job ID of up to 200 characters.")
+        job_id = job_id.strip()
+        if job_id and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]*", job_id):
+            raise StudioError("Enter the Higgsfield job ID without spaces or a link.")
+        with self._production_clip_destination(board_id):
+            pass
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+        except ValueError as error:
+            raise StudioError("The MP4 data is not valid base64.") from error
+        # Decode outside the Studio lock. Recheck the destination before committing media.
+        shot = desk.import_clip_bytes({"title": title or "Production clip"}, raw, verify_full=True,
+                                      measure_duration=True,
+                                      commit_scope=lambda: self._production_clip_destination(board_id))
+        duration = max(0.1, min(30, shot.pop("clip_duration")))
+        try:
+            with self._production_clip_destination(board_id):
+                result = self._pin_shots({"project_ids": [board_id], "shot_ids": [shot["id"]]},
+                                         higgsfield_job_id=job_id, duration=duration, title_override=title)
+        except StudioError as error:
+            raise StudioError(f"The clip is in All references. {error}", error.status) from error
+        except (OSError, ValueError) as error:
+            raise StudioError("The clip is in All references, but Director could not save the canvas. "
+                              "Retry with the same MP4 to finish pinning it.", 500) from error
+        return {"board": result["boards"][0], "shot": shot, "added": result["added"]}
 
     def _set_lifecycle(self, board, status, expected_revision=None):
         if status not in (*INACTIVE_PROJECT_STATES, "active"):
