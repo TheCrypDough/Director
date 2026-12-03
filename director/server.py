@@ -238,6 +238,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.serve_file(archive, download=True)
         if method == "POST" and (match := re.fullmatch(r"/api/studio/boards/([0-9a-f]{32})/import-clip", path)):
             return self.reply(server.studio.import_production_clip(match[1], params, server.desk))
+        if method == "POST" and (match := re.fullmatch(r"/api/studio/boards/([0-9a-f]{32})/import-higgsfield-clip", path)):
+            if self.headers.get("Origin") != server.origin:
+                return self.reply({"error": "Import the completed job from the local Director workspace."}, 403)
+            return self.reply(server.studio.import_higgsfield_clip(match[1], params, server.desk))
         if path.startswith("/api/studio/"):
             return self.reply(server.studio.handle(method, path, params))
         if path.startswith("/api/sharing/"):

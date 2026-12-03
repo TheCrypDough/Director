@@ -27,6 +27,7 @@ from contextlib import contextmanager, nullcontext
 
 from .catalog import MAX_IMAGE, image_extension
 from .desk import MAX_CLIP_BYTES
+from .higgsfield_media import fetch_completed_mp4
 
 
 MCP_URL = "https://mcp.higgsfield.ai/mcp"
@@ -104,8 +105,11 @@ def tool_body(result):
     """Unwrap standard MCP structuredContent or its text JSON equivalent."""
     if isinstance(result.get("structuredContent"), dict):
         return result["structuredContent"]
-    for content in result.get("content", []):
-        if content.get("type") == "text":
+    contents = result.get("content")
+    if not isinstance(contents, list):
+        return result
+    for content in contents:
+        if isinstance(content, dict) and content.get("type") == "text" and isinstance(content.get("text"), str):
             try:
                 body = json.loads(content.get("text", ""))
                 if isinstance(body, dict):
@@ -605,6 +609,41 @@ class Studio:
         encoded = payload.get("video_base64")
         if not isinstance(encoded, str) or not encoded or len(encoded) > 4 * ((MAX_CLIP_BYTES + 2) // 3):
             raise StudioError("Choose an MP4 up to 32 MiB.")
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+        except ValueError as error:
+            raise StudioError("The MP4 data is not valid base64.") from error
+        return self._finish_production_clip(board_id, payload, desk, lambda _: raw)
+
+    def import_higgsfield_clip(self, board_id, payload, desk):
+        if payload.keys() - {"title", "higgsfield_job_id", "frame_id", "expected_revision"}:
+            raise StudioError("Enter a completed Higgsfield job ID and choose where to place its video.")
+        return self._finish_production_clip(board_id, payload, desk, self._completed_higgsfield_video,
+                                            source_name="Higgsfield")
+
+    def _completed_higgsfield_video(self, job_id):
+        if not job_id:
+            raise StudioError("Enter the completed Higgsfield video job ID.")
+        try:
+            result = self.mcp.call("jobs_wait", {"jobs": [{"index": 0, "job_id": job_id}], "timeout_seconds": 0})
+        except StudioError as error:
+            raise StudioError("Could not check the Higgsfield job. Verify the direct server connection and job ID.", error.status) from None
+        if not isinstance(result, dict) or result.get("isError"):
+            raise StudioError("Higgsfield could not check this job. Verify its ID and your account access.", 502)
+        results = tool_body(result).get("jobs")
+        if not isinstance(results, list) or len(results) != 1 or not isinstance(results[0], dict):
+            raise StudioError("Higgsfield did not return one matching video job.", 502)
+        job = results[0]
+        if type(job.get("index")) is not int or job["index"] != 0 or job.get("job_id") != job_id:
+            raise StudioError("Higgsfield did not return the requested video job.", 502)
+        if job.get("status") != "completed":
+            raise StudioError("This Higgsfield job has no completed video. Check its status before importing.", 409)
+        url = job.get("result_url")
+        if job.get("type") not in (None, "video") or job.get("exr_url") or not isinstance(url, str) or not url:
+            raise StudioError("This Higgsfield job has no importable MP4. Save a completed MP4 in your host to import it.")
+        return fetch_completed_mp4(url)
+
+    def _finish_production_clip(self, board_id, payload, desk, load_clip, *, source_name=None):
         title = payload.get("title", "")
         if not isinstance(title, str) or len(title) > 300:
             raise StudioError("Enter a clip title of up to 300 characters.")
@@ -619,10 +658,9 @@ class Studio:
         def destination():
             return self._production_clip_destination(board_id, frame_id, revision)
 
-        try:
-            raw = base64.b64decode(encoded, validate=True)
-        except ValueError as error:
-            raise StudioError("The MP4 data is not valid base64.") from error
+        with self._production_clip_destination(board_id, frame_id):
+            pass
+        raw = load_clip(job_id)
         with self._production_clip_destination(board_id, frame_id) as (board, frame):
             if frame is not None and revision != board["revision"]:
                 take = frame.get("production_take", {})
@@ -635,7 +673,10 @@ class Studio:
                                 return {"board": copy.deepcopy(board), "shot": shot, "added": 0, "linked": False}
                 raise StudioError("This project changed. Reopen Production and select the shot again.", 409)
         # Decode outside the Studio lock. Recheck the destination before committing media.
-        shot = desk.import_clip_bytes({"title": title or "Production clip"}, raw, verify_full=True,
+        metadata = {"title": title or "Production clip"}
+        if source_name:
+            metadata["source_name"] = source_name
+        shot = desk.import_clip_bytes(metadata, raw, verify_full=True,
                                       measure_duration=True, commit_scope=destination)
         duration = max(0.1, min(30, shot.pop("clip_duration")))
         try:
@@ -649,7 +690,7 @@ class Studio:
             raise StudioError(f"The clip is in All references. {error}", error.status) from error
         except (OSError, ValueError) as error:
             raise StudioError("The clip is in All references, but Director could not save the canvas. "
-                              "Retry with the same MP4 to finish adding it to the project.", 500) from error
+                              "Retry adding the same clip to finish the project.", 500) from error
         return {"board": result["boards"][0], "shot": shot, "added": result["added"]}
 
     def _set_lifecycle(self, board, status, expected_revision=None):

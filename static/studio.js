@@ -21,6 +21,11 @@ const field = (label, input) => {
 
 function completedClipForm(board, {api, state, refreshProductionClip}, isMounted) {
   const maxSize = 32 * 1024 * 1024;
+  const source = node('select');
+  source.add(new Option('Local MP4', 'file'));
+  const sourceField = field('Clip source', source);
+  sourceField.hidden = true;
+  const fromHiggsfield = () => source.value === 'higgsfield';
   const file = node('input');
   file.type = 'file';
   file.accept = '.mp4,video/mp4';
@@ -36,8 +41,9 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
   const jobId = node('input');
   jobId.type = 'text';
   jobId.maxLength = 200;
+  const jobField = field('Higgsfield job ID (optional)', jobId);
   const fields = node('div', undefined, 'production-clip-fields');
-  fields.append(field('Clip title (optional)', title), field('Higgsfield job ID (optional)', jobId));
+  fields.append(field('Clip title (optional)', title), jobField);
 
   const destination = node('select');
   const destinationField = field('Use clip for', destination);
@@ -94,9 +100,14 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
   };
   const updateControls = (busy = false) => {
     const frame = selected();
-    file.disabled = title.disabled = jobId.disabled = destination.disabled = unlink.disabled = busy;
-    add.disabled = clear.disabled = busy || !file.files.length;
-    add.textContent = busy ? 'Saving clip…' : frame ? 'Link take to shot' : 'Add clip to project';
+    const higgsfield = fromHiggsfield();
+    source.disabled = title.disabled = jobId.disabled = destination.disabled = unlink.disabled = busy;
+    file.disabled = busy || higgsfield;
+    clear.disabled = busy || !file.files.length;
+    add.disabled = busy || (higgsfield ? !jobId.value.trim() : !file.files.length);
+    add.textContent = higgsfield
+      ? (busy ? 'Importing completed clip…' : frame ? 'Link completed Higgsfield take' : 'Import completed Higgsfield clip')
+      : (busy ? 'Saving clip…' : frame ? 'Link take to shot' : 'Add clip to project');
     unlink.hidden = !frame?.production_take;
     const clipUrl = state.desk.clips[frame?.production_take?.shot_id];
     preview.hidden = !clipUrl;
@@ -119,27 +130,46 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
     updateControls();
   };
   file.addEventListener('change', chosenFile);
+  source.addEventListener('change', () => {
+    const higgsfield = fromHiggsfield();
+    fileField.hidden = fileSize.hidden = clear.hidden = higgsfield;
+    title.placeholder = higgsfield ? 'Use the default clip title' : 'Use the file name';
+    jobField.firstElementChild.textContent = higgsfield ? 'Higgsfield job ID' : 'Higgsfield job ID (optional)';
+    jobId.required = higgsfield;
+    report('');
+    updateControls();
+  });
+  jobId.addEventListener('input', () => {
+    if (fromHiggsfield()) updateControls();
+  });
   destination.addEventListener('change', () => {
     report('');
     updateControls();
   });
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    const higgsfield = fromHiggsfield();
     const clip = file.files[0];
-    if (add.disabled || !clip) return;
+    if (add.disabled) return;
     const frame = selected();
     updateControls(true);
-    report(frame ? 'Linking the take to your shot…' : 'Adding the clip to your project…');
-    const path = `/api/studio/boards/${encodeURIComponent(board.id)}/import-clip`;
+    report(higgsfield ? 'Retrieving the completed Higgsfield clip…'
+      : frame ? 'Linking the take to your shot…' : 'Adding the clip to your project…');
+    const path = `/api/studio/boards/${encodeURIComponent(board.id)}`;
     try {
-      const result = await api(path, {
-        video_base64: await file64(clip),
-        title: title.value.trim() || clip.name.replace(/\.mp4$/i, '').slice(0, 300),
+      const payload = {
+        title: title.value.trim(),
         higgsfield_job_id: jobId.value.trim(),
         ...(frame && {frame_id: frame.id, expected_revision: board.revision}),
-      });
+      };
+      if (!higgsfield) {
+        payload.video_base64 = await file64(clip);
+        payload.title ||= clip.name.replace(/\.mp4$/i, '').slice(0, 300);
+      }
+      const result = await api(`${path}/${higgsfield ? 'import-higgsfield-clip' : 'import-clip'}`, payload);
       board = result.board;
       form.reset();
+      if (higgsfield) source.value = 'higgsfield';
       updateDestinations(frame?.id || '');
       chosenFile();
       const text = frame
@@ -151,7 +181,8 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
     } catch (error) {
       const text = error.status || error.message === 'Couldn’t read file.'
         ? error.message
-        : 'Couldn’t confirm the clip was added. Try adding the same MP4 again.';
+        : higgsfield ? 'Couldn’t confirm the clip was added. Try importing the same Higgsfield job again.'
+          : 'Couldn’t confirm the clip was added. Try adding the same MP4 again.';
       if (isMounted()) report(text, true);
       else toast(text);
     } finally {
@@ -160,10 +191,16 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
   });
   updateDestinations();
   updateControls();
-  form.append(fileField, fileSize, destinationField, fields, actions, feedback);
+  form.append(sourceField, fileField, fileSize, destinationField, fields, actions, feedback);
   const details = node('details', undefined, 'production-clip-return');
   details.append(node('summary', 'Add completed MP4'), form);
-  return details;
+  return {
+    details,
+    enableHiggsfieldImport() {
+      source.add(new Option('Completed Higgsfield job', 'higgsfield'));
+      sourceField.hidden = false;
+    },
+  };
 }
 
 export function mountProduction(container, board, {api, state, refreshProductionClip}) {
@@ -273,7 +310,8 @@ export function mountProduction(container, board, {api, state, refreshProduction
   setup.append(node('pre', 'Codex:\ncodex mcp add higgsfield --url https://mcp.higgsfield.ai/mcp\ncodex mcp login higgsfield\n\nClaude Code:\nclaude mcp add --transport http higgsfield https://mcp.higgsfield.ai/mcp\nThen open Claude Code and use /mcp to sign in.', 'production-plan'));
   const docs = node('a', 'Official Higgsfield connection guide');
   docs.href = 'https://higgsfield.ai/enterprise-help-center/platform/integrations'; docs.target = '_blank'; docs.rel = 'noreferrer'; setup.append(docs);
-  remote.append(copy, completedClipForm(board, {api, state, refreshProductionClip}, () => alive), setup);
+  const clipForm = completedClipForm(board, {api, state, refreshProductionClip}, () => alive);
+  remote.append(copy, clipForm.details, setup);
 
   const advanced = node('details', undefined, 'production-setup');
   advanced.append(node('summary', 'Direct server-side MCP connection'));
@@ -330,6 +368,7 @@ export function mountProduction(container, board, {api, state, refreshProduction
   container.append(local, subscription, remote, output);
   api(`/api/studio/production/status?board_id=${encodeURIComponent(board.id)}`).then(result => {
     if (!alive) return;
+    if (result.higgsfield?.remote_token_configured === true) clipForm.enableHiggsfieldImport();
     if (!result.ffmpeg_available) { render.disabled = true; local.append(node('p', 'Install FFmpeg on PATH to enable local MP4 export.', 'muted')); }
     for (const option of host.options) option.disabled = !result.hosts[option.value];
     const installed = [...host.options].find(option => !option.disabled);
