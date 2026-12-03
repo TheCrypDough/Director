@@ -499,7 +499,7 @@ async function mountLibrary(el, ctx) {
     return mountTitles(el, ctx, collection(), isOriginals() ? "project" : "title", isCurrent);
   }
   function currentLayout() {
-    const saved = pendingShotLayout ?? state.desk.shot_layout;
+    const saved = pendingShotLayout ?? state.shotLayout;
     return Object.hasOwn(shotLayouts, saved) ? saved : "contact";
   }
   function showLayout() {
@@ -719,7 +719,7 @@ async function mountLibrary(el, ctx) {
       showLayout();
       const write = lastLayoutWrite.then(async () => {
         const saved = await api("/api/desk/shot-layout", {layout});
-        state.desk.shot_layout = saved.shot_layout;
+        state.shotLayout = saved.shot_layout;
       });
       const settled = lastLayoutWrite = write.catch(() => {});
       try {

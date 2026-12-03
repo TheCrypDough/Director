@@ -262,7 +262,34 @@ function writeDeck(file, images, stem) {
   } else await page.getByRole('button', {name: 'Close', exact: true}).click();
   const favoriteCard = page.locator('.shot-card').first();
   const favoriteShot = await favoriteCard.getAttribute('data-shot');
-  await favoriteCard.locator('[data-fave]').click();
+  let releaseDeskSnapshot, recordDeskSnapshot;
+  const deskMayRefresh = new Promise(resolve => { releaseDeskSnapshot = resolve; });
+  const deskSnapshotReady = new Promise(resolve => { recordDeskSnapshot = resolve; });
+  const deskStatePath = '**/api/desk/state';
+  const holdDeskSnapshot = async route => {
+    const oldDesk = await route.fetch();
+    recordDeskSnapshot((await oldDesk.json()).shot_layout);
+    await deskMayRefresh;
+    await route.fulfill({response: oldDesk});
+  };
+  await page.route(deskStatePath, holdDeskSnapshot, {times: 1});
+  try {
+    await favoriteCard.locator('[data-fave]').click();
+    assert.equal(await deskSnapshotReady, 'contact');
+    await Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/api/desk/shot-layout') && response.ok()),
+      shotLayout.selectOption('large'),
+    ]);
+    const rebuiltGallery = page.waitForResponse(response => new URL(response.url()).pathname === '/api/shots');
+    releaseDeskSnapshot();
+    await rebuiltGallery;
+    await favoriteCard.locator('[data-fave][aria-pressed="true"]').waitFor();
+    assert.equal(await shotLayout.inputValue(), 'large');
+    await shotLayout.selectOption('contact');
+  } finally {
+    releaseDeskSnapshot();
+    await page.unroute(deskStatePath, holdDeskSnapshot);
+  }
   await favoriteCard.locator('[data-fave][aria-pressed="true"]').waitFor();
   await page.locator('a[href="#favorites"]').click();
   await page.getByRole('heading', {name: 'Favorites', exact: true}).waitFor();

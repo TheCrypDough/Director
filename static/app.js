@@ -28,6 +28,7 @@ const state = {
   folders: [],
   projectView: "active",
   desk: null,
+  shotLayout: null,
   libraryCollection: "shotdeck",
   filters: {},
   selected: new Set(),
@@ -74,6 +75,7 @@ function syncLibraryHistory() {
 }
 async function refreshDesk() {
   state.desk = await api("/api/desk/state");
+  state.shotLayout ??= state.desk.shot_layout;
 }
 async function updateBoards() {
   const data = await api("/api/studio/boards");
