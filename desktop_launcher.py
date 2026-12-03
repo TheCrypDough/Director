@@ -222,8 +222,8 @@ def desktop():
     from tkinter import filedialog, messagebox, ttk
     window = tk.Tk()
     window.title("Director")
-    window.geometry("560x440")
-    window.minsize(500, 440)
+    window.geometry("560x520")
+    window.minsize(500, 520)
     default = default_data_dir(ROOT).resolve()
     workspace = WorkspaceServer()
     importer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="director-reference-import")
@@ -263,6 +263,7 @@ def desktop():
         ttk.Label(panel, textvariable=workspace_label, wraplength=450).pack(anchor="w", pady=(1, 0))
         address = tk.StringVar(value=workspace.server.origin)
         ttk.Label(panel, textvariable=address).pack(anchor="w", pady=(1, 12))
+        inbox_label = tk.StringVar(value=str(workspace.server.catalog.shotdeck_inbox_path()))
 
         def open_director():
             webbrowser.open(workspace.server.origin)
@@ -283,6 +284,7 @@ def desktop():
                 return
             workspace_label.set(str(workspace.path))
             address.set(workspace.server.origin)
+            inbox_label.set(str(workspace.server.catalog.shotdeck_inbox_path()))
             import_status.set("")
             try:
                 remember_workspace(default, selected)
@@ -290,6 +292,22 @@ def desktop():
                 messagebox.showwarning("Workspace opened for this session",
                     "Director could not remember the selection.\n\n" + str(error), parent=window)
             open_director()
+
+        def set_inbox(folder):
+            catalog = workspace.server.catalog
+            try:
+                catalog.set_shotdeck_inbox(folder)
+            except (OSError, ValueError) as error:
+                messagebox.showerror("Could not set the ShotDeck inbox", str(error), parent=window)
+                return
+            inbox_label.set(str(catalog.shotdeck_inbox_path()))
+
+        def choose_inbox():
+            current = workspace.server.catalog.shotdeck_inbox_path()
+            selection = filedialog.askdirectory(parent=window, title="Choose a folder for ShotDeck deck exports",
+                initialdir=str(current if current.is_dir() else workspace.path), mustexist=True)
+            if selection:
+                set_inbox(selection)
 
         def finish_import():
             nonlocal pending_import
@@ -356,6 +374,12 @@ def desktop():
         import_button.pack(fill="x", pady=3)
         import_status = tk.StringVar()
         ttk.Label(panel, textvariable=import_status, wraplength=450).pack(anchor="w", pady=(6, 6))
+        ttk.Label(panel, text="ShotDeck inbox").pack(anchor="w")
+        ttk.Label(panel, textvariable=inbox_label, wraplength=450).pack(anchor="w", pady=(1, 4))
+        inbox_controls = ttk.Frame(panel)
+        inbox_controls.pack(fill="x", pady=(0, 8))
+        ttk.Button(inbox_controls, text="Choose inbox folder…", command=choose_inbox).pack(side="left")
+        ttk.Button(inbox_controls, text="Use workspace inbox", command=lambda: set_inbox(None)).pack(side="left", padx=(8, 0))
         ttk.Button(panel, text="Stop Director", command=close).pack(fill="x", pady=3)
         window.protocol("WM_DELETE_WINDOW", close)
         window.after(250, open_director)
@@ -370,8 +394,10 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--self-test-output", type=Path, help=argparse.SUPPRESS)
     mode.add_argument("--sync", action="store_true", help="Refresh enabled shot sources once without opening Director")
+    mode.add_argument("--set-shotdeck-inbox", type=Path, metavar="FOLDER", help="Watch an existing folder for ShotDeck deck ZIPs")
+    mode.add_argument("--reset-shotdeck-inbox", action="store_true", help="Watch the workspace's default ShotDeck inbox")
     mode.add_argument("--mcp", action="store_true", help="Serve a workspace over read-only MCP stdio")
-    parser.add_argument("--data-dir", type=Path, help="Workspace for --mcp or --sync (required for --mcp)")
+    parser.add_argument("--data-dir", type=Path, help="Workspace for a headless command (required for --mcp)")
     options = parser.parse_args()
     if options.mcp:
         if options.data_dir is None or not options.data_dir.is_dir():
@@ -382,15 +408,22 @@ def main():
 
         serve(options.data_dir.resolve(), sys.stdin.buffer, sys.stdout.buffer)
         return 0
-    if options.data_dir is not None and not options.sync:
-        parser.error("--data-dir requires --sync or --mcp. Use Open existing workspace in the desktop window.")
+    configure_inbox = options.set_shotdeck_inbox is not None or options.reset_shotdeck_inbox
+    if options.data_dir is not None and not (options.sync or configure_inbox):
+        parser.error("Use --data-dir with --sync, --mcp, or a ShotDeck inbox command.")
     try:
         configure_frozen_certificates()
-        if options.sync:
+        if options.sync or configure_inbox:
             from director.catalog import Catalog
 
             workspace = (options.data_dir or remembered_workspace(default_data_dir(ROOT).resolve())).resolve()
-            result = Catalog(workspace).sync()
+            catalog = Catalog(workspace)
+            if configure_inbox:
+                catalog.set_shotdeck_inbox(options.set_shotdeck_inbox)
+                if sys.stdout is not None:
+                    print(json.dumps(catalog.source_status()["shotdeck_inbox"], indent=2))
+                return 0
+            result = catalog.sync()
             if sys.stdout is not None:
                 print(json.dumps(result, indent=2))
             return 0 if result["status"] in {"complete", "already_running"} else 1
@@ -399,9 +432,10 @@ def main():
         else:
             desktop()
     except Exception as error:
-        if options.sync:
+        if options.sync or configure_inbox:
             if sys.stderr is not None:
-                print("Director source refresh failed: " + str(error), file=sys.stderr)
+                action = "inbox setup" if configure_inbox else "source refresh"
+                print(f"Director {action} failed: {error}", file=sys.stderr)
             return 1
         if options.self_test_output:
             failure = {"status": "failed", "error": str(error)[:2000],

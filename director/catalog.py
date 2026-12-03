@@ -25,7 +25,8 @@ from . import browse_index, search_index, shot_lifecycle
 from .reference_privacy import (PRIVATE_SHOTDECK_FIELD, exact_motion_source_id,
                                 is_private_shotdeck_reference, retained_shotdeck_source)
 from .search import CatalogQuery, annotation_words
-from .shotdeck import INBOX_NAME, RIGHTS_FIELDS, SOURCE_HOME, check_jpeg, exact_source, inbox_status, reference_metadata, refresh_inbox
+from .shotdeck import (INBOX_NAME, RIGHTS_FIELDS, SOURCE_HOME, check_jpeg, custom_inbox_path, exact_source,
+                       inbox_location, inbox_status, reference_metadata, refresh_inbox)
 
 SEED_DIR = Path(__file__).parent / "seeds"
 MAX_IMAGE = 16 * 1024 * 1024
@@ -300,13 +301,17 @@ class Catalog:
                     name TEXT PRIMARY KEY, signature TEXT NOT NULL, checked REAL NOT NULL,
                     failures INTEGER NOT NULL, retry_at REAL NOT NULL, error TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS shotdeck_inbox_status (id INTEGER PRIMARY KEY, error TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS shotdeck_inbox_settings (
+                    id INTEGER PRIMARY KEY CHECK (id=1), folder TEXT NOT NULL);
             """)
             db.execute("BEGIN IMMEDIATE")
             shot_lifecycle.initialize(db)
-            try:
-                (self.data_dir / INBOX_NAME).mkdir(exist_ok=True)
-            except OSError as error:
-                db.execute("INSERT OR REPLACE INTO shotdeck_inbox_status VALUES (1,?)", (error.strerror or "Inbox unavailable",))
+            inbox, custom = inbox_location(self, db)
+            if not custom:
+                try:
+                    inbox.mkdir(exist_ok=True)
+                except OSError as error:
+                    db.execute("INSERT OR REPLACE INTO shotdeck_inbox_status VALUES (1,?)", (error.strerror or "Inbox unavailable",))
             self._retire_legacy_defaults(db)
             browse_index.initialize(db, browse_projection)
             self._search_index_enabled = search_index.initialize(db, search_projection)
@@ -845,6 +850,35 @@ class Catalog:
     def _sources(self):
         with self._db() as db:
             return [json.loads(row[0]) for row in db.execute("SELECT payload FROM sources WHERE NOT COALESCE(json_extract(payload,'$.retired_default'),0) ORDER BY id")]
+
+    def shotdeck_inbox_path(self) -> Path:
+        with self._db() as db:
+            folder, _ = inbox_location(self, db)
+            return folder
+
+    def set_shotdeck_inbox(self, folder: str | Path | None) -> None:
+        default = (self.data_dir / INBOX_NAME).absolute()
+        selected = custom_inbox_path(folder) if folder is not None else default
+        busy = "Wait for the current shot source refresh to finish before changing the inbox."
+        with ExitStack() as locks:
+            if not self._sync_lock.acquire(blocking=False):
+                raise ValueError(busy)
+            locks.callback(self._sync_lock.release)
+            if not self._sync_lease.acquire():
+                raise ValueError(busy)
+            locks.callback(self._sync_lease.release)
+            with self._db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                current, _ = inbox_location(self, db)
+                if selected == current.absolute():
+                    return
+                if selected == default:
+                    db.execute("DELETE FROM shotdeck_inbox_settings WHERE id=1")
+                else:
+                    db.execute("INSERT OR REPLACE INTO shotdeck_inbox_settings VALUES (1,?)", (str(selected),))
+                # The inbox receipts are keyed by filename within its currently selected folder.
+                db.execute("DELETE FROM shotdeck_inbox")
+                db.execute("DELETE FROM shotdeck_inbox_status WHERE id=1")
 
     def source_status(self):
         probe = SyncLease(self.data_dir)

@@ -16,6 +16,10 @@ Record **Media type** and **Source timecode** in the same editor when the source
 
 Save subsequent exports in `shotdeck-inbox` in your Director data folder. The normal scheduler checks the inbox on its 15-second cycle, alongside manual refresh and the native `--sync` command. With scheduled refresh disabled, use a manual refresh. Each pass checks up to two ZIPs. Incomplete copies stay in place and are retried. A completed replacement becomes eligible on the next pass. Director keeps the ZIPs, stores each unique frame once and retains framing edits and canvas pins. **New on ShotDeck** opens the publisher’s [Tuesday Drops](https://community.shotdeck.com/tuesday-drops/) for contemporary titles.
 
+To save exports directly to a different folder, create a folder dedicated to ShotDeck deck ZIPs. In the Director desktop window, select **Choose inbox folder** and choose that folder. Select it as the save destination when you download a deck in your browser. **Shot sources** shows the selected folder name and any import errors. If the folder becomes unavailable, Director retries it when it returns. **Use workspace inbox** switches back to `shotdeck-inbox`. Previously imported frames, metadata and canvas pins stay in the workspace.
+
+For a headless workspace, run the native executable with `--set-shotdeck-inbox "/absolute/path/to/ShotDeck exports" --data-dir "/absolute/path/to/workspace"`. Use `--reset-shotdeck-inbox` with the same data directory to restore the workspace inbox. The choice persists across restarts and applies to `--sync`, **Refresh now**, and scheduled refreshes.
+
 ### Add exact links and framing to an inbox deck
 
 For a deck named `my-deck.zip`, put optional `my-deck.zip.metadata.json` beside it in the inbox. Use the SHA-256 of each original JPEG inside the ZIP as the key. The sidecar supplies exact shot links you already verified and optional labels. It can cover any subset of the JPEGs in the deck.

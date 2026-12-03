@@ -4,12 +4,15 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
+import lzma
 from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
+import zipfile
 
 from director.catalog import Catalog
 from director.server import LocalServer
@@ -24,6 +27,26 @@ class ShotDeckImportTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.catalog = Catalog(self.root)
+
+    def test_inbox_continues_after_a_decoder_rejects_one_archive(self):
+        inbox = self.catalog.shotdeck_inbox_path()
+        (inbox / "First.zip").write_bytes(deck(("Unreadable.jpg", JPEG)).getvalue())
+        (inbox / "Second.zip").write_bytes(deck(("Readable.jpg", PATTERN_JPEG)).getvalue())
+        read = zipfile.ZipFile.read
+
+        def decode(archive, member, *args, **kwargs):
+            if member.filename == "Unreadable.jpg":
+                raise lzma.LZMAError("Unreadable test member")
+            return read(archive, member, *args, **kwargs)
+
+        with patch.object(zipfile.ZipFile, "read", decode):
+            batch = self.catalog.sync()
+        self.assertEqual((batch["status"], batch["imported"]), ("partial", 1))
+        inbox_status = batch["shotdeck_inbox"]
+        self.assertEqual((inbox_status["attempted"], inbox_status["processed"], inbox_status["retrying"]), (2, 1, 1))
+        self.assertTrue(inbox_status["last_error"].startswith("First.zip:"))
+        shot, = self.catalog.search({"collection": "shotdeck"})["shots"]
+        self.assertEqual(self.catalog.media_path(shot["id"]).read_bytes(), PATTERN_JPEG)
 
     def test_exact_jpeg_and_scoped_facets_without_inferred_metadata(self):
         self.catalog.import_shot({"image_base64": base64.b64encode(PATTERN_JPEG).decode(), "film": "Synthetic local project"})

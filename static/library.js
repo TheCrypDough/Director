@@ -974,7 +974,7 @@ function importShotDeck(ctx) {
     `<form class="stack">
       <label>ShotDeck deck ZIP<input name="deck" type="file" accept=".zip,application/zip,application/x-zip-compressed" multiple required></label>
       <label>Shot type for all frames<select name="framing"><option value="">Use each frame’s label</option>${shotTypes.map(type => `<option>${h(type)}</option>`).join("")}</select></label>
-      <p class="muted">For automatic import, place exported deck ZIPs in <code>shotdeck-inbox</code> inside your Director data folder.</p>
+      <p class="muted">For automatic import, save exported deck ZIPs to your ShotDeck inbox. See Shot sources for the current folder.</p>
       <div class="row"><button type="submit" class="primary">Import deck</button><a href="${shotDeckExportHelp}" target="_blank" rel="noopener noreferrer">How to export a deck</a></div>
       <output role="status"></output>
       <ul class="stack" data-deck-errors hidden></ul>
@@ -1084,10 +1084,14 @@ function importShot(ctx) {
 async function mountSources(el, ctx, lastRefresh) {
   const status = await ctx.api("/api/sources");
   const inbox = status.shotdeck_inbox;
+  const folder = `<code>${h(inbox.folder)}</code>`;
+  const inboxLocation = inbox.custom_folder
+    ? `Watching ${folder} for exported deck ZIPs.`
+    : `Watching ${folder} in your Director data folder for exported deck ZIPs.`;
   const inboxRow = `<section class="source-row" aria-labelledby="inbox-source">
     <div>
       <h2 id="inbox-source">ShotDeck inbox</h2>
-      <p>Exported deck ZIPs in <code>${h(inbox.folder)}</code> inside your Director data folder.</p>
+      <p>${inboxLocation} Use the Director desktop window to choose another folder.</p>
       <p>Add an optional <code>.zip.metadata.json</code> file beside a ZIP to fill in exact shot links and framing.</p>
       <p>${inbox.imported_decks} ${inbox.imported_decks === 1 ? "deck" : "decks"} processed${inbox.retrying ? ` · ${inbox.retrying} awaiting retry` : ""}</p>
       ${inbox.last_error ? `<p>${h(inbox.last_error)}</p>` : ""}

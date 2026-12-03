@@ -154,6 +154,23 @@ def main():
         if not media or media.read_bytes() != original:
             raise SystemExit("Frozen inbox import failed to preserve the original JPEG")
         result["inbox_fixture_import"] = "byte-identical"
+        watched = Path(directory) / "Decks cinéma"
+        watched.mkdir()
+        subprocess.run([executable_command[0], "--set-shotdeck-inbox", str(watched), "--data-dir", str(workspace)],
+                       check=True, timeout=45, cwd=directory)
+        distinct = original[:2] + b"\xff\xfe\x00\x03A" + original[2:]
+        with zipfile.ZipFile(watched / archive.name, "w") as bundle:
+            bundle.writestr("watched-fixture.jpg", distinct)
+        subprocess.run(executable_command, check=True, timeout=45, cwd=directory)
+        found = catalog.search({"collection": "shotdeck"})
+        stored = {catalog.media_path(shot["id"]).read_bytes() for shot in found["shots"]}
+        if found["total"] != 2 or stored != {original, distinct}:
+            raise SystemExit("Frozen sync did not use the chosen inbox and preserve both original JPEGs")
+        subprocess.run([executable_command[0], "--reset-shotdeck-inbox", "--data-dir", str(workspace)],
+                       check=True, timeout=45, cwd=directory)
+        if catalog.shotdeck_inbox_path() != workspace / INBOX_NAME:
+            raise SystemExit("Frozen sync did not restore the default inbox")
+        result["chosen_inbox_fixture"] = "byte-identical with default restored"
     result["canvas_mcp"] = check_canvas_mcp(mcp_executable.resolve())
     output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result, indent=2))
