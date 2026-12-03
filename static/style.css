@@ -1346,6 +1346,9 @@ dialog.wide {
 .production-clip-return form {
   padding-bottom: 10px;
 }
+.production-clip-return [hidden] {
+  display: none;
+}
 .production-clip-return input[type="file"] {
   padding: 5px;
   font-size: 0.875rem;

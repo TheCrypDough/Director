@@ -1,6 +1,6 @@
 # Director production
 
-Applies to Director 0.3.20. The production implementation lives in `director/studio.py`, `director/studio_mcp.py`, and `static/studio.js`.
+The production implementation lives in `director/studio.py`, `director/studio_mcp.py`, and `static/studio.js`.
 
 ## Saved canvases
 
@@ -51,11 +51,13 @@ ShotDeck clip posters also return framing text when their stored source identifi
 
 ## Bring a finished clip back to the canvas
 
-Save the completed MP4 from your authorized production service. In the destination project, open **Production** and choose **Add completed MP4**. Pick the local file and optionally enter its title and Higgsfield job ID. Director validates the video and audio using FFmpeg on PATH, saves the original MP4 in the library, and adds it at the end of the canvas. The pin starts at its measured duration within the canvas limit of 30 seconds per shot. The library keeps the complete imported file.
+Save the completed MP4 from your production service. In the destination project, open **Production** and choose **Add completed MP4**. Pick the local file and optionally enter its title and Higgsfield job ID. Director validates the video and audio using FFmpeg on PATH and saves the complete MP4 in the library.
 
-The MP4 limit is 32 MiB. Import runs entirely in Director and the optional job ID is your own record of the source job. Repeating the same file keeps one library clip and one pin on the destination canvas. Earlier timing and positioning edits keep their values. If the library saves the clip and the canvas save fails, retry the same file to finish pinning it.
+Under **Use clip for**, select a planned shot and choose **Link take to shot**. The reference stays visible on the canvas and keeps its notes, timing and position. A local film render uses the linked motion for that shot, and an editable project package includes the reference and the original take. Use **Play linked take** to review the footage or **Unlink take** to return to the reference. You can also choose **Add as new shot**. This creates a pin at the end of the canvas with the measured video duration capped at 30 seconds.
 
-`POST /api/studio/boards/{id}/import-clip` accepts `video_base64`, optional `title`, and optional `higgsfield_job_id`. It returns `{board, shot, added}`, with `added` equal to `1` for a new pin or `0` for an existing one. The job ID travels with the canvas frame.
+The MP4 limit is 32 MiB. Import runs locally, and the optional job ID is recorded as supplied. Repeating the same file reuses the library clip. If the library saves the clip and the canvas save fails, retry with the same MP4 and select the same shot.
+
+`POST /api/studio/boards/{id}/import-clip` accepts `video_base64`, optional `title`, and optional `higgsfield_job_id`. The append result is `{board, shot, added}` and `added` is `1` for a new pin. Supply `frame_id` and `expected_revision` to link a take to a specific frame. This returns `added: 0` and `linked` indicating whether the selected frame changed. The frame’s `production_take` holds the clip’s `shot_id` and its optional `higgsfield_job_id`. Render manifests credit the take and record its reference ID.
 
 ## Optional direct remote MCP
 

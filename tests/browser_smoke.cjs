@@ -1868,6 +1868,104 @@ function writeDeck(file, images, stem) {
   }
   check('a completed MP4 adds the local clip and a duplicate receipt preserves the canvas and project revision');
 
+  const plannedFrameId = 'planned-courtyard';
+  const {board: takeBoard} = await api('/api/studio/boards', {title: 'Linked take fixture', frames: [
+    {id: plannedFrameId, type: 'shot', shot_id: lockedAmber.id, image_url: lockedAmber.thumbnail_url,
+      title: 'Planned courtyard shot', notes: 'Hold until the subject stops', prompt: 'Slow push toward the doorway',
+      duration: 2.5, x: 345, y: 62, width: 284, height: 160},
+    {id: 'continuity-note', type: 'note', title: 'Continuity', notes: 'Keep the eyeline'},
+    {id: 'same-reference', type: 'shot', shot_id: lockedAmber.id, title: 'Alternate framing', duration: 1.2},
+  ]});
+  const takeBoardPath = '/api/studio/boards/' + takeBoard.id;
+  await page.goto(origin + '/#film');
+  await page.reload();
+  const takeProject = page.locator(`[data-project="${takeBoard.id}"]`);
+  await page.getByRole('heading', {name: 'Make the cut', exact: true}).waitFor();
+  if (!(await takeProject.isVisible())) await page.getByRole('button', {name: 'Projects', exact: true}).click();
+  await takeProject.click();
+  await page.locator(`[data-project="${takeBoard.id}"].chosen`).waitFor();
+  await page.getByText('Add completed MP4', {exact: true}).click();
+  const takeTarget = page.getByRole('combobox', {name: 'Use clip for', exact: true});
+  const chosenTarget = takeTarget.locator('option:checked');
+  assert.equal(await chosenTarget.textContent(), 'Add as new shot');
+  assert.equal(await takeTarget.locator('option').filter({hasText: 'Continuity'}).count(), 0);
+  const submitTake = async (label, expectedRevision) => {
+    await takeTarget.selectOption({label});
+    await completedMP4.setInputFiles(toneClip);
+    await page.getByLabel('Higgsfield job ID (optional)', {exact: true}).fill('fixture-courtyard-job');
+    const [response] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === `${takeBoardPath}/import-clip`),
+      page.getByRole('button', {name: 'Link take to shot', exact: true}).click(),
+    ]);
+    const result = await response.json();
+    assert(response.ok(), result.error);
+    const payload = response.request().postDataJSON();
+    assert.equal(payload.frame_id, plannedFrameId);
+    assert.equal(payload.expected_revision, expectedRevision);
+    return result.board;
+  };
+  const linkedTakeBoard = await submitTake('1. Planned courtyard shot', takeBoard.revision);
+  const linkedTake = {shot_id: soundShot.id, higgsfield_job_id: 'fixture-courtyard-job'};
+  assert.equal(linkedTakeBoard.revision, takeBoard.revision + 1);
+  assert.deepEqual(linkedTakeBoard.frames, [
+    {...takeBoard.frames[0], production_take: linkedTake}, ...takeBoard.frames.slice(1),
+  ]);
+  const linkedTargetLabel = '1. Planned courtyard shot · Take linked';
+  const repeatedTakeBoard = await submitTake(linkedTargetLabel, linkedTakeBoard.revision);
+  assert.deepEqual(repeatedTakeBoard, linkedTakeBoard);
+
+  await page.getByRole('link', {name: 'Canvas', exact: true}).click();
+  const plannedCard = page.locator(`#main [data-frame="${plannedFrameId}"]`);
+  assert.equal(await plannedCard.locator('img').getAttribute('src'), lockedAmber.thumbnail_url);
+  await plannedCard.click();
+  const takePath = (await api('/api/desk/state')).clips[soundShot.id];
+  assert.equal(await page.getByRole('link', {name: 'Play linked take', exact: true}).getAttribute('href'), takePath);
+  await page.locator('#close-dialog').click();
+  await page.getByRole('button', {name: 'Export', exact: true}).click();
+  const takePacket = JSON.parse(await readDownload('Editable Director project'));
+  assert.deepEqual(takePacket.board.frames[0].production_take, linkedTake);
+  assert(takePacket.shots.some(shot => shot.id === lockedAmber.id), 'The editable project contains the planned reference');
+  const packetClip = takePacket.shots.find(shot => shot.id === soundShot.id);
+  assert.equal(packetClip?.video_base64, fs.readFileSync(toneClip).toString('base64'));
+  await page.locator('#close-dialog').click();
+
+  // Simulate a clip ID assigned by a different workspace without changing the clip's bytes.
+  const foreignClipId = 'shot-' + 'f'.repeat(20);
+  packetClip.id = foreignClipId;
+  takePacket.board.frames[0].production_take.shot_id = foreignClipId;
+  takePacket.board.title = 'Reopened take fixture';
+  await page.getByRole('button', {name: 'Import project', exact: true}).click();
+  await page.getByLabel('Project file', {exact: true}).setInputFiles({
+    name: 'linked-take.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(takePacket)),
+  });
+  await page.getByRole('button', {name: 'Import as new project', exact: true}).click();
+  await page.getByRole('heading', {name: takePacket.board.title, exact: true, level: 1}).waitFor();
+  const restoredTakeBoard = (await api('/api/studio/boards')).boards.find(board => board.title === takePacket.board.title);
+  assert.deepEqual(restoredTakeBoard.frames.map(frame => frame.id), takeBoard.frames.map(frame => frame.id));
+  assert.equal(restoredTakeBoard.frames[0].shot_id, lockedAmber.id);
+  assert.deepEqual(restoredTakeBoard.frames[0].production_take, linkedTake);
+
+  await page.getByRole('link', {name: 'Production', exact: true}).click();
+  await takeProject.click();
+  await page.locator(`[data-project="${takeBoard.id}"].chosen`).waitFor();
+  await page.getByText('Add completed MP4', {exact: true}).click();
+  await takeTarget.selectOption({label: linkedTargetLabel});
+  const [unlinkResponse] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === takeBoardPath && response.request().method() === 'PUT'),
+    page.getByRole('button', {name: 'Unlink take', exact: true}).click(),
+  ]);
+  assert(unlinkResponse.ok(), 'Unlinking saves the selected canvas');
+  assert.equal(unlinkResponse.request().postDataJSON().expected_revision, linkedTakeBoard.revision);
+  await takeTarget.locator('option').filter({hasText: /^1\. Planned courtyard shot$/}).waitFor({state: 'attached'});
+  const {board: unlinkedTakeBoard} = await api(takeBoardPath);
+  assert.equal(unlinkedTakeBoard.revision, linkedTakeBoard.revision + 1);
+  assert.deepEqual(unlinkedTakeBoard.frames, takeBoard.frames);
+  const retainedTakePath = (await api('/api/desk/state')).clips[soundShot.id];
+  const retainedTake = await page.request.get(origin + retainedTakePath);
+  assert(retainedTake.ok());
+  assert.deepEqual(await retainedTake.body(), fs.readFileSync(toneClip));
+  check('Production links one saved shot, keeps its plan through retries and a portable round trip, and unlinks without deleting the clip');
+
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');
   assert.deepEqual(chatSends, [], 'No chat send requests');
