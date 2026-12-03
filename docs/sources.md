@@ -20,6 +20,8 @@ For a selected JPEG whose exact ShotDeck link you already have, the authenticate
 
 Import an MP4 exported from ShotDeck to play and trim it locally. Director keeps the clip's poster private when the import or its saved catalog record identifies ShotDeck. Remove protected references from the selection before publishing a public snapshot. The canvas bridge gives the AI host framing text for those references. The editable project format retains the source restriction for local transfers. The ShotDeck collection and feed count the original JPEGs.
 
+When the private JPEG and imported MP4 carry the same exact ShotDeck shot ID, the still inspector offers **Matching motion**. In **Import a shot**, paste the clip's original ShotDeck shot URL into **Source link**. You can switch between the original JPEG and the local clip, pin the clip separately, or open its trim tools. The match uses the saved publisher link on the movie import. Saved pins of the still continue to render the still. Archive and Trash hide the clip from new matches until it is restored.
+
 ## Private ShotDeck feed
 
 From **Shot sources**, select **Open private ShotDeck feed** to view the current workspace’s imported frames as JSON. The feed starts empty and updates as Director imports new deck exports, including those picked up from `shotdeck-inbox`.

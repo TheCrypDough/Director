@@ -279,6 +279,57 @@ function mountInspectionReferences(el, shot, ctx, collection, inspect) {
   }
 }
 
+async function mountMatchedClips(shelf, shot, ctx, showStill, showClip) {
+  try {
+    const {clips} = await ctx.api(`/api/desk/matched-clips?id=${encodeURIComponent(shot.id)}`);
+    if (!shelf.isConnected || !shelf.closest("dialog")?.open || !clips.length) return;
+    const picker = clips.length > 1
+      ? `<label>Choose a clip<select>${clips.map((clip, index) => `<option value="${index}">${h(clip.title)}</option>`).join("")}</select></label>`
+      : "";
+    shelf.innerHTML = `<h4>Matching motion</h4>${picker}<div class="row">
+      <button type="button" data-show-clip>Show clip</button>
+      <button type="button" data-pin-clip>Pin clip to canvas</button>
+      <button type="button" data-inspect-clip>Open clip details</button>
+    </div><p role="status" data-clip-message hidden></p>`;
+    shelf.hidden = false;
+    const choose = $("select", shelf);
+    const toggle = $("[data-show-clip]", shelf);
+    const message = $("[data-clip-message]", shelf);
+    const selected = () => clips[Number(choose?.value ?? 0)];
+    let showing = false;
+    function showOriginal() {
+      showing = false;
+      toggle.textContent = "Show clip";
+      showStill();
+    }
+    function showSelected() {
+      showing = true;
+      toggle.textContent = "Show still";
+      message.hidden = true;
+      showClip(selected().url, () => {
+        showOriginal();
+        message.textContent = "This clip could not play. Open clip details to inspect the local file.";
+        message.hidden = false;
+      });
+    }
+    toggle.onclick = () => showing ? showOriginal() : showSelected();
+    if (choose) choose.onchange = () => { if (showing) showSelected(); };
+    $("[data-pin-clip]", shelf).onclick = guard(async () => {
+      await ctx.pin([selected().id]);
+      if (shelf.isConnected) closeModal();
+      ctx.openCanvas();
+    });
+    $("[data-inspect-clip]", shelf).onclick = guard(async () => {
+      const clip = await ctx.api(`/api/shots/${encodeURIComponent(selected().id)}`);
+      if (shelf.isConnected && shelf.closest("dialog")?.open) detail(clip, ctx);
+    });
+  } catch (error) {
+    if (!shelf.isConnected) return;
+    shelf.textContent = error.message;
+    shelf.hidden = false;
+  }
+}
+
 function renderShotDetail(shot, ctx, box) {
   const clip = ctx.state.desk.clips[shot.id];
   const link = safeLink(shot.source_url);
@@ -306,13 +357,22 @@ function renderShotDetail(shot, ctx, box) {
     };
     revealMissingStill(media, () => $("[data-download-still]", info).hidden = true);
   }
-  if (clip) {
-    media.innerHTML = `<video controls preload="metadata" src="${h(clip)}"></video>`;
+  function showClip(url, fallback = showStill) {
+    media.innerHTML = `<video controls preload="metadata" src="${h(url)}"></video>`;
     const video = $("video", media);
     video.addEventListener("error", () => {
-      if (video.isConnected) showStill();
+      if (video.isConnected) fallback();
     }, {once: true});
-  } else showStill();
+  }
+  if (clip) showClip(clip);
+  else showStill();
+  if (shot.provenance_kind === "shotdeck_reference" && shot.shotdeck_id) {
+    const shelf = document.createElement("section");
+    shelf.className = "matched-motion";
+    shelf.hidden = true;
+    info.append(shelf);
+    mountMatchedClips(shelf, shot, ctx, showStill, showClip);
+  }
   mountShotPalette($(".specs", info), shot, ctx.api);
   const edit = document.createElement("button");
   edit.textContent = "Edit shot metadata";
@@ -971,7 +1031,7 @@ function importShotDeck(ctx) {
 function importShot(ctx) {
   const box = modal(
     "Import a shot",
-    `<form class="stack"><label>Reference image or clip<input name="file" type="file" accept="image/jpeg,image/png,image/webp,video/mp4" required></label><label>Shot title<input name="title" placeholder="Give the frame a name" required maxlength="180"></label><div class="form-grid"><label>Film or project<input name="film"></label><label>Media type${mediaTypeSelect()}</label></div><label>Credit<input name="attribution"></label><label>License or usage permission<input name="license" placeholder="Personal reference"></label><label>Tags<input name="tags" placeholder="Night, close-up, street"></label><label>Notes<textarea name="description" rows="2"></textarea></label><p class="muted">Images up to 16 MiB. MP4 clips up to 32 MiB.</p><button class="primary">Import into library</button><output></output></form>`,
+    `<form class="stack"><label>Reference image or clip<input name="file" type="file" accept="image/jpeg,image/png,image/webp,video/mp4" required></label><label>Shot title<input name="title" placeholder="Give the frame a name" required maxlength="180"></label><div class="form-grid"><label>Film or project<input name="film"></label><label>Media type${mediaTypeSelect()}</label></div><label>Credit<input name="attribution"></label><label>License or usage permission<input name="license" placeholder="Personal reference"></label><label>Source link<input name="source_url" type="url" placeholder="https://…"></label><label>Tags<input name="tags" placeholder="Night, close-up, street"></label><label>Notes<textarea name="description" rows="2"></textarea></label><p class="muted">Images up to 16 MiB. MP4 clips up to 32 MiB.</p><button class="primary">Import into library</button><output></output></form>`,
   );
   const form = $("form", box);
   form.file.onchange = () => {

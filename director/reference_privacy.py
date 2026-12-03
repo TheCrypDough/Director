@@ -1,6 +1,7 @@
 """Recognize private ShotDeck stills and motion posters from catalog provenance."""
 
-from urllib.parse import urlsplit
+import re
+from urllib.parse import parse_qs, urlsplit
 
 
 SHOTDECK_SOURCES = {
@@ -41,3 +42,21 @@ def is_private_shotdeck_reference(shot):
             or shot.get(PRIVATE_SHOTDECK_FIELD) is True
             or _has_shotdeck_source(shot)
             or retained_shotdeck_source(shot) is not None)
+
+
+def exact_motion_source_id(shot):
+    """Read the exact shot link saved with a private motion import."""
+    provenance = retained_shotdeck_source(shot)
+    if not provenance:
+        return None
+    source = provenance.get("source_url")
+    if not isinstance(source, str):
+        return None
+    try:
+        parsed = urlsplit(source.strip())
+        if parsed.scheme != "https" or parsed.netloc not in SHOTDECK_HOSTS or parsed.path != "/shots":
+            return None
+        ids = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=32).get("shotId", [])
+    except ValueError:
+        return None
+    return ids[0] if len(ids) == 1 and re.fullmatch(r"[A-Za-z0-9]{8,32}", ids[0]) else None

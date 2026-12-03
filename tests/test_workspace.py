@@ -1,5 +1,6 @@
 """HTTP integration tests through the same entry points used by the browser."""
 import base64
+import hashlib
 import json
 import os
 import shutil
@@ -520,7 +521,7 @@ class WorkspaceHTTP(unittest.TestCase):
         shot = self.fetch("/api/desk/import-clip", {
             "video_base64": video, "title": "Camera test",
             "source_name": "ShotDeck official motion export",
-            "source_url": "https://shotdeck.com/shots?shotId=TESTCLIP",
+            "source_url": "https://shotdeck.com/shots?search=Camera+test&shotId=TESTCLIP",
         })
         self.assertEqual(self.fetch("/api/shots?collection=shotdeck")["total"], 0)
         with self.assertRaises(urllib.error.HTTPError) as changed_source:
@@ -552,6 +553,19 @@ class WorkspaceHTTP(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "read-only"):
             legacy_catalog.update_shot(legacy["id"], {"license": "CC0 1.0"})
         url = self.fetch("/api/desk/state")["clips"][shot["id"]]
+        def original_still(image, source_id):
+            return self.fetch("/api/shots", {"image_base64": base64.b64encode(image).decode(),
+                              "original_sha256": hashlib.sha256(image).hexdigest(),
+                              "provenance_kind": "shotdeck_reference", "title": "Camera test",
+                              "source_url": "https://shotdeck.com/shots?shotId=" + source_id})
+
+        still = original_still(JPEG, "TESTCLIP")
+        same_title = original_still(PATTERN_JPEG, "OTHERREF")
+        endpoint = "/api/desk/matched-clips?id="
+        expected = {"clips": [{"id": shot["id"], "title": "Camera test", "url": url}]}
+        self.assertEqual(self.fetch(endpoint + still["id"]), expected)
+        self.assertEqual(self.fetch(endpoint + same_title["id"]), {"clips": []})
+        self.assertIsNone(self.server.desk.clip_path(still["id"]))
         request = urllib.request.Request(self.server.origin+url, headers={"Range":"bytes=0-11"})
         with urllib.request.urlopen(request) as response:
             self.assertEqual(response.status, 206)
@@ -559,4 +573,8 @@ class WorkspaceHTTP(unittest.TestCase):
         trimmed = self.fetch("/api/desk/trim", {"id":shot["id"],"start":0,"duration":.5,"format":"gif"})
         with urllib.request.urlopen(self.server.origin+trimmed["url"]) as response:
             self.assertEqual(response.read(3),b"GIF")
+        self.fetch("/api/shot-lifecycle", {"ids": [shot["id"]], "action": "archive"})
+        self.assertEqual(self.fetch(endpoint + still["id"]), {"clips": []})
+        self.fetch("/api/shot-lifecycle", {"ids": [shot["id"]], "action": "restore"})
+        self.assertEqual(self.fetch(endpoint + still["id"]), expected)
 

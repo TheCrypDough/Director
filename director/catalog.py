@@ -567,6 +567,12 @@ class Catalog:
                 WHERE shots.id=?""", (sid,)).fetchone()
         return shot_lifecycle.with_state(visible_shot(json.loads(row[0])), row[1], row[2]) if row else None
 
+    def active_shots(self, ids):
+        with self._db() as db:
+            return [visible_shot(json.loads(raw)) for raw, in db.execute("""SELECT s.payload
+                FROM json_each(?) AS requested CROSS JOIN active_catalog_shots AS s ON s.id=requested.value
+                ORDER BY s.library_order DESC""", (json.dumps(ids),))]
+
     def count(self, collection=None):
         provenance = self._collection_provenance(collection)
         with self._db() as db:
