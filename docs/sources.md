@@ -60,6 +60,8 @@ For a batch of finished original images, place each `path`, `title`, `film`, and
 
 ## Visual matching and title discovery
 
+In **Search shots**, describe the framing, light or camera movement you want. Use an exclusion such as `close-up at night without handheld camera` or `two people outside after dark, not backlit`. Director shows the interpreted exclusion beneath the search field. Craft exclusions use affirmative craft labels and tags. A frame with no movement or lighting label can still appear. Exact film and shot titles remain searchable.
+
 Use **Find by image** in the library with a JPEG, PNG, or WebP up to 16 MiB. From a shot, use **Find visually similar stills** to compare it with the selected reference collection. Director uses local FFmpeg to compare color distributions and the placement of light and dark areas. The first search can take longer while Director indexes the collection. The query image stays in memory on your computer. Director caches descriptors for library files in the workspace.
 
 Choose **Calculate still palette** in the inspector to sample the saved image with local FFmpeg. The palette shows representative hex colors alongside any catalog color annotations. The image stays in the workspace.

@@ -501,6 +501,16 @@ dialog.with-canvas > .drawer.right {
   width: 12px;
   height: 12px;
 }
+.query-exclusion {
+  align-self: center;
+  padding: 5px 0;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.query-chips button + .query-exclusion {
+  margin-inline-start: 6px;
+}
 .results-bar {
   margin: 24px 0 14px;
 }
@@ -1588,11 +1598,29 @@ dialog.wide {
     display: none;
   }
   .searchbar {
-    padding-left: 8px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding: 6px 8px;
     gap: 7px;
   }
+  .searchbar > .icon {
+    grid-column: 1;
+    grid-row: 1;
+  }
   .searchbar input[type="search"] {
-    font-size: 13px;
+    grid-column: 2 / -1;
+    grid-row: 1;
+    width: 100%;
+    font-size: 16px;
+  }
+  .searchbar #visual-search {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: start;
+  }
+  .searchbar #filters {
+    grid-column: 3;
+    grid-row: 2;
   }
   .results-bar select {
     max-width: 105px;
