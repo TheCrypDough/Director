@@ -54,10 +54,10 @@ def public_https_link(value):
 
     # Accept syntactically public DNS names without resolving or fetching them.
     try:
-        labels = address.hostname.rstrip(".").encode("idna").decode("ascii").lower().split(".")
+        labels = address.hostname.encode("idna").decode("ascii").lower().removesuffix(".").split(".")
     except UnicodeError:
         raise ValueError(message) from None
-    reserved = {"arpa", "internal", "invalid", "lan", "local", "localdomain", "localhost", "onion", "test"}
+    reserved = {"arpa", "example", "internal", "invalid", "lan", "local", "localdomain", "localhost", "onion", "test"}
     valid_label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
     if (len(labels) < 2 or len(".".join(labels)) > 253 or labels[-1] in reserved
             or not re.fullmatch(r"(?:[a-z]{2,63}|xn--[a-z0-9-]+)", labels[-1])

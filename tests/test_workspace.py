@@ -127,7 +127,8 @@ class WorkspaceHTTP(unittest.TestCase):
                    "https://user@watch.example.com/", "https://@watch.example.com/", "https://localhost/",
                    "https://127.0.0.1/", "https://[::1]/", "https://172.16.0.5/",
                    "https://127.0.0.0x1/", "https://2130706433/", "https://label.local/",
-                   "https://site.internal/", "https://watch.example.com\\@localhost/", "https://exa\nmple.com/")
+                   "https://site.internal/", "https://placeholder.example/", "https://watch.example.com../",
+                   "https://watch.example.com\\@localhost/", "https://exa\nmple.com/")
         for url in invalid:
             with self.subTest(url=url), self.assertRaises(urllib.error.HTTPError) as error:
                 self.fetch(endpoint, dict(body, links=[{"label": "Official", "url": url}]))
