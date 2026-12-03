@@ -103,11 +103,109 @@ def craft_phrases():
 
 PHRASES = craft_phrases()
 MAX_PHRASE = max(map(len, PHRASES))
+EXCLUSION_MARKER = re.compile(r"(?:(?:[,;]\s*|\b(?:and|but)\s+)(?:not|without)|\bwithout)\s+", re.IGNORECASE)
+CLAUSE_SEPARATOR = re.compile(r"[,;]")
+EXCLUSION_TERM_STOP = STOP | {"but", "no", "not", "or", "without"}
+DETERMINERS = {"a", "an", "any", "the"}
+NEGATION_WORDS = {"no", "not", "without"}
+IDENTITY_FIELDS = {"title", "film", "director", "cinematographer"}
 
 
 def phrase_score(values, labels, weight):
     return max((weight + (value == label) for value in values for label in labels
                 if " " + label + " " in " " + value + " "), default=0)
+
+
+def concept_at(tokens, pos):
+    if tokens[pos + 1:pos + 2] == ("mm",) and re.fullmatch(r"\d+(?:\.\d+)?", tokens[pos]):
+        end = pos + (3 if tokens[pos + 2:pos + 3] == ("lens",) else 2)
+        return Concept(("lens",), (tokens[pos] + " mm",)), end
+    for end in range(min(len(tokens), pos + MAX_PHRASE), pos, -1):
+        concept = PHRASES.get(tokens[pos:end])
+        if concept:
+            return concept, end
+    return None, pos
+
+
+def split_exclusions(text, tokens):
+    markers = list(EXCLUSION_MARKER.finditer(text))
+    positives = []
+    exclusions = []
+    start = 0
+    has_positive = False
+    for i, marker in enumerate(markers):
+        end = markers[i + 1].start() if i + 1 < len(markers) else len(text)
+        separator = CLAUSE_SEPARATOR.search(text, marker.end(), end)
+        if separator:
+            end = separator.start()
+        operand = words(text[marker.end():end])
+        if operand and operand[0] in DETERMINERS:
+            operand = operand[1:]
+        if not operand:
+            continue
+        concept, consumed = concept_at(operand, 0)
+        term = len(operand) == 1 and operand[0] not in EXCLUSION_TERM_STOP
+        if consumed != len(operand) and not term:
+            continue
+        prefix = words(text[start:marker.start()])
+        has_positive = has_positive or any(token not in STOP for token in prefix)
+        # A standalone exclusion needs a recognized craft phrase. A term can
+        # be excluded after positive wording, e.g. "street without rain".
+        if not concept and not has_positive:
+            continue
+        positives.append(prefix)
+        exclusions.append((concept, " ".join(operand)))
+        start = end
+    if not exclusions:
+        return (tokens,), exclusions
+    positives.append(words(text[start:]))
+    return positives, exclusions
+
+
+def concept_score(concept, phrase, annotations):
+    best = max(phrase_score(annotations[field], concept.labels, 8) for field in concept.fields)
+    caption_phrases = (phrase,)
+    tag_labels = concept.labels
+    if concept == WIDE_LENS:
+        # Wide framing can be captured on a telephoto lens. Outside the lens
+        # field, only wording that names the optic is evidence.
+        if not best and phrase_score(annotations["lens"], ("telephoto", "normal", "standard lens"), 1):
+            return 0
+        tag_labels = caption_phrases = WIDE_LENS_PHRASES
+    best = max(best, phrase_score(annotations["tags"], tag_labels, 5))
+    if not best and any(phrase_score(annotations[field], caption_phrases, 2)
+                        for field in ("title", "description", "film", "director", "cinematographer")):
+        best = 2
+    return best
+
+
+def affirmative_phrase(values, labels):
+    phrases = [label.split() for label in labels]
+    for value in values:
+        tokens = value.split()
+        for phrase in phrases:
+            for start in range(len(tokens) - len(phrase) + 1):
+                if tokens[start:start + len(phrase)] != phrase:
+                    continue
+                previous = start - 1
+                if previous >= 0 and tokens[previous] in DETERMINERS:
+                    previous -= 1
+                if previous < 0 or tokens[previous] not in NEGATION_WORDS:
+                    return True
+    return False
+
+
+def exclusion_matches(concept, phrase, annotations):
+    if not concept:
+        return any(affirmative_phrase(values, (phrase,)) for field, values in annotations.items()
+                   if field not in IDENTITY_FIELDS)
+    if any(affirmative_phrase(annotations[field], concept.labels) for field in concept.fields):
+        return True
+    if concept == WIDE_LENS:
+        if affirmative_phrase(annotations["lens"], ("telephoto", "normal", "standard lens")):
+            return False
+        return affirmative_phrase(annotations["tags"], WIDE_LENS_PHRASES)
+    return affirmative_phrase(annotations["tags"], concept.labels)
 
 
 class CatalogQuery:
@@ -116,25 +214,31 @@ class CatalogQuery:
         self.text = " ".join(tokens)
         self.concepts = []
         self.terms = []
+        positive_parts, self.exclusions = split_exclusions(text, tokens)
+        for part in positive_parts:
+            self._parse_positive(part)
+
+    def _parse_positive(self, tokens):
         pos = 0
         while pos < len(tokens):
-            if tokens[pos + 1:pos + 2] == ("mm",) and re.fullmatch(r"\d+(?:\.\d+)?", tokens[pos]):
-                label = tokens[pos] + " mm"
-                end = pos + (3 if tokens[pos + 2:pos + 3] == ("lens",) else 2)
-                self.concepts.append((Concept(("lens",), (label,)), " ".join(tokens[pos:end])))
+            concept, end = concept_at(tokens, pos)
+            if concept:
+                self.concepts.append((concept, " ".join(tokens[pos:end])))
                 pos = end
-                continue
-            for end in range(min(len(tokens), pos + MAX_PHRASE), pos, -1):
-                concept = PHRASES.get(tokens[pos:end])
-                if concept:
-                    self.concepts.append((concept, " ".join(tokens[pos:end])))
-                    pos = end
-                    break
             else:
                 token = tokens[pos]
                 if token not in STOP:
                     self.terms.append((token, next((group for group in RELATED_WORDS if token in group), ())))
                 pos += 1
+
+    def anchor_groups(self):
+        for token, related in self.terms:
+            yield (token, *related)
+        for concept, phrase in self.concepts:
+            # Any field or tag match contains a label. A caption or exact
+            # title/film match contains the original phrase. The wide-lens
+            # exceptions use the same first token as its lens labels.
+            yield tuple(label.split()[0] for label in (*concept.labels, phrase))
 
     def __bool__(self):
         return bool(self.text)
@@ -142,29 +246,20 @@ class CatalogQuery:
     def score(self, shot, fields):
         if not self:
             return 0
-        if not self.concepts and not self.terms:
+        if not (self.concepts or self.terms or self.exclusions):
             fields = ("title", "film")
         annotations = {field: [" ".join(tokens) for tokens in annotation_words(shot, field)] for field in fields}
         if self.text in annotations["title"] or self.text in annotations["film"]:
             return 1000 + len(self.text)
         score = 0
         for concept, phrase in self.concepts:
-            best = max(phrase_score(annotations[field], concept.labels, 8) for field in concept.fields)
-            caption_phrases = (phrase,)
-            tag_labels = concept.labels
-            if concept == WIDE_LENS:
-                # A shot can have wide framing on a telephoto lens. Outside
-                # the lens field, only wording that names the optic is evidence.
-                if not best and phrase_score(annotations["lens"], ("telephoto", "normal", "standard lens"), 1):
-                    return -1
-                tag_labels = caption_phrases = WIDE_LENS_PHRASES
-            best = max(best, phrase_score(annotations["tags"], tag_labels, 5))
-            if not best and any(phrase_score(annotations[field], caption_phrases, 2)
-                                for field in ("title", "description", "film", "director", "cinematographer")):
-                best = 2
+            best = concept_score(concept, phrase, annotations)
             if not best:
                 return -1
             score += best
+        for concept, phrase in self.exclusions:
+            if exclusion_matches(concept, phrase, annotations):
+                return -1
         if self.terms:
             weights = {}
             for field, values in annotations.items():

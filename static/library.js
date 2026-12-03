@@ -758,13 +758,17 @@ async function mountLibrary(el, ctx) {
     if (Object.hasOwn(labels, activeField)) {
       $(`[data-${activeFacet.quick ? "quick" : "filter"}="${activeField}"]`, el)?.focus({preventScroll: true});
     }
-    $(".query-chips", el).innerHTML = Object.entries(f)
+    const filterChips = Object.entries(f)
       .filter(([field]) => Object.hasOwn(labels, field))
       .flatMap(([field, values]) => facetValues(values).map(value =>
         `<button data-clear="${h(field)}" data-value="${h(value)}" aria-label="Remove ${h(filterLabel(field))} filter ${h(value)}">${h(filterLabel(field))} / ${h(value)} ${icon("close")}</button>`,
       ),
       )
       .join("");
+    const exclusions = r.query_exclusions?.length
+      ? `<span class="query-exclusion">Excluding ${h(r.query_exclusions.join(", "))}</span>`
+      : "";
+    $(".query-chips", el).innerHTML = filterChips + exclusions;
     $$("[data-clear]", el).forEach(
       (b) =>
         (b.onclick = guard(() => {

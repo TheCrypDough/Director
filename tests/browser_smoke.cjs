@@ -1410,6 +1410,73 @@ function writeDeck(file, images, stem) {
   assert.equal(audioManifest.board.id, soundBoard.id);
   check('an imported clip with sound renders from Production and records its source audio in the manifest');
 
+  const craftFilm = 'Synthetic craft exclusion study';
+  const craftRows = [
+    {title: 'Mug on a shelf', shot_size: 'Close-up', time_of_day: 'Night', movement: 'Static', colors: ['Amber']},
+    {title: 'Key on a hook', shot_size: 'Close-up', time_of_day: 'Night', movement: 'Handheld', colors: ['Amber']},
+    {title: 'Book on a desk', shot_size: 'Close-up', time_of_day: 'Night', movement: 'Static', colors: ['Blue']},
+    {title: 'Coat on a chair', shot_size: 'Close-up', time_of_day: 'Day', movement: 'Static', colors: ['Amber']},
+    {title: 'Hat in a hallway', shot_size: 'Wide shot', time_of_day: 'Night', movement: 'Static', colors: ['Amber']},
+  ];
+  const craftImages = await page.evaluate(count => Array.from({length: count}, (_, index) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 32;
+    const drawing = canvas.getContext('2d');
+    drawing.fillStyle = '#132534';
+    drawing.fillRect(0, 0, 32, 32);
+    drawing.fillStyle = '#f1b970';
+    drawing.fillRect(4, 4, 5 + 3 * index, 16);
+    return canvas.toDataURL('image/png').split(',')[1];
+  }), craftRows.length);
+  const craftShots = [];
+  for (const [index, row] of craftRows.entries()) {
+    craftShots.push(await api('/api/shots', {...row, film: craftFilm, image_base64: craftImages[index]}));
+  }
+  const [lockedAmber, handheldAmber, lockedBlue] = craftShots;
+  const craftRoute = origin + '/#library?' + new URLSearchParams({collection: 'all', film: craftFilm});
+  const craftFilter = {film: craftFilm};
+  await page.setViewportSize({width: 1440, height: 1000});
+  await Promise.all([libraryResponse(null, craftFilter), page.goto(craftRoute)]);
+  async function expectCraftResults(shots) {
+    const ids = shots.map(shot => shot.id).sort();
+    await page.waitForFunction(expected => {
+      const actual = [...document.querySelectorAll('#shot-results .shot-card')].map(card => card.dataset.shot).sort();
+      return actual.length === expected.length && expected.every((id, index) => actual[index] === id);
+    }, ids);
+  }
+  async function searchCraft(query, shots) {
+    const [response] = await Promise.all([libraryResponse(null, {...craftFilter, q: query}), shotSearch.fill(query)]);
+    const result = await response.json();
+    assert.deepEqual(result.shots.map(shot => shot.id).sort(), shots.map(shot => shot.id).sort(), query);
+    await expectCraftResults(shots);
+  }
+  await expectCraftResults(craftShots);
+  const exclusionNote = page.getByText('Excluding handheld camera', {exact: true});
+  await searchCraft('close-up at night', [lockedAmber, handheldAmber, lockedBlue]);
+  assert.equal(await exclusionNote.count(), 0);
+  await searchCraft('close-up at night, not handheld camera', [lockedAmber, lockedBlue]);
+  await exclusionNote.waitFor();
+  const craftQuery = 'close-up at night without handheld camera';
+  await searchCraft(craftQuery, [lockedAmber, lockedBlue]);
+  await page.getByRole('button', {name: 'Filters', exact: true}).click();
+  const amberCraft = {...craftFilter, q: craftQuery, color: ['Amber']};
+  await Promise.all([
+    libraryResponse(null, amberCraft),
+    page.getByRole('combobox', {name: 'Color', exact: true}).selectOption('Amber'),
+  ]);
+  await expectCraftResults([lockedAmber]);
+  await Promise.all([libraryResponse(null, {...craftFilter, q: craftQuery, color: null}), page.goBack()]);
+  await expectCraftResults([lockedAmber, lockedBlue]);
+  await Promise.all([libraryResponse(null, amberCraft), page.goForward()]);
+  await chip('Color', 'Amber').waitFor();
+  await exclusionNote.waitFor();
+  assert.equal(await shotSearch.inputValue(), craftQuery);
+  await expectCraftResults([lockedAmber]);
+  await cardFor(lockedAmber).locator('.still [data-inspect]').click();
+  await inspector.getByRole('heading', {name: lockedAmber.title, exact: true}).waitFor();
+  await page.locator('#close-dialog').click();
+  check('natural-language search excludes handheld close-ups, combines with Color, and restores its results through browser history');
+
   const linkedStill = await api('/api/shots', {
     title: 'Synthetic still with matching clip', image_base64: firstPersonal,
     original_sha256: createHash('sha256').update(Buffer.from(firstPersonal, 'base64')).digest('hex'),
