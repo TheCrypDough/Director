@@ -21,6 +21,7 @@ import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from . import browse_index
 from .reference_privacy import PRIVATE_SHOTDECK_FIELD, is_private_shotdeck_reference, retained_shotdeck_source
 from .search import CatalogQuery
 from .shotdeck import INBOX_NAME, RIGHTS_FIELDS, SOURCE_HOME, check_jpeg, exact_source, inbox_status, reference_metadata, refresh_inbox
@@ -31,6 +32,7 @@ USER_AGENT = "Director/0.1 (+https://github.com/TheCrypDough/Director)"
 FIELDS = ("film", "media_type", "year", "director", "cinematographer", "shot_size", "composition",
           "lighting", "time_of_day", "interior_exterior", "location", "aspect_ratio", "genre", "camera_angle", "lens", "camera", "movement")
 LIST_FIELDS = ("tags", "colors", "shot_type")
+FACET_OUTPUT_FIELDS = FIELDS + LIST_FIELDS + ("source_name",)
 FACET_FIELDS = {**{name: name for name in FIELDS + ("source_name", "shot_type")}, "tag": "tags", "color": "colors"}
 DIRECTOR_ORIGINAL = "director_original"
 ORIGINALS_SOURCE = "Director originals"
@@ -118,6 +120,18 @@ def facet_values(shot, field):
     if field == "media_type":
         return [shot["media_type"] or UNCLASSIFIED_MEDIA]
     return [shot.get(field)]
+
+
+def browse_projection(raw):
+    shot = visible_shot(json.loads(raw))
+    terms = {}
+    for field in FACET_OUTPUT_FIELDS:
+        for position, value in enumerate(facet_values(shot, field)):
+            if value:
+                key = (field, str(value))
+                amount, first_position = terms.get(key, (0, position))
+                terms[key] = (amount + 1, first_position)
+    return shot.get("provenance_kind"), terms
 
 
 def image_extension(data):
@@ -272,6 +286,7 @@ class Catalog:
             except OSError as error:
                 db.execute("INSERT OR REPLACE INTO shotdeck_inbox_status VALUES (1,?)", (error.strerror or "Inbox unavailable",))
             self._retire_legacy_defaults(db)
+            browse_index.initialize(db, browse_projection)
 
     def _retire_legacy_defaults(self, db):
         if not db.in_transaction:
@@ -351,6 +366,8 @@ class Catalog:
         try:
             with db:
                 yield db
+                if db.in_transaction and db.total_changes:
+                    browse_index.flush(db, browse_projection)
         finally:
             db.close()
 
@@ -525,9 +542,10 @@ class Catalog:
         return visible_shot(json.loads(row[0])) if row else None
 
     def count(self, collection=None):
-        where, args = self._collection_filter(collection)
+        provenance = self._collection_provenance(collection)
         with self._db() as db:
-            return db.execute("SELECT COUNT(*) FROM active_catalog_shots" + where, args).fetchone()[0]
+            browse_index.snapshot(db, browse_projection)
+            return browse_index.count(db, provenance)
 
     def shotdeck_count(self):
         with self._db() as db:
@@ -592,8 +610,12 @@ class Catalog:
         return path if path.is_file() else None
 
     @staticmethod
-    def _collection_filter(collection):
-        provenance = COLLECTION_PROVENANCE.get(collection) if isinstance(collection, str) else None
+    def _collection_provenance(collection):
+        return COLLECTION_PROVENANCE.get(collection) if isinstance(collection, str) else None
+
+    @classmethod
+    def _collection_filter(cls, collection):
+        provenance = cls._collection_provenance(collection)
         return (" WHERE json_extract(payload, '$.provenance_kind') = ?", (provenance,)) if provenance else ("", ())
 
     def titles(self, collection=None):
@@ -627,10 +649,9 @@ class Catalog:
         return {"titles": list(groups.values())}
 
     def search(self, params: dict):
-        where, args = self._collection_filter(params.get("collection"))
-        query = "SELECT payload FROM active_catalog_shots" + where + " ORDER BY library_order DESC"
-        with self._db() as db:
-            all_shots = [visible_shot(json.loads(row[0])) for row in db.execute(query, args)]
+        collection = params.get("collection")
+        where, args = self._collection_filter(collection)
+        newest_sql = "SELECT payload FROM active_catalog_shots" + where + " ORDER BY library_order DESC"
         query = CatalogQuery(str(params.get("q", "")))
         selected_ids = None
         if "ids" in params:
@@ -642,6 +663,32 @@ class Catalog:
             chosen = {value.strip().casefold() for value in values if isinstance(value, str) and value.strip()}
             if chosen:
                 chosen_facets[field] = chosen
+        try:
+            page = max(1, int(params.get("page", 1)))
+            page_size = max(1, min(100, int(params.get("page_size", params.get("limit", 36)))))
+        except (ValueError, TypeError):
+            raise ValueError("Page and page_size must be numbers.")
+        offset = (page - 1) * page_size
+        sort = params.get("sort", "relevance" if query else "newest")
+        if not query and selected_ids is None and not chosen_facets and sort in ("newest", "relevance"):
+            provenance = self._collection_provenance(collection)
+            with self._db() as db:
+                browse_index.snapshot(db, browse_projection)
+                total = browse_index.count(db, provenance)
+                shots = ([visible_shot(json.loads(row[0])) for row in
+                          db.execute(newest_sql + " LIMIT ? OFFSET ?", (*args, page_size, offset))]
+                         if offset < total else [])
+                facets = {field: [] for field in FACET_OUTPUT_FIELDS}
+                for field, value, amount, _, _ in browse_index.rows(db, provenance):
+                    facets[field].append({"value": value, "count": amount})
+            for values in facets.values():
+                values.sort(key=lambda choice: choice["value"].casefold())
+            return dict(shots=shots, total=total, library_total=total, page=page,
+                        page_size=page_size, pages=(total + page_size - 1) // page_size, facets=facets)
+
+        with self._db() as db:
+            all_shots = [visible_shot(json.loads(row[0])) for row in db.execute(newest_sql, args)]
+
         def matches(shot):
             if selected_ids is not None and shot["id"] not in selected_ids:
                 return False
@@ -652,26 +699,19 @@ class Catalog:
         # Only visible cinematic metadata participates in text retrieval.
         search_fields = ("title", "description") + FIELDS + LIST_FIELDS
         scored = [(query.score(shot, search_fields), shot) for shot in all_shots if matches(shot)]
-        sort = params.get("sort", "relevance" if query else "newest")
         if sort == "relevance":
             scored.sort(key=lambda pair: pair[0], reverse=True)
         results = [shot for score, shot in scored if score >= 0]
         if sort in ("title", "film", "year"):
             results.sort(key=lambda x: str(x.get(sort, "")).casefold())
         facets = {}
-        for field in FIELDS + LIST_FIELDS + ("source_name",):
+        for field in FACET_OUTPUT_FIELDS:
             values = {}
             for shot in all_shots:
                 for value in facet_values(shot, field):
                     if value:
                         values[str(value)] = values.get(str(value), 0) + 1
             facets[field] = [{"value": v, "count": values[v]} for v in sorted(values, key=str.casefold)]
-        try:
-            page = max(1, int(params.get("page", 1)))
-            page_size = max(1, min(100, int(params.get("page_size", params.get("limit", 36)))))
-        except (ValueError, TypeError):
-            raise ValueError("Page and page_size must be numbers.")
-        offset = (page - 1) * page_size
         return dict(shots=results[offset:offset + page_size], total=len(results), library_total=len(all_shots),
                     page=page, page_size=page_size, pages=(len(results) + page_size - 1) // page_size, facets=facets)
 

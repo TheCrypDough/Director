@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -9,10 +10,11 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from director.catalog import Catalog, PublicRedirect, public_url
+from director.catalog import Catalog, PublicRedirect, public_url, visible_shot
 from media_fixtures import JPEG
 
 
@@ -88,6 +90,59 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.catalog.search({"film": "Test film"})["total"], 4)
         self.assertEqual(self.catalog.search({"q": ids[0]})["total"], 0)
         self.assertEqual(self.catalog.search({"q": "shots of a city with shadows"})["total"], 4)
+
+    def test_unfiltered_browse_only_hydrates_requested_page(self):
+        ids = self.add_search_fixtures()
+        for sort in ("newest", "relevance"):
+            with self.subTest(sort=sort), patch("director.catalog.visible_shot", wraps=visible_shot) as hydrate:
+                result = self.catalog.search({"page_size": 2, "sort": sort, "q": "…"})
+                self.assertEqual(hydrate.call_count, 2)
+                self.assertEqual([shot["id"] for shot in result["shots"]], ids[-1:-3:-1])
+                self.assertEqual((result["total"], result["library_total"], result["pages"]), (4, 4, 2))
+                self.assertEqual(result["facets"]["colors"], [{"value": "Warm", "count": 4}])
+        self.assertEqual(self.catalog.search({"page": 10**40})["shots"], [])
+        self.assertEqual(self.catalog.search({"ids": ""})["shots"], [])
+
+    def test_browse_projection_migrates_and_tracks_edits_and_retirement_across_connections(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            file = root / "catalog.sqlite3"
+            with closing(sqlite3.connect(file)) as db, db:
+                db.execute("CREATE TABLE shots (id TEXT PRIMARY KEY, digest TEXT UNIQUE, origin TEXT UNIQUE, payload TEXT NOT NULL, media TEXT NOT NULL)")
+                db.execute("CREATE TABLE retired_catalog_shots (id TEXT PRIMARY KEY)")
+                fixtures = [
+                    dict(id="early", title="Early", film="STRASSE", media_type="invalid", tags=["night", "Night", "Night"]),
+                    dict(id="shotdeck", title="Another", film="Straße", shot_size="Close-up", provenance_kind="shotdeck_reference"),
+                    dict(id="original", title="Last", film="STRASSE", media_type=" TV ", provenance_kind="director_original"),
+                    dict(id="retired", title="Retired", film="Hidden"),
+                ]
+                db.executemany("INSERT INTO shots VALUES (?, NULL, NULL, ?, 'reference.jpg')",
+                               [(fixture["id"], json.dumps(fixture)) for fixture in fixtures])
+                db.execute("INSERT INTO retired_catalog_shots VALUES ('retired')")
+            reader, writer = Catalog(root), Catalog(root)
+            initial = reader.search({})
+            self.assertEqual([shot["id"] for shot in initial["shots"]], ["original", "shotdeck", "early"])
+            self.assertEqual(initial["facets"]["tags"], [{"value": "night", "count": 1}, {"value": "Night", "count": 2}])
+            self.assertEqual(initial["facets"]["film"], [{"value": "STRASSE", "count": 2}, {"value": "Straße", "count": 1}])
+            self.assertEqual(initial["facets"]["media_type"], [{"value": "TV", "count": 1}, {"value": "Unclassified", "count": 2}])
+            self.assertEqual(reader.search({"collection": "shotdeck"})["shots"][0]["title"], "Close-up · Another")
+            self.assertEqual(reader.count("director_originals"), 1)
+            writer.update_shot("original", {"film": "Different"})
+            self.assertEqual(reader.search({})["facets"]["film"], [
+                {"value": "Different", "count": 1}, {"value": "Straße", "count": 1}, {"value": "STRASSE", "count": 1}])
+            with self.assertRaises(RuntimeError), writer._db() as db:
+                db.execute("INSERT INTO retired_catalog_shots VALUES ('original')")
+                raise RuntimeError("Roll back retirement")
+            self.assertEqual(reader.count("director_originals"), 1)
+            with writer._db() as db:
+                db.execute("INSERT INTO retired_catalog_shots VALUES ('early')")
+            with closing(sqlite3.connect(file)) as db, db:
+                db.execute("DELETE FROM retired_catalog_shots WHERE id = 'retired'")
+            current = reader.search({})
+            self.assertEqual(current, Catalog(root).search({}))
+            self.assertEqual([shot["id"] for shot in current["shots"]], ["retired", "original", "shotdeck"])
+            self.assertEqual(current["facets"]["tags"], [])
+            self.assertEqual(current["facets"], reader.search({"ids": "shotdeck"})["facets"])
 
     def test_stopword_only_query_ranks_exact_title_or_film_first(self):
         self.catalog._store(dict(title="And", film="Where"), self.image + b"older")
