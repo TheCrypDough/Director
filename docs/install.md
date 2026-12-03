@@ -79,7 +79,7 @@ The server binds to loopback. The default scheduler checks the workspace’s `sh
 
 ## Build a native app
 
-Build on the target operating system using Python 3.11+. [PyInstaller does not cross-compile](https://pyinstaller.org/en/stable/usage.html). Create one scoped build environment; the resulting app includes its own Python runtime:
+Build on the target operating system using Python 3.11, the version used by the native build matrix. Create a scoped build environment for the target platform. The resulting app includes its own Python runtime. [PyInstaller platform support](https://pyinstaller.org/en/stable/usage.html)
 
 ```sh
 python -m venv .venv-build
@@ -91,7 +91,7 @@ python -m venv .venv-build
 .venv-build/bin/python -m PyInstaller --noconfirm Director.spec
 ```
 
-On Linux, the Python used for packaging must include Tk support, such as the appropriate `python3-tk` system package. The spec bundles the web interface, skills, Markdown documentation, license notices and TLS trust bundle. Fresh installations start with an empty shot library and disabled public feeds. The same package-relative paths work in source and frozen builds. [PyInstaller runtime file guidance](https://pyinstaller.org/en/stable/runtime-information.html)
+On Linux, the Python used for packaging must include Tk support, such as the appropriate `python3-tk` system package. The spec bundles the web interface, skills, Markdown documentation, license notices, TLS trust bundle and image-search runtimes. Director downloads the optional model separately when you choose to install it. Fresh installations start with an empty shot library and disabled public feeds. The same package-relative paths work in source and frozen builds. [PyInstaller runtime file guidance](https://pyinstaller.org/en/stable/runtime-information.html)
 
 Verify and archive the actual build:
 
@@ -100,7 +100,7 @@ python tools/check_bundle.py --dist dist --output frozen-smoke.json
 python tools/package_desktop.py --dist dist
 ```
 
-The bundle check starts the executable's loopback server in a temporary workspace and checks the bundled interface, skills and license notices. It verifies the empty library and disabled feeds, checks the workspace switch and two-folder reference import, and checks that both ZIP upload and headless inbox sync preserve a synthetic JPEG byte for byte. It also starts the packaged MCP server through stdio and checks an eligible synthetic frame and the text-only behavior for a protected frame. The JSON report records these results. The archive tool packages the Windows directory, macOS app, or Linux directory and writes a SHA-256 sidecar. It rejects packages containing workspace data or legacy sample assets.
+The bundle check starts the executable's loopback server in a temporary workspace and checks the bundled interface, skills and license notices. It verifies the empty library and disabled feeds, checks the workspace switch and two-folder reference import, and checks that both ZIP upload and headless inbox sync preserve a synthetic JPEG byte for byte. It exercises the frozen image-search runtimes with synthetic inputs and checks for accidentally bundled model files. It also starts the packaged MCP server through stdio and checks an eligible synthetic frame and the text-only behavior for a protected frame. The JSON report records these results. The archive tool packages the Windows directory, macOS app, or Linux directory and writes a SHA-256 sidecar. It rejects packages containing workspace data or legacy sample assets.
 
 Windows archives use ZIP, macOS uses the native `ditto` archiver to preserve app structure, and Linux uses tar/gzip to preserve modes and symlinks. Build intermediates and archives are ignored by Git. Retain one current archive per target platform. Use the source and pinned build dependencies to reproduce it.
 

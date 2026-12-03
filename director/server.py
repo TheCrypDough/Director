@@ -22,6 +22,8 @@ from .shotdeck import MAX_ARCHIVE, initialize_private_feed, private_feed, receiv
 from .chat import Conversations
 from .desk import Desk
 from .knowledge import Knowledge
+from .semantic_model import SemanticModel
+from .semantic_search import SemanticSearch
 from .studio import Studio
 from .sharing import Sharing
 from .title_details import TitleDetails
@@ -53,6 +55,8 @@ class LocalServer(ThreadingHTTPServer):
             self.studio.clip_path = self.desk.clip_path
             self.sharing = Sharing(data_dir, self.catalog, self.studio)
             self.visual_search = VisualSearch(self.catalog)
+            self.semantic_model = SemanticModel(data_dir)
+            self.semantic_search = SemanticSearch(self.catalog, self.semantic_model, desk_db=self.desk.db)
             if schedule:
                 self.catalog.start_scheduler()
             self.workspace_lock.record(self.origin)
@@ -190,6 +194,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(server.catalog.set_shot_lifecycle(params))
         if path == "/api/visual-search" and method == "POST":
             return self.reply(server.visual_search.search(params))
+        if path == "/api/semantic-model" and method == "GET":
+            return self.reply(server.semantic_model.status())
+        if path == "/api/semantic-model/install" and method == "POST":
+            if self.headers.get("Origin") != server.origin:
+                return self.reply({"error": "Download the model from the local Director workspace."}, 403)
+            if params.keys() != {"confirmed"} or params["confirmed"] is not True:
+                raise ValueError("Choose Download search model to start the one-time download.")
+            return self.reply(server.semantic_model.install())
+        if path == "/api/semantic-search" and method == "POST":
+            motion = params.get("motion")
+            if motion not in (None, "", "matched"):
+                raise ValueError("Image content search uses stills. Choose Stills with matching clips or clear the motion filter.")
+            availability = partial(server.desk.motion_availability, "matched") if motion == "matched" else None
+            return self.reply(server.semantic_search.search(params, motion_availability=availability))
         if path == "/api/shot-palette" and method == "POST":
             return self.reply(server.visual_search.palette(params))
         if path == "/api/shotdeck/status" and method == "GET":

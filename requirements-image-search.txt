@@ -1,0 +1,5 @@
+# Optional offline image-search dependencies for running from source.
+onnxruntime==1.23.2
+tokenizers==0.23.3
+numpy==2.2.6
+Pillow==13.0.0

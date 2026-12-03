@@ -33,6 +33,8 @@ const state = {
   shotLayout: null,
   libraryCollection: "shotdeck",
   filters: {},
+  librarySearchMode: "metadata",
+  imageQuery: "",
   selected: new Set(),
   canvasOpen: false,
   left: "",

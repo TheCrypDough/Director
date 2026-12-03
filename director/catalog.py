@@ -12,6 +12,7 @@ import os
 import re
 import socket
 import sqlite3
+import stat
 import threading
 import time
 import tempfile
@@ -26,7 +27,7 @@ from .reference_privacy import (PRIVATE_SHOTDECK_FIELD, exact_motion_source_id,
                                 is_private_shotdeck_reference, retained_shotdeck_source)
 from .search import CatalogQuery, annotation_words
 from .shotdeck import (INBOX_NAME, RIGHTS_FIELDS, SOURCE_HOME, check_jpeg, custom_inbox_path, exact_source,
-                       inbox_location, inbox_status, reference_metadata, refresh_inbox)
+                       inbox_location, inbox_status, is_link, reference_metadata, refresh_inbox)
 
 SEED_DIR = Path(__file__).parent / "seeds"
 MAX_IMAGE = 16 * 1024 * 1024
@@ -152,6 +153,23 @@ def browse_summary(db, provenance):
     for values in facets.values():
         values.sort(key=lambda choice: choice["value"].casefold())
     return browse_index.count(db, provenance), facets
+
+
+def search_scope(params):
+    selected_ids = set(str(params["ids"]).split(",")) if "ids" in params else None
+    chosen_facets = {}
+    for key, field in FACET_FIELDS.items():
+        value = params.get(key, "")
+        values = value if isinstance(value, (list, tuple)) else (value,)
+        chosen = {value.strip().casefold() for value in values if isinstance(value, str) and value.strip()}
+        if chosen:
+            chosen_facets[field] = chosen
+    try:
+        page = max(1, int(params.get("page", 1)))
+        page_size = max(1, min(100, int(params.get("page_size", params.get("limit", 36)))))
+    except (ValueError, TypeError):
+        raise ValueError("Page and page_size must be numbers.")
+    return selected_ids, chosen_facets, page, page_size
 
 
 def image_extension(data):
@@ -375,12 +393,15 @@ class Catalog:
                     continue
                 db.execute("UPDATE shots SET media=? WHERE id=?", (destination.name, sid))
 
-    def _legacy_seed(self, name, digest):
+    def _legacy_seed(self, name, digest, *, regular_only=False):
         if re.fullmatch(r"[\w .-]+\.jpe?g", name, re.I):
             for folder in (self.data_dir / "legacy-seeds", SEED_DIR):
                 path = folder / name
                 try:
-                    if not path.is_file() or path.stat().st_size > MAX_IMAGE:
+                    info = path.lstat() if regular_only else path.stat()
+                    if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_IMAGE:
+                        continue
+                    if regular_only and (is_link(info) or is_link(folder.lstat())):
                         continue
                     with path.open("rb") as source:
                         data = source.read(MAX_IMAGE + 1)
@@ -752,21 +773,7 @@ class Catalog:
         where, args = self._collection_filter(collection)
         newest_sql = "SELECT payload FROM active_catalog_shots" + where + " ORDER BY library_order DESC"
         query = CatalogQuery(str(params.get("q", "")))
-        selected_ids = None
-        if "ids" in params:
-            selected_ids = set(str(params["ids"]).split(","))
-        chosen_facets = {}
-        for key, field in FACET_FIELDS.items():
-            value = params.get(key, "")
-            values = value if isinstance(value, (list, tuple)) else (value,)
-            chosen = {value.strip().casefold() for value in values if isinstance(value, str) and value.strip()}
-            if chosen:
-                chosen_facets[field] = chosen
-        try:
-            page = max(1, int(params.get("page", 1)))
-            page_size = max(1, min(100, int(params.get("page_size", params.get("limit", 36)))))
-        except (ValueError, TypeError):
-            raise ValueError("Page and page_size must be numbers.")
+        selected_ids, chosen_facets, page, page_size = search_scope(params)
         offset = (page - 1) * page_size
         sort = params.get("sort", "relevance" if query else "newest")
         browse = not query and sort in ("newest", "relevance")

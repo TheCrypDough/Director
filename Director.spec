@@ -7,7 +7,7 @@ import subprocess
 import sys
 import sysconfig
 from PyInstaller.config import CONF
-from PyInstaller.utils.hooks import copy_metadata
+from PyInstaller.utils.hooks import collect_dynamic_libs, copy_metadata, get_package_paths
 
 root = Path(SPECPATH)
 datas = [(str(root / "static"), "static"),
@@ -15,15 +15,22 @@ datas = [(str(root / "static"), "static"),
          (str(root / "LICENSE"), ".")]
 datas += [(str(document), "docs") for document in sorted((root / "docs").glob("*.md"))]
 datas += [(str(root / "licenses" / component), "third-party/" + component)
-          for component in ("libmpdec", "openssl", "tcl", "tk")]
-datas += copy_metadata("certifi") + copy_metadata("pyinstaller")
+          for component in ("clip", "libmpdec", "openssl", "tcl", "tk", "tokenizers")]
+for distribution in ("certifi", "pyinstaller", "numpy", "Pillow", "onnxruntime", "tokenizers"):
+    datas += copy_metadata(distribution)
+onnxruntime = Path(get_package_paths("onnxruntime")[1])
+datas += [(str(onnxruntime / name), "third-party/onnxruntime")
+          for name in ("LICENSE", "ThirdPartyNotices.txt")]
+# The standard hook collects unversioned provider libraries. Keep versioned
+# Linux SONAMEs beside them without collecting the wheel's model samples.
+binaries = collect_dynamic_libs("onnxruntime", search_patterns=["lib*.so.*"])
 license_dirs = [Path(sys.base_prefix), Path(sysconfig.get_path("stdlib"))]
 python_license = next((folder / name for folder in license_dirs for name in ("LICENSE.txt", "LICENSE") if (folder / name).is_file()), None)
 if python_license is None:
     raise SystemExit("Build from a Python distribution that includes its CPython LICENSE or LICENSE.txt.")
 datas.append((str(python_license), "third-party/python"))
 a = Analysis([str(root / "desktop_launcher.py")], pathex=[str(root)],
-             binaries=[], datas=datas, hiddenimports=[],
+             binaries=binaries, datas=datas, hiddenimports=[],
              hookspath=[], hooksconfig={}, runtime_hooks=[],
              excludes=["imageio_ffmpeg", "pytest", "unittest"], noarchive=False)
 

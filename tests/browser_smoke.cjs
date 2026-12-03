@@ -1745,6 +1745,72 @@ function writeDeck(file, images, stem) {
   await page.setViewportSize({width: 1440, height: 1000});
   check('floating chat fits beside the Canvas drawer on desktop and at 1024px and accepts a pin into its unsent draft');
 
+  await drawer.getByRole('button', {name: 'Close canvas', exact: true}).click();
+  await drawer.waitFor({state: 'hidden'});
+  const catalogPage = await api('/api/shots?collection=all');
+  const visualRequests = [];
+  let releaseReadyResult;
+  const holdReadyResult = new Promise(resolve => { releaseReadyResult = resolve; });
+  let installedSearchModel = false;
+  await page.route('**/api/semantic-model', route => route.fulfill({json: {
+    model_state: installedSearchModel ? 'ready' : 'missing', model_bytes: 154944345, message: '',
+  }}));
+  await page.route('**/api/semantic-model/install', async route => {
+    assert.deepEqual(route.request().postDataJSON(), {confirmed: true});
+    installedSearchModel = true;
+    await route.fulfill({json: {model_state: 'ready', model_bytes: 154944345, message: ''}});
+  });
+  await page.route('**/api/semantic-search', async route => {
+    const body = route.request().postDataJSON();
+    visualRequests.push(body);
+    const indexing = visualRequests.length === 1;
+    if (visualRequests.length === 2) await holdReadyResult;
+    await route.fulfill({json: {
+      ...catalogPage, shots: indexing ? [] : [lockedAmber], total: indexing ? 0 : 1, page: 1,
+      page_size: 24, pages: 1, semantic: {state: indexing ? 'indexing' : 'ready', indexed: indexing ? 1 : 2, eligible: 2, skipped: 0},
+    }});
+  });
+  await page.goto(origin + '/#library?collection=all&shot_size=' + encodeURIComponent(lockedAmber.shot_size));
+  await page.setViewportSize({width: 390, height: 844});
+  const mode = page.getByRole('combobox', {name: 'Search mode', exact: true});
+  await mode.selectOption({label: 'Image content'});
+  const localModel = page.getByRole('button', {name: 'Download search model', exact: true});
+  await localModel.waitFor();
+  const prompt = 'a warm field with a small figure';
+  await shotSearch.fill(prompt);
+  await shotSearch.press('Enter');
+  await localModel.waitFor();
+  assert.equal(visualRequests.length, 0);
+  let startedImageSearches = 0;
+  const backgroundSearch = page.waitForRequest(request =>
+    request.url().endsWith('/api/semantic-search') && ++startedImageSearches === 2);
+  try {
+    await localModel.click();
+    await page.getByText('Indexing stills. 1 of 2 checked.', {exact: true}).waitFor();
+    const pending = await backgroundSearch;
+    await page.getByRole('button', {name: 'Find by image', exact: true}).click();
+    const pendingResult = page.waitForResponse(response => response.request() === pending);
+    releaseReadyResult();
+    await (await pendingResult).finished();
+    // Let the browser process the background response while the modal blocks refreshes.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.locator('.shot-card').count(), 0);
+  } finally {
+    releaseReadyResult();
+  }
+  await page.locator('#close-dialog').click();
+  await cardFor(lockedAmber).waitFor({timeout: 6000});
+  assert.equal(visualRequests.length, 3);
+  assert.equal(await page.locator('.shot-card').count(), 1);
+  assert.equal(visualRequests.at(-1).q, prompt);
+  assert.deepEqual(visualRequests.at(-1).shot_size, [lockedAmber.shot_size]);
+  assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('q'), null);
+  assert.equal(await page.getByRole('combobox', {name: 'Sort shots', exact: true}).isDisabled(), true);
+  await mode.selectOption({label: 'Metadata'});
+  assert.equal(await shotSearch.inputValue(), '');
+  await page.getByRole('combobox', {name: 'Sort shots', exact: true}).and(page.locator('select:enabled')).waitFor();
+  check('Image content prompts for a model download, resumes indexing after a dialog closes, preserves facets and keeps visual text out of browser history');
+
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');
   assert.deepEqual(chatSends, [], 'No chat send requests');

@@ -126,6 +126,11 @@ def main():
         mcp_executable = executable
     output = options.output.resolve()
     result = run_self_test(executable.resolve(), output)
+    requirements = Path(__file__).resolve().parents[1] / "requirements-image-search.txt"
+    image_search_versions = dict(line.lower().split("==", 1) for line in requirements.read_text(encoding="utf-8").splitlines()
+                                 if line and not line.startswith("#"))
+    if result.get("image_search_runtime") != image_search_versions:
+        raise SystemExit("Frozen image-search runtime verification failed: " + str(result.get("image_search_runtime")))
     workspace_check = result.get("workspace_reopen", {})
     if (result.get("status") != "ok" or result.get("version") != __version__ or
             result.get("frozen") is not True or result.get("shots") != 0 or
