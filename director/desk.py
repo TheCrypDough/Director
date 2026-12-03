@@ -1,19 +1,23 @@
 """Personal bookmarks, saved searches, and user-supplied reference clips."""
 import base64
 import hashlib
+import json
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import tempfile
 import uuid
+from collections import defaultdict
 from contextlib import ExitStack, closing
 from pathlib import Path
 
-from .catalog import FIELDS, LIST_FIELDS, MAX_IMAGE, SOURCE_TIMECODE_FIELDS, store_media
+from .catalog import (DIRECTOR_ORIGINAL, FIELDS, LIST_FIELDS, MAX_IMAGE, SOURCE_TIMECODE_FIELDS,
+                      store_media, visible_shot)
 from .reference_privacy import (PRIVATE_SHOTDECK_FIELD, exact_motion_source_id,
                                 is_private_shotdeck_reference, retained_shotdeck_source)
-from .shotdeck import RIGHTS_FIELDS
+from .shotdeck import RIGHTS_FIELDS, file_signature, is_link
 
 
 MAX_CLIP_BYTES = 32 * 1024 * 1024
@@ -46,6 +50,56 @@ class Desk:
         with closing(sqlite3.connect(self.db)) as db:
             row = db.execute("SELECT asset FROM clips WHERE shot=?", (shot_id,)).fetchone()
         return self.file("/clips/" + row[0]) if row else None
+
+    def _available_mp4(self, asset):
+        url = "/clips/" + asset if isinstance(asset, str) else ""
+        path = self.file(url)
+        if path is None or path.suffix != ".mp4":
+            return None
+        try:
+            info = path.lstat()
+        except OSError:
+            return None
+        if is_link(info) or not stat.S_ISREG(info.st_mode) or not info.st_size:
+            return None
+        return url, file_signature(info)
+
+    def _active_clip_records(self, db, provenance=None):
+        db.execute("ATTACH DATABASE ? AS desk", (str(self.db),))
+        return db.execute("""SELECT shot.id, clip.asset, shot.payload
+            FROM desk.clips AS clip CROSS JOIN active_catalog_shots AS shot ON shot.id=clip.shot
+            WHERE ? IS NULL OR json_extract(shot.payload, '$.provenance_kind')=?
+            ORDER BY shot.library_order DESC""", (provenance, provenance))
+
+    def motion_availability(self, motion, db, provenance):
+        urls = {}
+        if motion == "clip":
+            members = {sid: available for sid, asset, _ in self._active_clip_records(db, provenance)
+                       if (available := self._available_mp4(asset))}
+            urls = {sid: url for sid, (url, _) in members.items()}
+        elif provenance == DIRECTOR_ORIGINAL:
+            members = {}
+        else:
+            sources = defaultdict(dict)
+            for sid, asset, payload in self._active_clip_records(db):
+                source_id = exact_motion_source_id(json.loads(payload))
+                if source_id:
+                    sources[source_id][sid] = asset
+            # Find matching stills by index before checking their candidate files.
+            stills = dict(db.execute("""SELECT still.id, source.value
+                FROM json_each(?) AS source CROSS JOIN active_catalog_shots AS still
+                    ON json_extract(still.payload, '$.shotdeck_id')=source.value
+                WHERE json_extract(still.payload, '$.provenance_kind')='shotdeck_reference'
+                  AND json_extract(still.payload, '$.shotdeck_id') IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM desk.clips AS clip WHERE clip.shot=still.id)""",
+                                      (json.dumps(list(sources)),)))
+            available = {}
+            for source_id in set(stills.values()):
+                available[source_id] = {sid: movie for sid, asset in sources[source_id].items()
+                                        if (movie := self._available_mp4(asset))}
+            members = {sid: available[source_id] for sid, source_id in stills.items() if available[source_id]}
+        revision = hashlib.sha256(json.dumps(members, sort_keys=True).encode()).hexdigest()
+        return set(members), urls, revision
 
     def handle(self, method, path, payload):
         if method == "GET" and path == "/api/desk/matched-clips":
@@ -94,17 +148,16 @@ class Desk:
         still = self.catalog.get(still_id)
         if not still or still.get("provenance_kind") != "shotdeck_reference" or not still.get("shotdeck_id"):
             return []
-        with closing(sqlite3.connect(self.db)) as db:
-            assets = dict(db.execute("SELECT shot, asset FROM clips"))
-        pairs = []
-        for shot in self.catalog.active_shots(list(assets)):
-            if exact_motion_source_id(shot) != still["shotdeck_id"]:
-                continue
-            url = "/clips/" + assets[shot["id"]]
-            clip = self.file(url)
-            if clip and clip.is_file():
-                pairs.append({"id": shot["id"], "title": shot["title"], "url": url})
-        return pairs
+        with self.catalog._db() as db:
+            pairs = []
+            for sid, asset, payload in self._active_clip_records(db):
+                shot = json.loads(payload)
+                if sid == still_id or exact_motion_source_id(shot) != still["shotdeck_id"]:
+                    continue
+                available = self._available_mp4(asset)
+                if available:
+                    pairs.append({"id": sid, "title": visible_shot(shot)["title"], "url": available[0]})
+            return pairs
 
     @staticmethod
     def ffmpeg(args, *, failure="FFmpeg could not read this clip or encode the chosen range."):

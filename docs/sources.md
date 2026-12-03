@@ -44,6 +44,8 @@ Import an MP4 exported from ShotDeck to play and trim it locally. Director keeps
 
 When the private JPEG and imported MP4 carry the same exact ShotDeck shot ID, the still inspector offers **Matching motion**. In **Import a shot**, paste the clip's original ShotDeck shot URL into **Source link**. You can switch between the original JPEG and the local clip, pin the clip separately, or open its trim tools. The match uses the saved publisher link on the movie import. Saved pins of the still continue to render the still. Archive and Trash hide the clip from new matches until it is restored.
 
+In the library, open **Motion availability** and choose **Local clips** for imported MP4s or **Stills with matching clips** for original ShotDeck JPEGs with an active exact-ID match in the workspace. The filter composes with text, framing, and the current collection. Choose **All references** to find local clips across collections. For the associated stills, choose **ShotDeck** and **Stills with matching clips**. **Movement** filters written camera-movement metadata.
+
 ### Automatically import matching motion exports
 
 Save the original ShotDeck MP4 and its metadata sidecar in the watched inbox. For `council.mp4`, name the sidecar `council.mp4.metadata.json`.
