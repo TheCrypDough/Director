@@ -1343,7 +1343,11 @@ function writeDeck(file, images, stem) {
   check('Field guide opens safe linked stills and timed clips, pages large companions, and returns to the original');
 
   const toneClip = path.join(fixture, 'synthetic-tone.mp4');
-  execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=24:duration=1',
+  const renderer = execFileSync(python, ['-c', 'from director.studio import ffmpeg_path; print(ffmpeg_path() or "")'], {
+    cwd: root, encoding: 'utf8', env: {...process.env, PYTHONIOENCODING: 'utf-8'},
+  }).trim();
+  assert(renderer, 'Director must have FFmpeg to run the local production check');
+  execFileSync(renderer, ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=24:duration=1',
     '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=1', '-c:v', 'libx264', '-c:a', 'aac', toneClip]);
   const soundShot = await api('/api/desk/import-clip', {
     title: 'Synthetic sound reference', video_base64: fs.readFileSync(toneClip).toString('base64'),
