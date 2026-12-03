@@ -42,6 +42,9 @@ const state = {
   version: 0,
 };
 const root = $("#main");
+let productionPage;
+let deskRequest = 0;
+let deskApplied = 0;
 const ctx = {
   state,
   api,
@@ -79,8 +82,13 @@ function syncLibraryHistory() {
   if (location.hash !== hash) history.pushState(null, "", hash);
 }
 async function refreshDesk() {
-  state.desk = await api("/api/desk/state");
+  const request = ++deskRequest;
+  const desk = await api("/api/desk/state");
+  if (request < deskApplied) return;
+  deskApplied = request;
+  state.desk = desk;
   state.shotLayout ??= state.desk.shot_layout;
+  productionPage?.refreshClips();
 }
 async function refreshProductionClip(board) {
   const previousRevision = state.board?.revision;
@@ -97,20 +105,23 @@ async function refreshProductionClip(board) {
 }
 async function updateBoards() {
   const data = await api("/api/studio/boards");
-  state.boards = data.boards;
+  const previous = state.board;
+  state.boards = data.boards.map(board =>
+    board.id === previous?.id && board.revision < previous.revision ? previous : board);
   state.folders = data.folders;
   state.activeBoardIds = new Set(data.active_board_ids);
   const saved = state.board?.id || localStorage.getItem("director.project");
   const id = state.activeBoardIds.has(saved) ? saved : data.active_board_id;
   state.board = state.boards.find(board => board.id === id) || null;
+  if (state.board?.id === previous?.id && state.board?.revision !== previous?.revision) productionPage?.updateBoard();
   if (state.board) localStorage.setItem("director.project", state.board.id);
   else localStorage.removeItem("director.project");
 }
 async function selectBoard(id) {
   const { board, active } = await api("/api/studio/boards/" + id);
   if (!active) return false;
-  state.board = board;
   rememberBoard(board);
+  state.board = state.boards.find(item => item.id === id);
   localStorage.setItem("director.project", id);
   await sidebars();
   if (["film", "canvas"].includes(state.page)) await route();
@@ -146,12 +157,15 @@ async function shotPins(ids, start = 0, position) {
 }
 function rememberBoard(board) {
   const index = state.boards.findIndex(item => item.id === board.id);
-  const isActive = state.board?.id === board.id;
-  if (state.boards[index]?.revision > board.revision || (isActive && state.board.revision > board.revision)) return;
+  const current = state.board?.id === board.id ? state.board : null;
+  if (state.boards[index]?.revision > board.revision || current?.revision > board.revision) return;
   if (index < 0) state.boards.push(board);
   else state.boards[index] = board;
   state.activeBoardIds.add(board.id);
-  if (isActive) state.board = board;
+  if (current) {
+    state.board = board;
+    if (current.revision !== board.revision) productionPage?.updateBoard();
+  }
 }
 async function finishPin(board, count) {
   const activeRevision = state.board?.revision;
@@ -165,7 +179,7 @@ async function pin(ids, position, destination = state.board?.id) {
     const { boards, added } = await api("/api/studio/boards/pin", { project_ids: destination, shot_ids: ids });
     const activeRevision = state.board?.revision;
     for (const board of boards) rememberBoard(board);
-    if (state.board?.revision !== activeRevision && ["canvas", "film"].includes(state.page)) await route();
+    if (state.board?.revision !== activeRevision && state.page === "canvas") await route();
     else await sidebars();
     const label = boards.length === 1 ? boards[0].title : `${boards.length} selected decks`;
     toast(added ? `Added ${added} ${added === 1 ? "pin" : "pins"} to ${label}` : `The selected shots are already in ${label}.`);
@@ -250,7 +264,6 @@ $("#float-chat").onclick = guard(async () => {
   if (state.left === "chat") state.left = "";
   await sidebars();
 });
-let cleanupPage;
 window.addEventListener("director:use-skill", (event) => {
   state.activeSkill = event.detail?.name;
   state.chatFloat = false;
@@ -259,10 +272,8 @@ window.addEventListener("director:use-skill", (event) => {
 });
 async function route() {
   if ($("#dialog[open] .title-release-details")) closeModal();
-  if (cleanupPage) {
-    cleanupPage();
-    cleanupPage = null;
-  }
+  productionPage?.dispose();
+  productionPage = null;
   const revision = ++state.version;
   const previousPage = state.page;
   state.selected.clear();
@@ -289,7 +300,7 @@ async function route() {
     if (state.page === "discover") await mountDiscover(mount, ctx);
     if (state.page === "canvas") await mountCanvas(mount, ctx);
     if (state.page === "film") {
-      if (state.board) cleanupPage = mountProduction(mount, state.board, ctx);
+      if (state.board) productionPage = mountProduction(mount, state.board, ctx);
       else mount.innerHTML = '<header class="page-head"><h1>Production</h1></header><p>Create or restore a project from Projects to open production.</p>';
     }
     if (state.page === "book") await mountKnowledge(mount, api, shot => inspectShot(shot, ctx));

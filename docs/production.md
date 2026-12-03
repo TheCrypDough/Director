@@ -57,6 +57,8 @@ Under **Use clip for**, select a planned shot and choose **Link take to shot**. 
 
 When the MP4 is already in Director, choose **Library clip** under **Clip source**. Search the library, select the saved clip and choose the storyboard shot under **Use clip for**. **Link take to shot** connects the saved MP4 and its library credit to that frame. Restore an archived or trashed clip to make it available for a new link.
 
+You can edit or rearrange shots in the right Canvas while Production is open. The shot menu updates and keeps your clip search and selection. If you remove the destination shot, choose another pinned shot before linking the take.
+
 The MP4 limit is 32 MiB. Import runs locally, and the optional job ID is recorded as supplied. Repeating the same file reuses the library clip. If the library saves the clip and the canvas save fails, retry with the same MP4 and select the same shot.
 
 With the direct server-side MCP connection configured, set **Clip source** to **Completed Higgsfield job** and enter the job ID. Use the same **Use clip for** selection to link the take or append it. Director checks the job through the authenticated Higgsfield account, fetches a completed MP4 from its public HTTPS media address, and uses the same FFmpeg and canvas validation as a local file. A job still running, a non-video result, or an EXR export needs a separate finished MP4. The 32 MiB limit applies. The media address stays in memory and account credentials go only to the MCP endpoint. This action neither creates a job nor spends generation credits.

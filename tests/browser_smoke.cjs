@@ -1920,6 +1920,9 @@ function writeDeck(file, images, stem) {
     {...takeBoard.frames[0], production_take: linkedTake}, ...takeBoard.frames.slice(1),
   ]);
   const linkedTargetLabel = '1. Planned courtyard shot · Take linked';
+  await page.getByText('Take linked to Planned courtyard shot.', {exact: true}).waitFor();
+  assert.equal(await takeTarget.inputValue(), plannedFrameId);
+  assert.equal(await chosenTarget.textContent(), linkedTargetLabel);
   const repeatedTakeBoard = await submitTake(linkedTargetLabel, linkedTakeBoard.revision);
   assert.deepEqual(repeatedTakeBoard, linkedTakeBoard);
 
@@ -2155,6 +2158,65 @@ function writeDeck(file, images, stem) {
     await page.setViewportSize({width: 1440, height: 1000});
   }
   check('Production searches and pages Library clips, links the original clip ID to one planned shot, and clears the selection across sources');
+
+  const editableFrameId = 'same-reference';
+  const revisedTitle = 'Revised alternate framing';
+  const productionLibrary = page.getByRole('combobox', {name: 'Library clip', exact: true});
+  const productionSearch = page.getByRole('searchbox', {name: 'Search library clips', exact: true});
+  const linkLibraryTake = page.getByRole('button', {name: 'Link take to shot', exact: true});
+  await productionSearch.fill(soundShot.title);
+  await Promise.all([
+    libraryResponse('all', {motion: 'clip', q: soundShot.title, page: '1'}),
+    productionSearch.press('Enter'),
+  ]);
+  await page.getByText('1 clip', {exact: true}).waitFor();
+  await productionLibrary.selectOption(soundShot.id);
+  await takeTarget.selectOption(editableFrameId);
+
+  const productionDrawer = page.locator('#right-panel');
+  if (!(await productionDrawer.isVisible())) await page.locator('#open-board').click();
+  await productionDrawer.locator(`.mini-frame[data-edit="${editableFrameId}"]`).click();
+  const directionEditor = page.getByRole('dialog', {name: 'Shot direction', exact: true});
+  await directionEditor.getByRole('textbox', {name: 'Title', exact: true}).fill(revisedTitle);
+  const [editedShot] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === takeBoardPath &&
+      response.request().method() === 'PUT'),
+    directionEditor.getByRole('button', {name: 'Save changes', exact: true}).click(),
+  ]);
+  assert(editedShot.ok());
+  const {board: revisedBoard} = await editedShot.json();
+  await directionEditor.waitFor({state: 'hidden'});
+  assert.equal(new URL(page.url()).hash, '#film');
+  assert.equal(await chosenTarget.textContent(), `3. ${revisedTitle}`);
+  assert.equal(await clipSource.inputValue(), 'library');
+  assert.equal(await productionSearch.inputValue(), soundShot.title);
+  assert.equal(await productionLibrary.inputValue(), soundShot.id);
+
+  const [editedAttach] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === `${takeBoardPath}/attach-library-clip`),
+    linkLibraryTake.click(),
+  ]);
+  const revisedTake = await editedAttach.json();
+  assert(editedAttach.ok(), revisedTake.error);
+  assert.deepEqual(editedAttach.request().postDataJSON(), {
+    shot_id: soundShot.id, frame_id: editableFrameId, expected_revision: revisedBoard.revision,
+  });
+  await page.getByText(`Take linked to ${revisedTitle}.`, {exact: true}).waitFor();
+  assert.deepEqual(revisedTake.board.frames.find(frame => frame.id === editableFrameId), {
+    ...revisedBoard.frames.find(frame => frame.id === editableFrameId), production_take: {shot_id: soundShot.id},
+  });
+
+  await clipSource.and(page.locator('select:enabled')).waitFor();
+  await productionLibrary.selectOption(soundShot.id);
+  await productionDrawer.locator(`.mini-frame[data-edit="${editableFrameId}"]`).click();
+  await directionEditor.getByRole('button', {name: 'Unpin', exact: true}).click();
+  await directionEditor.waitFor({state: 'hidden'});
+  assert.equal(new URL(page.url()).hash, '#film');
+  assert.equal(await takeTarget.locator(`option[value="${editableFrameId}"]`).count(), 0);
+  assert.equal(await takeTarget.inputValue(), '');
+  assert.equal(await productionLibrary.inputValue(), soundShot.id);
+  assert(await linkLibraryTake.isDisabled());
+  check('Canvas drawer edits update the open Production destinations and preserve the chosen library clip and search');
 
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');
