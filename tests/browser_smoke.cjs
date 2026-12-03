@@ -429,10 +429,24 @@ function writeDeck(file, images, stem) {
   await page.locator('a[href="#film"]').click();
   await page.getByRole('heading', {name: 'Make the cut', exact: true}).waitFor();
   // Exercise a real local export. Never click a subscription send or remote MCP action.
-  await page.getByRole('button', {name: 'Render local MP4', exact: true}).click();
+  const localRender = page.getByRole('button', {name: 'Render local MP4', exact: true});
+  const includeClipAudio = page.getByRole('checkbox', {name: 'Include audio from clips', exact: true});
+  assert.equal(await includeClipAudio.isChecked(), false);
+  await localRender.click();
   await page.locator('.production-video').waitFor({timeout: 60000});
+  await page.getByText(/Silent export/).waitFor();
   const filmSource = await page.locator('.production-video').getAttribute('src');
   assert.equal((await page.request.get(origin + filmSource)).status(), 200);
+  await includeClipAudio.check();
+  const [audioRequest] = await Promise.all([
+    page.waitForRequest(request => new URL(request.url()).pathname === `/api/studio/boards/${secondBoard.id}/render`),
+    localRender.click(),
+  ]);
+  assert.equal(audioRequest.postDataJSON().include_clip_audio, true);
+  await page.getByText(/No source audio available/).waitFor({timeout: 60000});
+  const audioFilmSource = await page.locator('.production-video').getAttribute('src');
+  assert.notEqual(audioFilmSource, filmSource);
+  assert.equal((await page.request.get(origin + audioFilmSource)).status(), 200);
   const jobs = await api('/api/studio/production/status?board_id=' + secondBoard.id);
   assert(jobs.jobs.length > 0 && jobs.jobs.every(job => job.board_id === secondBoard.id));
   await page.locator('[data-project="' + originalBoard.id + '"]').click();
@@ -441,7 +455,7 @@ function writeDeck(file, images, stem) {
   await page.getByRole('heading', {name: 'Make the cut', exact: true}).waitFor();
   assert.equal(await page.locator('.production-video').count(), 0, 'Other-project film must not be displayed');
   assert.equal((await api('/api/studio/production/status?board_id=' + originalBoard.id)).jobs.length, 0);
-  check('real local MP4 renders and production display does not leak another project');
+  check('real local MP4 renders with default silence and opt-in audio, and production stays project-scoped');
   await page.locator('a[href="#book"]').click();
   await page.getByRole('heading', {name: 'Field guide', exact: true}).waitFor();
   await page.getByRole('button', {name: 'Production skills', exact: true}).click();
