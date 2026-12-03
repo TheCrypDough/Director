@@ -28,9 +28,7 @@ function libraryClipPicker(api, pin, isActive, updateControls) {
   const choiceField = field('Library clip', choice);
   const pinClip = button('Pin clip to canvas', guard(async () => {
     if (!isActive() || !choice.value) return;
-    pinClip.disabled = true;
-    try { await pin([choice.value]); }
-    finally { updateControls(); }
+    await pin([choice.value]);
   }), 'quiet production-pin-clip');
   pinClip.title = 'Drag to Canvas or click to pin';
   const status = node('p', '', 'production-clip-feedback muted');
@@ -130,7 +128,17 @@ function completedClipForm({api, pin, state, refreshProductionClip}, isActive) {
   const isLibraryActive = () => isActive() && fromLibrary();
   let saving = false;
   let loadLibraryOnShow = false;
-  const library = libraryClipPicker(api, pin, isLibraryActive, () => {
+  const pinLibraryClip = async ids => {
+    if (saving) return;
+    saving = true;
+    updateControls();
+    try { await pin(ids); }
+    finally {
+      saving = false;
+      if (isActive()) updateControls();
+    }
+  };
+  const library = libraryClipPicker(api, pinLibraryClip, isLibraryActive, () => {
     if (!saving) report('');
     updateControls();
   });

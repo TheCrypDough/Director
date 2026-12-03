@@ -715,7 +715,13 @@ function writeDeck(file, images, stem) {
   assert.equal(await draft.inputValue(), `Review this shot\n${modalPin.title}`);
   assert.deepEqual((await api(chatRoute)).turns, turns);
   assert.deepEqual((await api('/api/studio/boards/' + restored.id)).board.frames, afterDetails.frames);
-  check('a shot can be dragged directly from the full Canvas into the unsent chat draft without moving the frame');
+  await Promise.all([
+    assert.rejects(page.waitForRequest(request => request.method() === 'PUT' &&
+      new URL(request.url()).pathname === `/api/studio/boards/${restored.id}`, {timeout: 600}), {name: 'TimeoutError'}),
+    stageTransfer.dragTo(page.locator(`[data-frame="${modalPin.id}"]`), {targetPosition: {x: 18, y: 20}}),
+  ]);
+  assert.deepEqual((await api('/api/studio/boards/' + restored.id)).board.frames, afterDetails.frames);
+  check('the full Canvas transfer handle copies into chat and a release back onto the stage leaves the frame in place');
   await page.getByRole('button', {name: 'Close chat', exact: true}).click();
 
   const projectPath = '/api/studio/boards/' + restored.id;
@@ -1766,6 +1772,14 @@ function writeDeck(file, images, stem) {
   await floatingDraft.fill('Review the narrow layout');
   await drawer.locator(`.mini-frame[data-edit="${relatedPin.id}"]`).dragTo(floatingDraft);
   assert.equal(await floatingDraft.inputValue(), `Review the narrow layout\n${relatedPin.title}`);
+  await page.setViewportSize({width: 600, height: 320});
+  const shortChat = await floatingChat.boundingBox();
+  const shortDrawer = await drawer.boundingBox();
+  assert(shortChat && shortDrawer && shortChat.x + shortChat.width <= shortDrawer.x &&
+    shortDrawer.height > 200, 'Short windows give the pin list a reachable column beside chat');
+  await floatingDraft.fill('Review the short layout');
+  await drawer.locator(`.mini-frame[data-edit="${relatedPin.id}"]`).dragTo(floatingDraft);
+  assert.equal(await floatingDraft.inputValue(), `Review the short layout\n${relatedPin.title}`);
   assert.deepEqual((await api(activeProject)).board.frames, framesBeforeDraft);
   assert.deepEqual((await api(`/api/chat/${soundBoard.id}`)).turns, floatingTurns);
   await floatingChat.getByRole('button', {name: 'Close chat', exact: true}).click();
@@ -2256,6 +2270,35 @@ function writeDeck(file, images, stem) {
   assert.equal(new URL(page.url()).hash, '#film');
   assert.equal(await productionLibrary.inputValue(), soundShot.id);
   check('a selected Production library clip drags into Canvas as a separate pin');
+
+  const pinSavePath = `**${takeBoardPath}`;
+  let allowPinSave;
+  const pinSaveGate = new Promise(resolve => {allowPinSave = resolve;});
+  await page.route(pinSavePath, async route => {
+    if (route.request().method() === 'PUT') await pinSaveGate;
+    await route.continue();
+  });
+  const pinSaved = page.waitForResponse(response =>
+    new URL(response.url()).pathname === takeBoardPath && response.request().method() === 'PUT');
+  try {
+    await Promise.all([
+      page.waitForRequest(request => new URL(request.url()).pathname === takeBoardPath && request.method() === 'PUT'),
+      pinLibraryClip.click(),
+    ]);
+    await productionLibrary.dispatchEvent('change');
+    assert(await pinLibraryClip.isDisabled());
+    assert.equal(await pinLibraryClip.getAttribute('draggable'), 'false');
+    await pinLibraryClip.evaluate(button => button.click());
+  } finally {
+    allowPinSave();
+  }
+  const {board: savedOnce} = await (await pinSaved).json();
+  await page.unroute(pinSavePath);
+  assert.equal(savedOnce.frames.length, afterClipPin.frames.length + 1);
+  assert.equal(savedOnce.frames.at(-1).shot_id, soundShot.id);
+  await productionDrawer.locator(`.mini-frame[data-edit="${savedOnce.frames.at(-1).id}"]`).waitFor();
+  await pinLibraryClip.and(page.locator('button:enabled')).waitFor();
+  check('the Production pin action stays disabled and non-draggable through a delayed save and control refresh');
 
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');

@@ -1,5 +1,5 @@
 import {mountSharing} from "./sharing.js";
-import { dragPin, movePin, pinDrag, shotDrag } from "./canvas-dock.js";
+import { dragPin, movePin, pinDrag, shotDrag, transferPinDrag } from "./canvas-dock.js";
 import { changeProjectLifecycle, projectOptions } from "./project-folders.js";
 import { mountContactSheet } from "./contact-sheet.js";
 import {
@@ -113,7 +113,7 @@ function frameEditor(ctx, id) {
 }
 function droppable(node, ctx, coordinates) {
   node.ondragover = (e) => {
-    if (e.dataTransfer.types.includes(shotDrag)) {
+    if (e.dataTransfer.types.includes(shotDrag) && !e.dataTransfer.types.includes(transferPinDrag)) {
       e.preventDefault();
       e.dataTransfer.dropEffect = e.dataTransfer.types.includes(pinDrag) ? "move" : "copy";
       node.classList.add("drop-active");
@@ -125,6 +125,7 @@ function droppable(node, ctx, coordinates) {
   node.ondrop = guard(async (e) => {
     e.preventDefault();
     node.classList.remove("drop-active");
+    if (e.dataTransfer.types.includes(transferPinDrag)) return;
     if (e.dataTransfer.types.includes(pinDrag)) {
       e.stopPropagation();
       document.body.classList.remove("dragging-pin");
@@ -396,7 +397,7 @@ async function mountCanvas(el, ctx) {
   $$("[data-frame]", stage).forEach((node) => {
     const f = b.frames.find((x) => x.id === node.dataset.frame);
     const transfer = $("[data-stage-transfer]", node);
-    if (transfer) dragPin(transfer, b, f);
+    if (transfer) dragPin(transfer, b, f, true);
     let start = null,
       moved = false;
     node.onpointerdown = (e) => {
