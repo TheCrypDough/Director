@@ -1084,9 +1084,9 @@ class Studio:
             args.extend(["-enable_drefs", "0", "-use_absolute_path", "0"])
         filters = (f"aresample={AUDIO_RATE},asetpts=N/SR/TB,atrim=end_sample={sample_count},"
                    f"volume={soundtrack['volume']}")
-        # A real video stream cannot be muxed into raw audio. Capital V excludes album artwork.
-        args.extend(["-i", str(source), "-map", "0:a:0", "-map", "0:V?", "-c:v", "copy",
-                     "-af", filters, "-ac", str(AUDIO_CHANNELS), "-c:a", "pcm_s16le", "-f", "s16le",
+        # Applying an audio codec to a mapped video stream fails. Capital V excludes album artwork.
+        args.extend(["-i", str(source), "-map", "0:a:0", "-map", "0:V?",
+                     "-af", filters, "-ac", str(AUDIO_CHANNELS), "-c", "pcm_s16le", "-f", "s16le",
                      "-t", f"{sample_count / AUDIO_RATE:.9f}", str(output)])
         try:
             result = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)

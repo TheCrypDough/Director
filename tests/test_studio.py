@@ -765,6 +765,25 @@ class StudioTests(unittest.TestCase):
         self.assertFalse(list(self.root.glob("director-render-*")))
 
     @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
+    def test_soundtrack_accepts_audio_with_embedded_cover_art(self):
+        image = self.root / "synthetic-chart.jpg"
+        image.write_bytes(PATTERN_JPEG)
+        cover = self.root / "album-cover.m4a"
+        subprocess.run([ffmpeg_path(), "-v", "error", "-f", "lavfi", "-i", "sine=duration=0.5",
+                        "-i", str(image), "-map", "0:a:0", "-map", "1:v:0", "-c:a", "aac",
+                        "-c:v", "copy", "-disposition:v:0", "attached_pic", str(cover)],
+                       check=True, capture_output=True)
+        self.catalog.source = image
+        self.save([{"id": "still", "shot_id": "known-shot", "duration": 0.5}])
+        options = self.studio._render_options(self.board, {
+            "width": 160, "height": 90, "fps": 12, "soundtrack_name": cover.name,
+            "soundtrack_base64": base64.b64encode(cover.read_bytes()).decode("ascii"),
+        })
+        result = self.studio._render(self.board, options, {"id": "0" * 32})
+        self.assertEqual((result["audio"], result["duration"]), ("soundtrack", 0.5))
+        self.assertGreater(self.studio.file(result["url"]).stat().st_size, 100)
+
+    @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
     def test_soundtrack_mix_limits_hot_overlap_without_shifting_picture_or_audio(self):
         movie = self.root / "hot-clip.mp4"
         score = self.root / "hot-score.wav"
