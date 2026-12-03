@@ -24,6 +24,8 @@ SCHEMA = (
         id TEXT PRIMARY KEY, library_order INTEGER, payload TEXT) WITHOUT ROWID""",
     """CREATE TABLE IF NOT EXISTS browse_fold_version (
         version TEXT PRIMARY KEY) WITHOUT ROWID""",
+    """CREATE TABLE IF NOT EXISTS browse_shotdeck_revision (
+        id INTEGER PRIMARY KEY CHECK (id=1), revision INTEGER NOT NULL)""",
 )
 
 
@@ -54,6 +56,18 @@ def _install_change_tracking(db):
     for operation, table, condition in operations:
         db.execute(f"""CREATE TRIGGER IF NOT EXISTS browse_{table}_{operation}
             BEFORE {operation} ON {table} BEGIN {_track_sql(condition)} END""")
+    # The journal retains the first visible state until the index is flushed.
+    # Compare it with the final visible state, even when another version flushes it.
+    db.execute("""CREATE TRIGGER IF NOT EXISTS browse_shotdeck_changed
+        BEFORE DELETE ON browse_changes WHEN EXISTS (
+            SELECT 1 FROM (SELECT OLD.id AS id) AS changed
+            LEFT JOIN active_catalog_shots AS active ON active.id=changed.id
+            WHERE (OLD.library_order IS NOT active.library_order OR OLD.payload IS NOT active.payload)
+              AND (json_extract(OLD.payload, '$.provenance_kind')='shotdeck_reference'
+                OR json_extract(active.payload, '$.provenance_kind')='shotdeck_reference')
+        ) BEGIN
+            UPDATE browse_shotdeck_revision SET revision=revision+1 WHERE id=1;
+        END""")
 
 
 def _term_ids(db):
@@ -76,6 +90,7 @@ def initialize(db, project):
     """Backfill existing workspaces once, in the same transaction as the index installation."""
     for statement in SCHEMA:
         db.execute(statement)
+    db.execute("INSERT OR IGNORE INTO browse_shotdeck_revision VALUES (1, 0)")
     if not any(column[1] == "folded" for column in db.execute("PRAGMA table_info(browse_terms)")):
         db.execute("ALTER TABLE browse_terms ADD COLUMN folded TEXT")
     db.execute("CREATE INDEX IF NOT EXISTS browse_terms_folded ON browse_terms(field, folded)")
@@ -182,6 +197,10 @@ def _fold_older_terms(db):
 
 def count(db, provenance):
     return db.execute("SELECT amount FROM browse_totals WHERE scope=?", (SCOPES[provenance],)).fetchone()[0]
+
+
+def shotdeck_revision(db):
+    return db.execute("SELECT revision FROM browse_shotdeck_revision WHERE id=1").fetchone()[0]
 
 
 def rows(db, provenance):

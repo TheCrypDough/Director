@@ -601,15 +601,25 @@ class Catalog:
                 ORDER BY s.library_order DESC""", (json.dumps(ids),))]
 
     def count(self, collection=None):
+        return self.library_size(collection)["count"]
+
+    def library_size(self, collection=None):
         provenance = self._collection_provenance(collection)
         with self._db() as db:
             browse_index.snapshot(db, browse_projection)
-            return browse_index.count(db, provenance)
+            result = {"count": browse_index.count(db, provenance)}
+            if provenance is None:
+                result["shotdeck_revision"] = browse_index.shotdeck_revision(db)
+            return result
 
     def shotdeck_count(self):
+        return self.count("shotdeck")
+
+    def shotdeck_status(self):
         with self._db() as db:
-            return db.execute("""SELECT count(*) FROM active_catalog_shots
-                WHERE json_extract(payload, '$.provenance_kind') = 'shotdeck_reference'""").fetchone()[0]
+            browse_index.snapshot(db, browse_projection)
+            return dict(total=browse_index.count(db, COLLECTION_PROVENANCE["shotdeck"]),
+                        revision=browse_index.shotdeck_revision(db))
 
     def set_shot_lifecycle(self, params):
         with self._db() as db:
@@ -690,6 +700,12 @@ class Catalog:
         provenance = cls._collection_provenance(collection)
         return (" WHERE json_extract(payload, '$.provenance_kind') = ?", (provenance,)) if provenance else ("", ())
 
+    @staticmethod
+    def _browse_revision(db, provenance):
+        if provenance == DIRECTOR_ORIGINAL:
+            return {}
+        return {"shotdeck_revision": browse_index.shotdeck_revision(db)}
+
     def titles(self, collection=None):
         where, args = self._collection_filter(collection)
         groups = {}
@@ -747,6 +763,7 @@ class Catalog:
             with self._db() as db:
                 browse_index.snapshot(db, browse_projection)
                 library_total, facets = browse_summary(db, provenance)
+                revision = self._browse_revision(db, provenance)
                 if selected_ids is not None or chosen_facets:
                     total, payloads = browse_index.filter_page(db, provenance, chosen_facets,
                                                                selected_ids, offset, page_size)
@@ -756,11 +773,14 @@ class Catalog:
                                 if offset < total else ())
                 shots = [visible_shot(json.loads(row[0])) for row in payloads]
             return dict(shots=shots, total=total, library_total=library_total, page=page,
-                        page_size=page_size, pages=(total + page_size - 1) // page_size, facets=facets)
+                        page_size=page_size, pages=(total + page_size - 1) // page_size, facets=facets, **revision)
 
         indexed = self._indexed_search(query, provenance, where, args)
         if indexed is None:
             with self._db() as db:
+                if provenance != DIRECTOR_ORIGINAL:
+                    browse_index.snapshot(db, browse_projection)
+                revision = self._browse_revision(db, provenance)
                 all_shots = [visible_shot(json.loads(row[0])) for row in db.execute(newest_sql, args)]
             library_total = len(all_shots)
             facets = {}
@@ -772,7 +792,7 @@ class Catalog:
                             values[str(value)] = values.get(str(value), 0) + 1
                 facets[field] = [{"value": value, "count": values[value]} for value in sorted(values, key=str.casefold)]
         else:
-            all_shots, library_total, facets = indexed
+            all_shots, library_total, facets, revision = indexed
 
         def matches(shot):
             if selected_ids is not None and shot["id"] not in selected_ids:
@@ -788,7 +808,8 @@ class Catalog:
         if sort in ("title", "film", "year"):
             results.sort(key=lambda x: str(x.get(sort, "")).casefold())
         return dict(shots=results[offset:offset + page_size], total=len(results), library_total=library_total,
-                    page=page, page_size=page_size, pages=(len(results) + page_size - 1) // page_size, facets=facets)
+                    page=page, page_size=page_size, pages=(len(results) + page_size - 1) // page_size, facets=facets,
+                    **revision)
 
     def _indexed_search(self, query, provenance, where, args):
         if not self._search_index_enabled or not query.terms:
@@ -818,7 +839,7 @@ class Catalog:
                     SELECT payload FROM candidates CROSS JOIN active_catalog_shots
                     ON candidates.idx=library_order {where} ORDER BY library_order DESC"""
                 shots.extend(visible_shot(json.loads(raw)) for raw, in db.execute(sql, (*batch, *args)))
-            return shots, total, facets
+            return shots, total, facets, self._browse_revision(db, provenance)
 
     def _sources(self):
         with self._db() as db:

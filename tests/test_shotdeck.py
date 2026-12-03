@@ -230,13 +230,14 @@ class ShotDeckImportTests(unittest.TestCase):
     def test_private_feed_omits_unrelated_retired_and_missing_media(self):
         initialize_private_feed(self.catalog)
         self.catalog.import_shot(dict(image_base64=base64.b64encode(JPEG).decode(), source_name="ShotDeck"))
-        self.assertEqual(private_feed(self.catalog, {}), {"shots": [], "next": None})
+        self.assertEqual(private_feed(self.catalog, {}), {"shots": [], "next": None, "revision": 0})
         missing, = import_deck(self.catalog, deck(("lost.jpg", JPEG)))["ids"]
         retired, = import_deck(self.catalog, deck(("retired.jpg", PATTERN_JPEG)))["ids"]
         self.catalog.media_path(missing).unlink()
         with self.catalog._db() as db:
             db.execute("INSERT INTO retired_catalog_shots VALUES (?)", (retired,))
-        self.assertEqual(private_feed(self.catalog, {}), {"shots": [], "next": None})
+        self.assertEqual(private_feed(self.catalog, {}),
+                         {"shots": [], "next": None, "revision": self.catalog.shotdeck_status()["revision"]})
 
     def test_inbox_retries_changed_file_and_keeps_original_across_restarts(self):
         self.assertEqual(self.catalog.source_status()["sources"], [])

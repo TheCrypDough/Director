@@ -186,11 +186,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/shot-palette" and method == "POST":
             return self.reply(server.visual_search.palette(params))
         if path == "/api/shotdeck/status" and method == "GET":
-            return self.reply({"total": server.catalog.shotdeck_count()})
+            return self.reply(server.catalog.shotdeck_status())
         if path == "/api/shotdeck/feed" and method == "GET":
             return self.reply(private_feed(server.catalog, params))
         if path == "/api/library-size" and method == "GET":
-            return self.reply({"count": server.catalog.count(params.get("collection"))})
+            return self.reply(server.catalog.library_size(params.get("collection")))
         if path == "/api/titles" and method == "GET":
             return self.reply(server.catalog.titles(params.get("collection")))
         if path == "/api/title-details" and method == "GET":
