@@ -45,6 +45,8 @@ This real stdio MCP server implements initialize, ping, tools/list and tools/cal
 
 Higgsfield also publishes an official cross-platform CLI, installed through `npm install -g @higgsfield/cli`, with native `higgsfield auth login`, live `higgsfield model list`, and `higgsfield generate create`, `cost`, `get` and `wait` commands. Director does not install or authenticate this CLI automatically. [Official CLI source and command documentation](https://github.com/higgsfield-ai/cli).
 
+ShotDeck clip posters also return framing text when their stored source identifies ShotDeck. This applies to earlier imports with the original source in their catalog record and to clips transferred in an editable Director project.
+
 ## Optional direct remote MCP
 
 For an already authorized server-side integration, set `HIGGSFIELD_MCP_ACCESS_TOKEN` in the process environment before starting Director. This value is never accepted or returned by browser endpoints and is never saved in boards, manifests or host prompts. This optional bearer route does not provide token refresh; use your OAuth-capable host for account sign-in and renewal. The fixed remote destination is `https://mcp.higgsfield.ai/mcp`.

@@ -17,6 +17,7 @@ import threading
 from urllib.parse import urlsplit
 
 from .catalog import MAX_IMAGE, image_extension
+from .reference_privacy import is_private_shotdeck_reference
 
 ROOT = Path(__file__).resolve().parent.parent
 TOKEN = re.compile(r"[A-Za-z0-9_-]{32}")
@@ -260,8 +261,8 @@ class Sharing:
             cards, images, total = [], [], 0
             for index, frame in enumerate(frames, 1):
                 shot = self.catalog.get(frame["shot_id"])
-                if shot and shot.get("provenance_kind") == "shotdeck_reference":
-                    raise SharingError("ShotDeck stills are private references. Deselect them before publishing a public snapshot.", 403)
+                if shot and is_private_shotdeck_reference(shot):
+                    raise SharingError("ShotDeck references are private. Deselect them before publishing a public snapshot.", 403)
                 path = self.catalog.media_path(frame["shot_id"])
                 if not shot or not path or not path.is_file() or path.stat().st_size > MAX_IMAGE:
                     raise SharingError("A selected image is unavailable or exceeds 16 MB.")

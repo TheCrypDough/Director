@@ -145,6 +145,20 @@ class SharingTests(unittest.TestCase):
         record = self.sharing.publish(self.board["id"], self.payload())
         self.assertEqual(1, record["frame_count"])
 
+    def test_shotdeck_clip_poster_blocks_snapshot_when_stored_as_personal_import(self):
+        shot = self.shots[1]
+        current = self.catalog.get(shot["id"])
+        official = {"source_name": "ShotDeck official motion export + private comparison edit",
+                    "source_url": "https://shotdeck.com/shots?shotId=TESTCLIP"}
+        for metadata in (official, {"original_provenance": official}):
+            with self.subTest(metadata=metadata):
+                record = {**current, **metadata, "license": "CC0 1.0"}
+                with self.catalog._db() as db:
+                    db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(record), shot["id"]))
+                with self.assertRaisesRegex(SharingError, "ShotDeck"):
+                    self.sharing.publish(self.board["id"], {**self.payload(), "frame_ids": ["unselected"]})
+                self.assertEqual([], list(self.hosted.iterdir()))
+
     def test_embedded_jpeg_metadata_is_removed_without_modifying_original(self):
         source = self.catalog.media_path(self.shots[0]["id"])
         original = source.read_bytes()

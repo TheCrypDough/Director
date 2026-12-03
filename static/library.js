@@ -422,7 +422,7 @@ function editMetadata(shot, ctx, framingOnly = false) {
     tags: "Subjects (comma-separated)",
     shot_type: "Shot classifications (comma-separated)",
     colors: "Colors (comma-separated)",
-    ...(shot.provenance_kind === "personal_import" ? {
+    ...(shot.provenance_kind === "personal_import" && !shot.private_shotdeck_reference ? {
       attribution: "Credit", license: "Usage license", license_url: "License URL",
       source_name: "Source name", source_url: "Source URL"
     } : {}),
