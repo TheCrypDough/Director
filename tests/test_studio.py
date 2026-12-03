@@ -1,10 +1,12 @@
 import json
 import io
+import hashlib
 import math
 import os
 from array import array
 from pathlib import Path
 import subprocess
+import shutil
 import sys
 import sqlite3
 import base64
@@ -18,6 +20,8 @@ import urllib.request
 import zipfile
 from unittest.mock import patch
 
+from director.catalog import Catalog
+from director.desk import Desk
 from director.server import LocalServer
 from director.shotdeck import REFERENCE_RIGHTS, import_deck
 from director.studio import RejectRedirects, RemoteMCP, Studio, StudioError, ffmpeg_path
@@ -564,6 +568,52 @@ class StudioTests(unittest.TestCase):
         manifest = json.loads(self.studio.file(result["manifest_url"]).read_text())
         self.assertEqual(manifest["credits"][0]["attribution"], "Test artist")
         self.assertEqual(manifest["credits"][1]["license"], "CC0")
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "Desk needs FFmpeg on PATH")
+    def test_render_credits_follow_the_completed_clip_used_for_each_frame(self):
+        catalog = Catalog(self.root)
+        desk = Desk(self.root, catalog)
+        self.studio.catalog = catalog
+        self.studio.clip_path = desk.clip_path
+
+        def add_clip(color, job_id):
+            movie = self.root / f"{color}.mp4"
+            subprocess.run([ffmpeg_path(), "-v", "error", "-f", "lavfi", "-i",
+                            f"color=c={color}:s=160x90:r=12:d=0.5", "-c:v", "libx264", str(movie)],
+                           check=True, capture_output=True)
+            result = self.studio.import_production_clip(self.board["id"], {
+                "video_base64": base64.b64encode(movie.read_bytes()).decode("ascii"),
+                "higgsfield_job_id": job_id,
+            }, desk)
+            self.board = result["board"]
+            return result["shot"]["id"]
+
+        add_clip("red", "original-completed-job")
+        original = self.board["frames"][0]
+        replacement = add_clip("blue", "replacement-completed-job")
+        still = catalog.import_shot({"image_base64": base64.b64encode(JPEG).decode("ascii")})
+        self.assertEqual(original["higgsfield_job_id"], "original-completed-job")
+        self.save([
+            original,
+            {**original, "id": "credited-take", "production_take": {
+                "shot_id": replacement, "higgsfield_job_id": "replacement-completed-job",
+            }},
+            {**original, "id": "uncredited-take", "production_take": {"shot_id": replacement}},
+            {**original, "id": "staged-still", "shot_id": still["id"]},
+            {**original, "id": "legacy-frame", "higgsfield_job_id": "https://example.invalid/job"},
+        ])
+        options = self.studio._render_options(self.board, {"width": 160, "height": 90, "fps": 12})
+        result = self.studio._render(self.board, options, {"id": "e" * 32})
+        manifest = json.loads(self.studio.file(result["manifest_url"]).read_text(encoding="utf-8"))
+        credits = manifest["credits"]
+        self.assertEqual(credits, result["credits"])
+        self.assertEqual([credit.get("higgsfield_job_id") for credit in credits], [
+            "original-completed-job", "replacement-completed-job", None, None, None,
+        ])
+        self.assertEqual([credits[i]["shot_id"] for i in (1, 2)], [replacement, replacement])
+        self.assertEqual([credits[i]["reference_shot_id"] for i in (1, 2)], [original["shot_id"]] * 2)
+        with self.studio.file(result["url"]).open("rb") as movie:
+            self.assertEqual(manifest["sha256"], hashlib.file_digest(movie, "sha256").hexdigest())
 
     @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
     def test_local_render_uses_first_motion_stream_even_with_alternate_video_and_cover_art(self):

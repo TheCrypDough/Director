@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 import uuid
 import zipfile
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 
 from .catalog import MAX_IMAGE, image_extension
 from .desk import MAX_CLIP_BYTES
@@ -1279,8 +1279,11 @@ class Studio:
                 credit = {"frame_id": frame["id"], "shot_id": shot_id, "title": frame.get("title") or shot.get("title"), "source_type": "imported video clip" if is_clip else "staged still image", "attribution": shot.get("attribution", ""), "license": shot.get("license", ""), "source_url": shot.get("source_url", "")}
                 if take:
                     credit["reference_shot_id"] = frame["shot_id"]
-                    if take.get("higgsfield_job_id"):
-                        credit["higgsfield_job_id"] = take["higgsfield_job_id"]
+                if is_clip:
+                    with suppress(StudioError):
+                        job_id = production_job_id((take or frame).get("higgsfield_job_id", ""))
+                        if job_id:
+                            credit["higgsfield_job_id"] = job_id
                 credits.append(credit)
             audio_status = {"audio": "silent"}
             if include_audio:
