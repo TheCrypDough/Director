@@ -1,5 +1,6 @@
 // Director production panel. No provider credentials enter this module.
 import { dragShot } from './canvas-dock.js';
+import { useReplyInProduction } from './production-reply.js';
 import { file64, guard, toast } from './ui.js';
 
 const node = (tag, text, cls) => {
@@ -453,12 +454,14 @@ function higgsfieldAccount(api, setConnected) {
   };
 }
 
-export function mountProduction(container, board, {api, pin, state, rememberBoard, refreshProductionClip}) {
+export function mountProduction(container, board, ctx) {
+  const {api, pin, state, rememberBoard, refreshProductionClip} = ctx;
   container.replaceChildren();
   container.classList.add('production-panel');
   let alive = true;
   const isActive = () => alive && state.board?.id === board.id;
   let timer;
+  let planTimer;
   let quote = null;
   const output = node('div', undefined, 'production-output');
   output.setAttribute('aria-live', 'polite');
@@ -481,11 +484,10 @@ export function mountProduction(container, board, {api, pin, state, rememberBoar
     if (!alive) return;
     if (job.board_id && job.board_id !== board.id) throw new Error('This production belongs to another project.');
     if (['queued', 'running'].includes(job.status)) {
-      message(job.kind === 'local-film' ? 'Rendering your film locally…' : 'Your subscription host is preparing a text plan…');
+      message('Rendering your film locally…');
       timer = setTimeout(() => showJob(id).catch(error => message(error.message, true)), 1500);
     } else if (job.status === 'completed') {
       output.replaceChildren();
-      if (job.result.text) output.append(node('pre', job.result.text, 'production-plan'));
       if (job.result.url?.endsWith('.mp4')) {
         const video = node('video');
         video.controls = true;
@@ -500,7 +502,7 @@ export function mountProduction(container, board, {api, pin, state, rememberBoar
         output.append(video, node('p', `${job.result.duration.toFixed(1)} seconds · ${job.result.width} × ${job.result.height} · ${audio}`, 'muted'));
       }
       if (job.result.url) {
-        const link = node('a', job.result.text ? 'Download plan' : 'Download MP4', 'production-download');
+        const link = node('a', 'Download MP4', 'production-download');
         link.href = job.result.url;
         link.download = '';
         output.append(link);
@@ -511,7 +513,7 @@ export function mountProduction(container, board, {api, pin, state, rememberBoar
         manifest.download = '';
         output.append(manifest);
       }
-    } else message(job.error || `Job ${job.status}. Check provider status before retrying a remote submission.`, true);
+    } else message(job.error || `Local render ${job.status}.`, true);
   };
 
   container.append(node('h2', 'Make the cut'), node('p', 'Turn your ordered frames into a moving storyboard, or take the brief into your connected AI studio.', 'muted'));
@@ -583,13 +585,71 @@ export function mountProduction(container, board, {api, pin, state, rememberBoar
   instruction.rows = 3;
   instruction.value = 'Improve continuity and write a concise shot-by-shot directing plan.';
   const consent = node('input'); consent.type = 'checkbox';
-  const plan = button('Plan with my subscription', () => run(plan, async () => {
-    if (!consent.checked) throw new Error('Confirm sending this board to your subscription host first.');
-    await save();
-    const {job} = await api(`/api/studio/boards/${board.id}/host-run`, {host: host.value, instruction: instruction.value, confirm: true});
-    await showJob(job.id);
-  }));
-  subscription.append(field('Signed-in host', host), field('Direction', instruction), field('Send this board and notes to my selected host', consent), plan);
+  const planStatus = node('p', '', 'muted');
+  planStatus.setAttribute('role', 'status');
+  const savedPlan = node('div');
+  let planHostAvailable = false;
+  let currentPlanId;
+  const checkPlan = async () => {
+    if (!isActive() || !currentPlanId) return;
+    retryPlan.disabled = true;
+    try {
+      const {job} = await api(`/api/studio/jobs/${encodeURIComponent(currentPlanId)}?board_id=${encodeURIComponent(board.id)}`);
+      showPlan(job);
+    } catch {
+      if (!isActive()) return;
+      planStatus.textContent = 'Could not check this plan. Check its status again before starting another.';
+      retryPlan.hidden = false;
+    } finally { retryPlan.disabled = false; }
+  };
+  const retryPlan = button('Check plan status again', checkPlan);
+  retryPlan.hidden = true;
+  const showPlan = job => {
+    if (!isActive() || job.kind !== 'subscription-host' || job.board_id !== board.id) return;
+    clearTimeout(planTimer);
+    currentPlanId = job.id;
+    retryPlan.hidden = true;
+    const pending = job.status === 'queued' || job.status === 'running';
+    plan.disabled = pending || !planHostAvailable;
+    if (pending) {
+      planStatus.textContent = 'Your subscription host is preparing a text plan…';
+      planTimer = setTimeout(checkPlan, 1500);
+    } else if (job.status === 'completed' && typeof job.result?.text === 'string' && job.result.text.trim()) {
+      const text = job.result.text;
+      const apply = button('Use plan in production', guard(() => {
+        if (isActive()) return useReplyInProduction(ctx, board.id, text);
+      }));
+      savedPlan.replaceChildren(node('pre', text, 'production-plan'), apply);
+      if (job.result.url) {
+        const download = node('a', 'Download plan', 'production-download');
+        download.href = job.result.url;
+        download.download = '';
+        savedPlan.append(download);
+      }
+      planStatus.textContent = 'Subscription plan ready.';
+    } else {
+      planStatus.textContent = job.error || 'The subscription host did not return a plan.';
+    }
+  };
+  const plan = button('Plan with my subscription', async () => {
+    if (!isActive()) return;
+    if (!consent.checked) {
+      planStatus.textContent = 'Confirm sending this board to your subscription host first.';
+      return;
+    }
+    const request = {host: host.value, instruction: instruction.value, confirm: true};
+    plan.disabled = true;
+    try {
+      const {job} = await api(`/api/studio/boards/${board.id}/host-run`, request);
+      showPlan(job);
+    } catch (error) {
+      if (!isActive()) return;
+      planStatus.textContent = error.message;
+      plan.disabled = !planHostAvailable;
+    }
+  });
+  plan.disabled = true;
+  subscription.append(field('Signed-in host', host), field('Direction', instruction), field('Send this board and notes to my selected host', consent), plan, planStatus, retryPlan, savedPlan);
 
   const remote = node('section', undefined, 'production-section');
   remote.append(node('h3', 'Higgsfield film production'), node('p', 'Connect the official Higgsfield MCP in your AI host. Sign in there with OAuth, discover live video models, approve the exact credit cost, then generate and track real jobs.', 'muted'));
@@ -671,8 +731,8 @@ export function mountProduction(container, board, {api, pin, state, rememberBoar
   });
   remote.append(copy, account.element, clipForm.details, setup, advanced);
   container.append(local, subscription, remote, output);
-  api(`/api/studio/production/status?board_id=${encodeURIComponent(board.id)}`).then(result => {
-    if (!alive) return;
+  api(`/api/studio/production/status?board_id=${encodeURIComponent(board.id)}&job_kind=subscription-host`).then(result => {
+    if (!isActive()) return;
     if (result.higgsfield?.oauth?.configured) {
       directInstructions.textContent = 'Use your connected Higgsfield account for model discovery, existing jobs, and quoted generation.';
       account.update(result.higgsfield.oauth);
@@ -682,12 +742,19 @@ export function mountProduction(container, board, {api, pin, state, rememberBoar
     if (!result.ffmpeg_available) { render.disabled = true; local.append(node('p', 'Install FFmpeg on PATH to enable local MP4 export.', 'muted')); }
     for (const option of host.options) option.disabled = !result.hosts[option.value];
     const installed = [...host.options].find(option => !option.disabled);
+    planHostAvailable = Boolean(installed);
+    plan.disabled = !planHostAvailable;
     if (installed) host.value = installed.value;
-    else { plan.disabled = true; subscription.append(node('p', 'Install an official Codex or Claude Code CLI and sign in using its native login. You can still copy a film brief for your chat app.', 'muted')); }
+    else subscription.append(node('p', 'Install an official Codex or Claude Code CLI and sign in using its native login. You can still copy a film brief for your chat app.', 'muted'));
+    const plans = (result.jobs ?? []).filter(job => job.kind === 'subscription-host' && job.board_id === board.id);
+    const completed = plans.findLast(job => job.status === 'completed');
+    const latest = plans.at(-1);
+    if (completed) showPlan(completed);
+    if (latest && latest !== completed) showPlan(latest);
   }).catch(error => message(error.message, true));
   return {
     updateBoard() { if (isActive()) clipForm.updateBoard(); },
     refreshClips() { if (isActive()) clipForm.updateControls(); },
-    dispose() { alive = false; clearTimeout(timer); account.dispose(); },
+    dispose() { alive = false; clearTimeout(timer); clearTimeout(planTimer); account.dispose(); },
   };
 }

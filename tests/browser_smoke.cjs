@@ -63,12 +63,17 @@ function writeDeck(file, images, stem) {
   page.on('pageerror', error => errors.push(error.stack || error.message));
   const externalRequests = [];
   const chatSends = [];
+  const hostRuns = [];
   const higgsfieldCalls = [];
   await context.route('**/*', route => {
     const request = route.request();
     const requestUrl = new URL(request.url());
     if (requestUrl.pathname.startsWith('/api/chat/') && request.method() === 'POST') {
       chatSends.push(requestUrl.pathname);
+      return route.abort();
+    }
+    if (/^\/api\/studio\/boards\/[^/]+\/host-run$/.test(requestUrl.pathname) && request.method() === 'POST') {
+      hostRuns.push(requestUrl.pathname);
       return route.abort();
     }
     if ((requestUrl.pathname.startsWith('/api/studio/higgsfield/') ||
@@ -1485,6 +1490,7 @@ function writeDeck(file, images, stem) {
   const {board: soundBoard} = await api('/api/studio/boards', {title: 'Audio export check'});
   soundBoard.frames.push({id: 'audio-frame', shot_id: soundShot.id, duration: 1});
   await api(`/api/studio/boards/${soundBoard.id}`, {board: soundBoard, expected_revision: soundBoard.revision}, 'PUT');
+  const {board: otherPlanBoard} = await api('/api/studio/boards', {title: 'Separate plan scope check'});
   await page.setViewportSize({width: 1440, height: 1000});
   await page.goto(origin + '/#film');
   await page.reload();
@@ -1493,6 +1499,90 @@ function writeDeck(file, images, stem) {
   if (!(await soundProject.isVisible())) await page.getByRole('button', {name: 'Projects', exact: true}).click();
   await soundProject.click();
   await page.locator(`[data-project="${soundBoard.id}"].chosen`).waitFor();
+
+  const planBoardPath = `/api/studio/boards/${soundBoard.id}`;
+  const planStatusRoute = '**/api/studio/production/status?*';
+  const planStartRoute = `**${planBoardPath}/host-run`;
+  const planJobRoute = '**/api/studio/jobs/fixture-production-plan?*';
+  const planText = 'Hold the moving chart on the cue for one second.';
+  const reviewedPlanText = 'Use the first second of the saved chart on the cue.';
+  const planJob = {id: 'fixture-production-plan', kind: 'subscription-host', board_id: soundBoard.id, status: 'queued'};
+  const planRequests = [];
+  const planChecks = [];
+  await page.route(planStartRoute, route => {
+    planRequests.push(route.request().postDataJSON());
+    return route.fulfill({json: {job: planJob}});
+  });
+  await page.route(planJobRoute, route => {
+    planChecks.push(new URL(route.request().url()).searchParams.get('board_id'));
+    if (planChecks.length === 1) return route.fulfill({status: 503, json: {error: 'Temporary read failure'}});
+    return route.fulfill({json: {job: planJob}});
+  });
+  await page.route(planStatusRoute, async route => {
+    const response = await route.fetch();
+    const result = await response.json();
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('board_id') === soundBoard.id && params.get('job_kind') === 'subscription-host') {
+      result.hosts = {codex: true};
+      if (planRequests.length) result.jobs.push(planJob);
+    }
+    return route.fulfill({response, json: result});
+  });
+  const planButton = page.getByRole('button', {name: 'Plan with my subscription', exact: true});
+  const usePlan = page.getByRole('button', {name: 'Use plan in production', exact: true});
+  try {
+    await page.reload();
+    const beforePlan = (await api(planBoardPath)).board;
+    await planButton.click();
+    await page.getByRole('status').getByText('Confirm sending this board to your subscription host first.', {exact: true}).waitFor();
+    assert.equal(planRequests.length, 0);
+    await page.getByLabel('Send this board and notes to my selected host', {exact: true}).check();
+    await planButton.click();
+    await page.getByText('Your subscription host is preparing a text plan…', {exact: true}).waitFor();
+    const retryPlan = page.getByRole('button', {name: 'Check plan status again', exact: true});
+    await retryPlan.waitFor();
+    assert(await planButton.isDisabled());
+    await retryPlan.click();
+    await page.getByText('Your subscription host is preparing a text plan…', {exact: true}).waitFor();
+    assert.deepEqual(planChecks, [soundBoard.id, soundBoard.id]);
+    await page.locator('a[href="#canvas"]').click();
+    await page.waitForURL('**/#canvas');
+    Object.assign(planJob, {status: 'completed', result: {text: planText, url: '/exports/fixture-production-plan.txt'}});
+    const otherProject = page.locator(`[data-project="${otherPlanBoard.id}"]`);
+    if (!(await otherProject.isVisible())) await page.getByRole('button', {name: 'Projects', exact: true}).click();
+    await otherProject.click();
+    await page.locator(`[data-project="${otherPlanBoard.id}"].chosen`).waitFor();
+    await page.locator('a[href="#film"]').click();
+    await page.getByRole('heading', {name: 'Make the cut', exact: true}).waitFor();
+    assert.equal(await usePlan.count(), 0);
+    await soundProject.click();
+    await page.locator(`[data-project="${soundBoard.id}"].chosen`).waitFor();
+    await usePlan.waitFor();
+    assert.equal(await page.getByRole('link', {name: 'Download plan', exact: true}).getAttribute('href'), planJob.result.url);
+    const beforeReview = (await api(planBoardPath)).board;
+    assert.deepEqual(beforeReview, beforePlan);
+    await usePlan.click();
+    await replyEditor.waitFor();
+    assert.equal(await preview.inputValue(), planText);
+    const planTarget = destination.locator('option').filter({hasText: 'Motion prompt'});
+    await destination.selectOption(await planTarget.getAttribute('value'));
+    await preview.fill(reviewedPlanText);
+    assert.deepEqual((await api(planBoardPath)).board, beforeReview);
+    await saveReply.click();
+    await replyEditor.waitFor({state: 'hidden'});
+    await usePlan.waitFor();
+    const afterReview = (await api(planBoardPath)).board;
+    assert.equal(afterReview.frames[0].prompt, reviewedPlanText);
+    assert.equal(afterReview.notes, beforeReview.notes);
+    const {prompt: planHandoff} = await api(planBoardPath + '/handoff', {});
+    assert.equal(JSON.parse(planHandoff.slice(planHandoff.indexOf('\n\n{') + 2)).shots[0].prompt, reviewedPlanText);
+    assert.equal(planRequests.length, 1);
+  } finally {
+    await page.unroute(planStartRoute);
+    await page.unroute(planJobRoute);
+    await page.unroute(planStatusRoute);
+  }
+
   await includeClipAudio.check();
   await localRender.click();
   await page.getByText(/Clip audio included/).waitFor({timeout: 60000});
@@ -1501,6 +1591,9 @@ function writeDeck(file, images, stem) {
   assert.equal(audioManifest.audio, 'source-clips');
   assert.equal(audioManifest.clips_with_audio, 1);
   assert.equal(audioManifest.board.id, soundBoard.id);
+  assert.equal(audioManifest.board.frames[0].prompt, reviewedPlanText);
+  assert(await usePlan.isVisible());
+  check('Production restores its completed subscription plan after navigation and carries the reviewed text into the handoff and local film manifest');
   check('an imported clip with sound renders from Production and records its source audio in the manifest');
 
   const soundtrackPath = path.join(fixture, 'synthetic-soundtrack.wav');
@@ -2470,6 +2563,7 @@ function writeDeck(file, images, stem) {
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');
   assert.deepEqual(chatSends, [], 'No chat send requests');
+  assert.deepEqual(hostRuns, [], 'No subscription host-run request bypasses its fixture');
   assert.deepEqual(higgsfieldCalls, [], 'No Higgsfield requests');
   if (process.env.DIRECTOR_SMOKE_OUTPUT) {
     fs.mkdirSync(process.env.DIRECTOR_SMOKE_OUTPUT, {recursive: true});
