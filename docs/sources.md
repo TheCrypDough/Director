@@ -133,7 +133,7 @@ Use plain `--sync` or **Refresh now** to check enabled feeds ahead of their norm
 
 ## Community Reference Feed
 
-Add the [public feed](https://raw.githubusercontent.com/TheCrypDough/Director/main/reference-feed/index.json) in **Shot sources → Add a shot feed**. Use **Community Reference Feed** as the name. Connect it once and choose how often Director should check. **Refresh now** checks for a new release on demand. Browse **All references** and select the **Community reference feed** tag to see its stills. Each still identifies the production, framing and reuse terms. [Feed credits and curation](../reference-feed/README.md)
+Add the [public feed](https://raw.githubusercontent.com/TheCrypDough/Director/main/reference-feed/index.json) in **Shot sources → Add a shot feed**. Use **Community Reference Feed** as the name. Connect it once and choose how often Director should check. **Refresh now** checks for a new release on demand. Browse **All references** and select the **Community reference feed** tag to see its stills. Each still identifies the production, framing and reuse terms. [Feed credits and curation](https://github.com/TheCrypDough/Director/tree/main/reference-feed)
 
 ## Optional JSON feeds
 
