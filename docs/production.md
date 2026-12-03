@@ -35,11 +35,13 @@ For Claude Code, add the HTTP connector, then open `/mcp` in Claude Code to auth
 claude mcp add --transport http higgsfield https://mcp.higgsfield.ai/mcp
 ```
 
-To give a host live access to saved Director canvases, add the read-only stdio bridge as a second MCP server. Use an absolute path to the Python executable, bridge script and data directory. Example, adjusted for your installation:
+To give a local host live access to saved Director canvases, add Director as a second MCP server using stdio. The host uses an absolute executable path and launches it with `--mcp --data-dir` followed by the absolute path to the chosen workspace. Use **Open my data folder** in Director to find that path. For example, in Codex:
 
 ```sh
-codex mcp add director -- python /absolute/path/Director/director/studio_mcp.py --data-dir /absolute/path/Director/userdata
+codex mcp add director -- "/Applications/Director.app/Contents/MacOS/Director-MCP" --mcp --data-dir "/absolute/path/to/Director workspace"
 ```
+
+On Windows, use `Director-MCP.exe` beside the desktop executable. On Linux, use the extracted `Director/Director` executable. For a source checkout, keep using `python -m director.studio_mcp --data-dir "/absolute/path/to/Director workspace"` with the repository as the working directory, or pass the absolute path to `director/studio_mcp.py` to Python. [Packaged executable paths](install.md#local-movie-rendering-and-connected-tools)
 
 This real stdio MCP server implements initialize, ping, tools/list and tools/call. Its `director_list_boards` and `director_get_board` tools read the current atomically saved data. ShotDeck personal references provide text-only framing context. `director_get_frame` sends exactly one eligible still already pinned to the requested board/frame to the AI host as an MCP image content block; it resolves that image through a read-only catalog lookup, validates the trusted media directory, and caps it at 16 MiB. Arbitrary filenames and unpinned images are refused. These tools cannot spend, generate or modify your board. Ask your connected host to read a board, inspect selected stills, discover live Higgsfield video models, prepare and quote the exact request, then wait for approval. Confirm separately before the host uploads your still to Higgsfield. The host calls Higgsfield's real `generate_video` tool after approval and checks its returned job IDs with `jobs_wait`. Local `/media/` addresses are not public references. Preserve existing job IDs after an uncertain submission; do not resubmit blindly.
 

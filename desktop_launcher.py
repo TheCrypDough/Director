@@ -357,10 +357,20 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--self-test-output", type=Path, help=argparse.SUPPRESS)
     mode.add_argument("--sync", action="store_true", help="Refresh enabled shot sources once without opening Director")
-    parser.add_argument("--data-dir", type=Path, help="Workspace for --sync (defaults to the desktop workspace)")
+    mode.add_argument("--mcp", action="store_true", help="Serve a workspace over read-only MCP stdio")
+    parser.add_argument("--data-dir", type=Path, help="Workspace for --mcp or --sync (required for --mcp)")
     options = parser.parse_args()
+    if options.mcp:
+        if options.data_dir is None or not options.data_dir.is_dir():
+            parser.error("--mcp requires --data-dir pointing to an existing Director workspace.")
+        if sys.stdin is None or sys.stdout is None:
+            parser.error("MCP requires stdin and stdout. Use Director-MCP.exe on Windows.")
+        from director.studio_mcp import serve
+
+        serve(options.data_dir.resolve(), sys.stdin.buffer, sys.stdout.buffer)
+        return 0
     if options.data_dir is not None and not options.sync:
-        parser.error("--data-dir requires --sync. Use Open existing workspace in the desktop window.")
+        parser.error("--data-dir requires --sync or --mcp. Use Open existing workspace in the desktop window.")
     try:
         configure_frozen_certificates()
         if options.sync:

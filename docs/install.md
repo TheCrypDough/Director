@@ -45,6 +45,16 @@ FFmpeg is a separate, optional renderer. The download does not redistribute FFmp
 
 Subscription and cloud production routes use the owner's separately installed and signed-in Codex, Claude or Higgsfield host. Native packaging does not bundle those tools, an account, a subscription entitlement, or automatic spending authorization. See [production.md](production.md) for the real generation and local rendering workflows.
 
+The desktop download includes Director's read-only canvas MCP server. Add it to a local MCP host as a stdio server, using the executable below and the arguments `--mcp --data-dir "/absolute/path/to/your/workspace"`. Use the workspace shown by **Open my data folder**. The host starts the bridge as needed with no separate Python installation or Director window.
+
+| System | Executable inside the extracted download |
+| --- | --- |
+| Windows | `Director\Director-MCP.exe` |
+| macOS | `Director.app/Contents/MacOS/Director-MCP` |
+| Linux | `Director/Director` |
+
+On Windows, keep both executables beside their shared `_internal` folder. On macOS, point the host at the executable inside the app bundle.
+
 ## Run directly from source
 
 Install Python **3.11 or newer**, then use the platform launcher in the repository, or run:
@@ -88,7 +98,7 @@ python tools/check_bundle.py --dist dist --output frozen-smoke.json
 python tools/package_desktop.py --dist dist
 ```
 
-The bundle check starts the executable's loopback server in a temporary workspace and checks the bundled interface, skills and license notices. It verifies the empty library and disabled feeds, checks the workspace switch and two-folder reference import, and checks that both ZIP upload and headless inbox sync preserve a synthetic JPEG byte for byte. The JSON report records these results. The archive tool packages the Windows directory, macOS app, or Linux directory and writes a SHA-256 sidecar. It rejects packages containing workspace data or legacy sample assets.
+The bundle check starts the executable's loopback server in a temporary workspace and checks the bundled interface, skills and license notices. It verifies the empty library and disabled feeds, checks the workspace switch and two-folder reference import, and checks that both ZIP upload and headless inbox sync preserve a synthetic JPEG byte for byte. It also starts the packaged MCP server through stdio and checks an eligible synthetic frame and the text-only behavior for a protected frame. The JSON report records these results. The archive tool packages the Windows directory, macOS app, or Linux directory and writes a SHA-256 sidecar. It rejects packages containing workspace data or legacy sample assets.
 
 Windows archives use ZIP, macOS uses the native `ditto` archiver to preserve app structure, and Linux uses tar/gzip to preserve modes and symlinks. Build intermediates and archives are ignored by Git. Retain one current archive per target platform. Use the source and pinned build dependencies to reproduce it.
 
