@@ -39,8 +39,10 @@ if sys.platform == "linux" and (dpkg := shutil.which("dpkg-query")):
     if system_libraries:
         ownership = subprocess.run([dpkg, "--search", *("*/" + name for name in sorted(system_libraries))],
                                    capture_output=True, text=True).stdout
+        # dpkg-query also prints diversion notices, whose prefixes are not package names.
         packages = sorted({package for line in ownership.splitlines() if ": " in line
-                           for package in line.split(": ", 1)[0].split(", ")})
+                           for package in line.split(": ", 1)[0].split(", ")
+                           if re.fullmatch(r"[a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?", package)})
         if packages:
             fields = "${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n"
             versions = subprocess.check_output([dpkg, "--show", "--showformat=" + fields, *packages], text=True)
@@ -66,8 +68,14 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Director",
           debug=False, bootloader_ignore_signals=False, strip=False, upx=False,
           console=False, disable_windowed_traceback=False,
           argv_emulation=False, target_arch=None, codesign_identity=None, entitlements_file=None)
-coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="Director")
+executables = [exe]
+if sys.platform in ("win32", "darwin"):
+    # Keep the desktop bootloader windowed and give MCP its own console-capable entry point.
+    executables.append(EXE(pyz, a.scripts, [], exclude_binaries=True, name="Director-MCP",
+                           debug=False, strip=False, upx=False, console=True,
+                           hide_console="hide-early" if sys.platform == "win32" else None))
+coll = COLLECT(*executables, a.binaries, a.datas, strip=False, upx=False, name="Director")
 if sys.platform == "darwin":
     app = BUNDLE(coll, name="Director.app", icon=None,
                  bundle_identifier="org.director.local", version=run_path(str(root / "director" / "__init__.py"))["__version__"],
-                 info_plist={"NSHighResolutionCapable": True})
+                 info_plist={"NSHighResolutionCapable": True, "LSBackgroundOnly": False})

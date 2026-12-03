@@ -193,18 +193,18 @@ def import_deck(catalog, archive, defaults=None, *, complete=None):
             images = image_members(pack)
             ids = {}
             imported = 0
-            with catalog._lock, ExitStack() as rollback, catalog._db() as db:
-                db.execute("BEGIN IMMEDIATE")
-                for member in images:
-                    data = pack.read(member)
-                    name = PurePosixPath(member.filename).name
-                    row = dict(metadata, title=name, original_filename=name)
-                    shot, added = catalog._store(row, data, shotdeck=True, transaction=db, rollback=rollback)
-                    ids[shot["id"]] = None
-                    imported += added
-                if complete:
-                    complete(db)
-                db.commit()
+            with catalog._lock, ExitStack() as rollback:
+                with catalog._db() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    for member in images:
+                        data = pack.read(member)
+                        name = PurePosixPath(member.filename).name
+                        row = dict(metadata, title=name, original_filename=name)
+                        shot, added = catalog._store(row, data, shotdeck=True, transaction=db, rollback=rollback)
+                        ids[shot["id"]] = None
+                        imported += added
+                    if complete:
+                        complete(db)
                 rollback.pop_all()
     except (zipfile.BadZipFile, NotImplementedError, EOFError, zlib.error) as error:
         raise ValueError("The file is not a complete, supported ShotDeck JPEG ZIP.") from error

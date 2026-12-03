@@ -1,7 +1,11 @@
 """Run the real frozen application without opening windows or using the network."""
 import argparse
+import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -12,6 +16,66 @@ from desktop_launcher import self_test_jpeg
 from director import __version__
 from director.catalog import Catalog
 from director.shotdeck import INBOX_NAME
+
+
+def check_canvas_mcp(executable):
+    with tempfile.TemporaryDirectory(prefix="director-frozen-mcp-") as directory:
+        workspace = Path(directory) / "MCP workspace"
+        catalog = Catalog(workspace)
+        original = self_test_jpeg()
+        private_jpeg = original[:2] + b"\xff\xfe\x00\x04SD" + original[2:]
+        title = "Éclairage 夜"
+        owner = catalog.import_shot({"title": title, "image_base64": base64.b64encode(original).decode("ascii")})
+        private = catalog.import_shot({"title": "Private sample", "provenance_kind": "shotdeck_reference",
+                                      "shot_size": "Close-up", "image_base64": base64.b64encode(private_jpeg).decode("ascii")})
+        state = {"boards": [{"id": "sample", "title": title, "frames": [
+            {"id": "owner", "shot_id": owner["id"], "title": title},
+            {"id": "private", "shot_id": private["id"], "title": "Private sample"},
+        ]}]}
+        (workspace / "studio.json").write_text(json.dumps(state), encoding="utf-8")
+        command = [str(executable), "--mcp", "--data-dir", str(workspace)]
+        env = dict(os.environ, PYTHONIOENCODING="cp1252")
+        without_workspace = subprocess.run(command[:2], cwd=directory, env=env, capture_output=True, timeout=15)
+        if without_workspace.returncode != 2 or without_workspace.stdout or b"--data-dir" not in without_workspace.stderr:
+            raise SystemExit("Frozen MCP did not require an explicit workspace")
+        with ThreadPoolExecutor(max_workers=1) as reader, subprocess.Popen(
+            command, cwd=directory, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ) as process:
+            def call(request_id, method, params=None):
+                request = {"jsonrpc": "2.0", "id": request_id, "method": method}
+                if params is not None:
+                    request["params"] = params
+                process.stdin.write((json.dumps(request, ensure_ascii=False) + "\n").encode("utf-8"))
+                process.stdin.flush()
+                line = reader.submit(process.stdout.readline).result(timeout=20)
+                response = json.loads(line.decode("utf-8"))
+                if response.get("id") != request_id or "result" not in response:
+                    raise SystemExit("Frozen MCP returned an unexpected response: " + str(response))
+                return response["result"]
+
+            def frame(request_id, name):
+                return call(request_id, "tools/call", {"name": "director_get_frame",
+                            "arguments": {"board_id": "sample", "frame_id": name}})
+
+            try:
+                hello = call("初期化", "initialize")
+                boards = call(2, "tools/call", {"name": "director_list_boards"})
+                image = frame(3, "owner")["content"][1]
+                protected = frame(4, "private")
+                process.stdin.close()
+                if process.wait(timeout=10) or process.stdout.read() or process.stderr.read():
+                    raise SystemExit("Frozen MCP emitted unexpected output while closing")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        if hello["serverInfo"]["name"] != "director-canvas" or boards["structuredContent"]["boards"][0]["title"] != title:
+            raise SystemExit("Frozen MCP did not read the selected workspace using UTF-8")
+        if image["mimeType"] != "image/jpeg" or base64.b64decode(image["data"]) != original:
+            raise SystemExit("Frozen MCP did not return the synthetic owner still byte for byte")
+        if ([block["type"] for block in protected["content"]] != ["text"]
+                or protected["structuredContent"]["visual_metadata"]["shot_size"] != "Close-up"):
+            raise SystemExit("Frozen MCP did not preserve the private reference boundary")
+        return {"status": "ok", "transport": "stdio", "owner_frame": "byte-identical", "shotdeck_frame": "text-only"}
 
 
 def run_self_test(executable, output):
@@ -46,10 +110,18 @@ def main():
     options = parser.parse_args()
     if sys.platform == "win32":
         executable = options.dist / "Director" / "Director.exe"
+        mcp_executable = executable.with_name("Director-MCP.exe")
     elif sys.platform == "darwin":
-        executable = options.dist / "Director.app" / "Contents" / "MacOS" / "Director"
+        contents = options.dist / "Director.app" / "Contents"
+        executable = contents / "MacOS" / "Director"
+        mcp_executable = executable.with_name("Director-MCP")
+        with (contents / "Info.plist").open("rb") as stream:
+            app_metadata = plistlib.load(stream)
+        if app_metadata.get("CFBundleExecutable") != "Director" or app_metadata.get("LSBackgroundOnly"):
+            raise SystemExit("The macOS app must launch the foreground desktop executable")
     else:
         executable = options.dist / "Director" / "Director"
+        mcp_executable = executable
     output = options.output.resolve()
     result = run_self_test(executable.resolve(), output)
     workspace_check = result.get("workspace_reopen", {})
@@ -82,6 +154,7 @@ def main():
         if not media or media.read_bytes() != original:
             raise SystemExit("Frozen inbox import failed to preserve the original JPEG")
         result["inbox_fixture_import"] = "byte-identical"
+    result["canvas_mcp"] = check_canvas_mcp(mcp_executable.resolve())
     output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result, indent=2))
 

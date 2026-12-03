@@ -108,23 +108,27 @@ def dispatch(request, data_dir):
     return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}], "structuredContent": result}
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, required=True)
-    options = parser.parse_args()
-    for line in sys.stdin:
+def serve(data_dir, stdin, stdout):
+    for line in stdin:
         request = None
         try:
             if len(line) > 2_000_000:
                 raise ValueError("MCP request exceeds 2 MB")
-            request = json.loads(line)
+            request = json.loads(line.decode("utf-8"))
             if "id" not in request:
                 continue
-            response = {"jsonrpc": "2.0", "id": request["id"], "result": dispatch(request, options.data_dir)}
+            response = {"jsonrpc": "2.0", "id": request["id"], "result": dispatch(request, data_dir)}
         except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as error:
             response = {"jsonrpc": "2.0", "id": request.get("id") if isinstance(request, dict) else None, "error": {"code": -32602, "message": str(error)}}
-        sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
+        stdout.write((json.dumps(response, ensure_ascii=False) + "\n").encode("utf-8"))
+        stdout.flush()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", type=Path, required=True)
+    options = parser.parse_args()
+    serve(options.data_dir, sys.stdin.buffer, sys.stdout.buffer)
 
 
 if __name__ == "__main__":
