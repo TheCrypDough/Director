@@ -13,7 +13,8 @@ import urllib.request
 
 from director.catalog import Catalog
 from director.server import LocalServer
-from director.shotdeck import MAX_ARCHIVE, REFERENCE_RIGHTS, import_deck, initialize_private_feed, private_feed, receive_deck
+from director.shotdeck import (MAX_ARCHIVE, REFERENCE_RIGHTS, SOURCE_HOME, import_deck,
+                               initialize_private_feed, private_feed, receive_deck)
 from media_fixtures import JPEG, PATTERN_JPEG, deck
 
 
@@ -274,6 +275,166 @@ class ShotDeckImportTests(unittest.TestCase):
         self.assertEqual(list(self.catalog.media_dir.iterdir()), [])
         self.assertEqual(self.catalog.search({"collection":"shotdeck"})["total"], 0)
         self.assertEqual(refresh_inbox(self.catalog)["imported"], 1)
+
+    def test_inbox_metadata_links_exact_jpeg_and_applies_explicit_framing(self):
+        initialize_private_feed(self.catalog)
+        folder = self.root / "shotdeck-inbox"
+        archive = folder / "deck.ZIP"
+        original = deck(("Frame [Full shot].jpg", JPEG), ("duplicate.jpg", JPEG), ("other.jpg", PATTERN_JPEG)).getvalue()
+        archive.write_bytes(original)
+        source = "https://shotdeck.com/shots?shotId=AbCd1234"
+        sidecar = folder / "deck.ZIP.metadata.json"
+        sidecar.write_text(json.dumps({hashlib.sha256(JPEG).hexdigest().upper(): {
+            "source_url": source, "shotdeck_id": "AbCd1234", "shot_size": "MCU",
+            "shot_type": ["Establishing shot", "Establishing shot"],
+        }}), encoding="utf-8-sig")
+        original_metadata = sidecar.read_bytes()
+
+        result = self.catalog.sync()["shotdeck_inbox"]
+        self.assertEqual((result["imported"], result["enriched"], result["retrying"]), (2, 0, 0))
+        entries = {shot["shot_size"]: shot for shot in private_feed(self.catalog, {})["shots"]}
+        linked = entries["Medium close-up"]
+        self.assertEqual((linked["source_url"], linked["shotdeck_id"]), (source, "AbCd1234"))
+        shot = self.catalog.get(linked["id"])
+        self.assertEqual((shot["shot_type"], shot["license"]), (["Establishing shot"], REFERENCE_RIGHTS))
+        self.assertEqual(shot["original_provenance"]["source_url"], source)
+        self.assertEqual(self.catalog.media_path(shot["id"]).read_bytes(), JPEG)
+        other = self.catalog.get(entries[""]["id"])
+        self.assertEqual((other["source_url"], other["shot_type"]), (SOURCE_HOME, []))
+        self.assertNotIn("shotdeck_id", other)
+        self.assertEqual(archive.read_bytes(), original)
+        self.assertEqual(sidecar.read_bytes(), original_metadata)
+
+    def test_late_inbox_metadata_enriches_existing_without_clobbering_reviewed_fields(self):
+        initialize_private_feed(self.catalog)
+        folder = self.root / "shotdeck-inbox"
+        archive = folder / "arrivals.zip"
+        unlabeled = JPEG[:2] + b"\xff\xfe\x00\x03A" + JPEG[2:]
+        archive.write_bytes(deck(("reviewed.jpg", JPEG), ("reviewed blank.jpg", PATTERN_JPEG),
+                                 ("waiting.jpg", unlabeled)).getvalue())
+        self.assertEqual(self.catalog.sync()["imported"], 3)
+        originals = {row["original_filename"]: row for row in self.catalog.search({"collection": "shotdeck"})["shots"]}
+        reviewed = self.catalog.update_shot(originals["reviewed.jpg"]["id"], {
+            "subject_title": "Owner's title", "shot_size": "Wide shot", "shot_type": ["Owner's classification"],
+            "film": "Owner's film", "description": "Local notes",
+        })
+        blank = self.catalog.update_shot(originals["reviewed blank.jpg"]["id"], {"shot_size": "", "shot_type": []})
+        self.catalog.set_shot_lifecycle({"action": "archive", "ids": [blank["id"]]})
+        sidecar = folder / "arrivals.zip.metadata.json"
+        sidecar.write_text(json.dumps({
+            hashlib.sha256(data).hexdigest(): {
+                "source_url": f"https://shotdeck.com/shots?shotId=AbCd123{index}",
+                "shot_size": "Close-up", "shot_type": ["Two-shot"],
+            } for index, data in enumerate((JPEG, PATTERN_JPEG, unlabeled))
+        }), encoding="utf-8")
+
+        reopened = Catalog(self.root)
+        result = reopened.sync()["shotdeck_inbox"]
+        self.assertEqual((result["imported"], result["enriched"], result["retrying"]), (0, 3, 0))
+        for index, before, data in ((0, reviewed, JPEG), (1, blank, PATTERN_JPEG)):
+            after = reopened.get(before["id"])
+            self.assertEqual(after["shotdeck_id"], f"AbCd123{index}")
+            for key in ("title", "film", "description", "shot_size", "shot_type", "metadata_edited_at",
+                        "added_at", "original_filename", "original_sha256", "license"):
+                self.assertEqual(after[key], before[key])
+            self.assertEqual(reopened.media_path(after["id"]).read_bytes(), data)
+        self.assertEqual(reopened.get(blank["id"])["lifecycle_state"], "archived")
+        waiting = reopened.get(originals["waiting.jpg"]["id"])
+        self.assertEqual((waiting["shot_size"], waiting["shot_type"]), ("Close-up", ["Two-shot"]))
+        self.assertEqual(waiting["added_at"], originals["waiting.jpg"]["added_at"])
+        gallery = reopened.search({"collection": "shotdeck", "shot_size": "Close-up"})
+        self.assertEqual([shot["id"] for shot in gallery["shots"]], [waiting["id"]])
+        self.assertEqual(reopened.sync(), {"status": "complete", "imported": 0, "sources": []})
+        sidecar.write_text(sidecar.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        self.assertEqual(reopened.sync()["shotdeck_inbox"]["enriched"], 0)
+        self.assertEqual(reopened.get(waiting["id"]), waiting)
+
+    def test_bad_inbox_metadata_rolls_back_and_repair_or_removal_retries_immediately(self):
+        folder = self.root / "shotdeck-inbox"
+        archive = folder / "new.zip"
+        archive.write_bytes(deck(("first.jpg", JPEG), ("second.jpg", PATTERN_JPEG)).getvalue())
+        sidecar = folder / "new.zip.metadata.json"
+        digest = hashlib.sha256(JPEG).hexdigest()
+        entry = {"source_url": "https://shotdeck.com/shots?shotId=AbCd1234", "shot_size": "Close-up"}
+        problems = (
+            ("valid UTF-8 JSON", "{"),
+            ("duplicate key", f'{{"{digest}":{json.dumps(entry)},"{digest}":{json.dumps(entry)}}}'),
+            ("duplicate JPEG SHA-256", json.dumps({digest: entry, digest.upper(): entry})),
+            ("do not match", json.dumps({digest: entry, "0"*64: entry})),
+            ("accept only", json.dumps({digest: dict(entry, license="Public domain")})),
+            ("recognized framing label", json.dumps({digest: dict(entry, shot_size="Maybe quite wide")})),
+            ("text labels", json.dumps({digest: dict(entry, shot_type="Establishing shot")})),
+            ("exact ShotDeck shot URL", json.dumps({digest: dict(entry, source_url="https://shotdeck.com/")})),
+            ("exact ShotDeck shot URL", json.dumps({digest: dict(entry, shotdeck_id="Wrong123")})),
+        )
+        for expected, invalid in problems:
+            with self.subTest(expected=expected):
+                sidecar.write_text(invalid, encoding="utf-8")
+                result = self.catalog.sync()
+                self.assertEqual(result["status"], "partial")
+                self.assertIn(expected, result["shotdeck_inbox"]["last_error"])
+                self.assertEqual(self.catalog.shotdeck_count(), 0)
+                self.assertEqual(list(self.catalog.media_dir.iterdir()), [])
+                self.assertEqual(self.catalog.sync()["shotdeck_inbox"]["attempted"], 0)
+        sidecar.write_text(json.dumps({digest: entry}), encoding="utf-8")
+        self.assertEqual(self.catalog.sync()["shotdeck_inbox"]["imported"], 2)
+        sidecar.unlink()
+        retry = self.catalog.sync()["shotdeck_inbox"]
+        self.assertEqual((retry["imported"], retry["enriched"], retry["retrying"]), (0, 0, 0))
+        linked = self.catalog.get("shot-" + digest[:20])
+        self.assertEqual((linked["source_url"], linked["license"]), (entry["source_url"], REFERENCE_RIGHTS))
+
+    def test_inbox_metadata_conflict_with_another_deck_preserves_the_original_link(self):
+        folder = self.root / "shotdeck-inbox"
+        digest = hashlib.sha256(JPEG).hexdigest()
+        original_url = "https://shotdeck.com/shots?shotId=AbCd1234"
+        (folder / "first.zip").write_bytes(deck(("first.jpg", JPEG)).getvalue())
+        (folder / "first.zip.metadata.json").write_text(json.dumps({digest: {"source_url": original_url}}), encoding="utf-8")
+        self.assertEqual(self.catalog.sync()["imported"], 1)
+        first = self.catalog.get("shot-" + digest[:20])
+
+        (folder / "second.zip").write_bytes(deck(("new.jpg", PATTERN_JPEG), ("same.jpg", JPEG)).getvalue())
+        bad = folder / "second.zip.metadata.json"
+        bad.write_text(json.dumps({digest: {
+            "source_url": "https://shotdeck.com/shots?shotId=Wrong123", "shot_size": "Wide shot",
+        }}), encoding="utf-8")
+        failed = self.catalog.sync()
+        self.assertEqual(failed["status"], "partial")
+        self.assertIn("different ShotDeck source", failed["shotdeck_inbox"]["last_error"])
+        self.assertEqual(self.catalog.shotdeck_count(), 1)
+        self.assertEqual(self.catalog.get(first["id"]), first)
+        self.assertEqual(len(list(self.catalog.media_dir.iterdir())), 1)
+        bad.unlink()
+        self.assertEqual(self.catalog.sync()["imported"], 1)
+        self.assertEqual(self.catalog.get(first["id"]), first)
+
+    def test_inbox_rolls_back_if_sidecar_changes_before_commit(self):
+        import os
+        from unittest.mock import patch
+
+        folder = self.root / "shotdeck-inbox"
+        (folder / "deck.zip").write_bytes(deck(("frame.jpg", JPEG)).getvalue())
+        self.assertEqual(self.catalog.sync()["imported"], 1)
+        digest = hashlib.sha256(JPEG).hexdigest()
+        sid = "shot-" + digest[:20]
+        source = "https://shotdeck.com/shots?shotId=AbCd1234"
+        sidecar = folder / "deck.zip.metadata.json"
+        sidecar.write_text(json.dumps({digest: {"source_url": source}}), encoding="utf-8")
+        real_enrich = self.catalog._enrich_inbox_shot
+
+        def change_during_enrichment(*args, **kwargs):
+            result = real_enrich(*args, **kwargs)
+            info = sidecar.stat()
+            os.utime(sidecar, ns=(info.st_atime_ns, info.st_mtime_ns + 3_000_000_000))
+            return result
+
+        with patch.object(self.catalog, "_enrich_inbox_shot", side_effect=change_during_enrichment):
+            failed = self.catalog.sync()["shotdeck_inbox"]
+        self.assertEqual((failed["retrying"], failed["enriched"]), (1, 0))
+        self.assertIn("metadata sidecar", failed["last_error"])
+        self.assertEqual(self.catalog.get(sid)["source_url"], SOURCE_HOME)
+        self.assertEqual(self.catalog.sync()["shotdeck_inbox"]["enriched"], 1)
+        self.assertEqual(self.catalog.get(sid)["source_url"], source)
 
     def test_inbox_work_is_bounded_and_removed_files_do_not_accumulate_history(self):
         from director.shotdeck import INBOX_BATCH, refresh_inbox

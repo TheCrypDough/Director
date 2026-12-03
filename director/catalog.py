@@ -405,6 +405,27 @@ class Catalog:
                 yield db, files
             files.pop_all()
 
+    def _enrich_shotdeck(self, db, shot, source, labels=None):
+        if (shot.get("source_url") not in (None, "", SOURCE_HOME, source["source_url"])
+                or shot.get("shotdeck_id") not in (None, "", source["shotdeck_id"])):
+            raise ValueError("This JPEG already has a different ShotDeck source.")
+        updates = {key: value for key, value in source.items() if shot.get(key) != value}
+        if updates:
+            provenance = shot.get("original_provenance")
+            if not isinstance(provenance, dict):
+                provenance = {key: shot.get(key, "") for key in RIGHTS_FIELDS}
+            updates["original_provenance"] = dict(provenance, source_url=source["source_url"])
+        if labels and not shot.get("metadata_edited_at"):
+            updates.update({key: value for key, value in labels.items() if not shot.get(key)})
+        if updates:
+            shot.update(updates)
+            db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
+        return bool(updates)
+
+    def _enrich_inbox_shot(self, db, sid, metadata, labels):
+        raw, digest = db.execute("SELECT payload,digest FROM shots WHERE id=?", (sid,)).fetchone()
+        return self._enrich_shotdeck(db, json.loads(raw), exact_source(metadata, digest), labels)
+
     def _store(self, payload, data, source=None, *, shotdeck=False, user_import=False, transaction=None, rollback=None):
         if not isinstance(payload, dict):
             raise ValueError("A shot must be a JSON object.")
@@ -489,13 +510,7 @@ class Catalog:
                     db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
                     return visible_shot(shot), True
                 if shotdeck_source:
-                    if (shot.get("source_url") not in (None, "", SOURCE_HOME, shotdeck_source["source_url"])
-                            or shot.get("shotdeck_id") not in (None, "", shotdeck_source["shotdeck_id"])):
-                        raise ValueError("This JPEG already has a different ShotDeck source.")
-                    if any(shot.get(key) != value for key, value in shotdeck_source.items()):
-                        shot.update(shotdeck_source)
-                        shot["original_provenance"] = {key: shot[key] for key in RIGHTS_FIELDS}
-                        db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
+                    self._enrich_shotdeck(db, shot, shotdeck_source)
                 if (original and existing[1] == digest and shot.get("provenance_kind") == "personal_import"
                         and not is_private_shotdeck_reference(shot)):
                     shot["prior_provenance"] = dict(shot.get("original_provenance", {}), provenance_kind="personal_import")

@@ -109,6 +109,13 @@ class ExportInboxFlowTests(unittest.TestCase):
             self.assertEqual(archive.read_bytes(), completed)
             self.assertEqual(another.read_bytes(), repeated)
 
+            source = "https://shotdeck.com/shots?shotId=AbCd1234"
+            sidecar = inbox / (archive.name + ".metadata.json")
+            sidecar.write_text(json.dumps({shot["original_sha256"]: {"source_url": source, "shot_size": "Close-up"}}),
+                               encoding="utf-8")
+            enriched = self.refresh_closed_workspace(workspace)["shotdeck_inbox"]
+            self.assertEqual((enriched["imported"], enriched["enriched"]), (0, 1))
+
             with running_workspace(workspace) as origin:
                 result = request_json(origin, gallery + "&shot_size=Wide+shot")
                 self.assertEqual((result["total"], result["library_total"]), (1, 1))
@@ -118,6 +125,7 @@ class ExportInboxFlowTests(unittest.TestCase):
                 self.assertEqual(retained["film"], edited["film"])
                 self.assertEqual(retained["shot_size"], edited["shot_size"])
                 self.assertEqual(retained["original_filename"], shot["original_filename"])
+                self.assertEqual((retained["source_url"], retained["shotdeck_id"]), (source, "AbCd1234"))
                 with fetch(origin, retained["image_url"]) as image:
                     self.assertEqual(image.read(), JPEG)
 
