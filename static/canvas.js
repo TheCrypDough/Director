@@ -121,10 +121,7 @@ function droppable(node, ctx, coordinates) {
       return;
     }
     const id = e.dataTransfer.getData(shotDrag);
-    if (id) {
-      await ctx.pin([id], coordinates?.(e));
-      if (ctx.state.page === "canvas") await ctx.route();
-    }
+    if (id) await ctx.pin([id], coordinates?.(e));
   });
 }
 function miniFrames(frames) {

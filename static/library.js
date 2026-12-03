@@ -282,6 +282,11 @@ function mountInspectionReferences(el, shot, ctx, collection, inspect) {
   }
 }
 
+function bindClipPinDrag(button, clipId) {
+  button.title = "Drag to Canvas or click to pin";
+  dragShot(button, clipId);
+}
+
 async function mountMatchedClips(shelf, shot, ctx, showStill, showClip) {
   try {
     const {clips} = await ctx.api(`/api/desk/matched-clips?id=${encodeURIComponent(shot.id)}`);
@@ -297,6 +302,7 @@ async function mountMatchedClips(shelf, shot, ctx, showStill, showClip) {
     </div><p role="status" data-clip-message hidden></p>`;
     shelf.hidden = false;
     const choose = $("select", shelf);
+    const pin = $("[data-pin-clip]", shelf);
     const toggle = $("[data-show-clip]", shelf);
     const message = $("[data-clip-message]", shelf);
     const selected = () => clips[Number(choose?.value ?? 0)];
@@ -317,8 +323,12 @@ async function mountMatchedClips(shelf, shot, ctx, showStill, showClip) {
       });
     }
     toggle.onclick = () => showing ? showOriginal() : showSelected();
-    if (choose) choose.onchange = () => { if (showing) showSelected(); };
-    $("[data-pin-clip]", shelf).onclick = guard(async () => {
+    bindClipPinDrag(pin, selected().id);
+    if (choose) choose.onchange = () => {
+      bindClipPinDrag(pin, selected().id);
+      if (showing) showSelected();
+    };
+    pin.onclick = guard(async () => {
       await ctx.pin([selected().id]);
       if (shelf.isConnected) closeModal();
       ctx.openCanvas();
@@ -406,7 +416,9 @@ function renderShotDetail(shot, ctx, box) {
       $("#shot-archive-link")?.focus();
     });
   }
-  $("[data-add]", box).onclick = guard(async () => {
+  const pin = $("[data-add]", box);
+  if (clip) bindClipPinDrag(pin, shot.id);
+  pin.onclick = guard(async () => {
     await ctx.pin([shot.id]);
     closeModal();
     ctx.openCanvas();
