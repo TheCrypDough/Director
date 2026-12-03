@@ -223,10 +223,12 @@ class HiggsfieldOAuthTests(unittest.TestCase):
             self.assertEqual(self.form(index)["refresh_token"], "fixture-r")
 
     def test_disconnect_releases_fixed_port_for_a_new_account(self):
-        pending = self.begin()
-        self.oauth.disconnect()
         fields = self.begin()
-        self.assertNotEqual(fields["state"], pending["state"])
+        for _ in range(4):
+            previous_state = fields["state"]
+            self.oauth.disconnect()
+            fields = self.begin()
+            self.assertNotEqual(fields["state"], previous_state)
         self.exchange.responses.append(token())
         self.assertEqual(self.callback(self.callback_query(fields)), 200)
         current_epoch, _ = self.oauth.connection()

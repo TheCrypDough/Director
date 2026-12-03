@@ -172,8 +172,13 @@ class _CallbackServer(HTTPServer):
 
     def stop(self):
         self.stopped.set()
-        # Close the listening socket, keeping an accepted callback free to reply.
+        # Wake a selector holding the listening socket so it releases the port.
+        # An accepted callback uses a separate socket and can still reply.
         # A lifecycle caller can hold the OAuth lock, so never join here.
+        try:
+            self.socket.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.server_close()
 
     def run(self):
