@@ -1008,6 +1008,24 @@ dialog.wide {
 .inspection-media .inspection-still-unavailable {
   min-height: clamp(120px, 26vw, 240px);
 }
+.shot-organization summary {
+  width: fit-content;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.shot-organization[open] .row { padding-block-end: 6px; }
+.shot-recovery-tools { margin-block-end: 14px; }
+.shot-recovery-tools p { margin: 0; }
+.recovery-shot {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 6px;
+  min-width: 0;
+}
+.recovery-shot .film-tile { width: 100%; }
+.recovery-shot .film-tile strong { overflow-wrap: anywhere; }
+.recovery-shot .film-tile .recovery-framing { color: var(--ink); }
 .detail-view:has([data-inspection-ref][aria-expanded="true"]) .inspection-media :is(.detail-image, video) {
   max-height: 40vh;
 }

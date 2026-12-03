@@ -47,6 +47,9 @@ def _install_change_tracking(db):
         ("insert", "retired_catalog_shots", "SELECT NEW.id AS id"),
         ("update", "retired_catalog_shots", "SELECT OLD.id AS id UNION SELECT NEW.id"),
         ("delete", "retired_catalog_shots", "SELECT OLD.id AS id"),
+        ("insert", "shot_lifecycle", "SELECT NEW.id AS id"),
+        ("update", "shot_lifecycle", "SELECT OLD.id AS id UNION SELECT NEW.id"),
+        ("delete", "shot_lifecycle", "SELECT OLD.id AS id"),
     )
     for operation, table, condition in operations:
         db.execute(f"""CREATE TRIGGER IF NOT EXISTS browse_{table}_{operation}

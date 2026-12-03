@@ -7,6 +7,7 @@ import { installCanvasDock } from "./canvas-dock.js";
 import { mountDiscover } from "./discover.js";
 import { mountKnowledge } from "./knowledge.js";
 import { mountProduction } from "./studio.js";
+import { mountShotRecovery } from "./shot-lifecycle.js";
 
 const pages = {
   library: "Shot library",
@@ -17,6 +18,7 @@ const pages = {
   film: "Production",
   book: "Field guide",
   feeds: "Shot sources",
+  "shot-archive": "Shot archive and trash",
 };
 let defaultLibraryCollection = "shotdeck";
 const referenceCollections = new Set(["shotdeck", "all", originalsCollection]);
@@ -173,7 +175,8 @@ function nav() {
     `<div class="rail-top"><button data-left="projects" aria-expanded="${state.left === "projects"}">${icon("titles")}<span>Projects</span></button><button data-left="chat" aria-expanded="${state.left === "chat"}">${icon("chat")}<span>AI chat</span></button></div><div class="rail-pages">${Object.entries(
       pages,
     )
-      .map(
+    .filter(([key]) => key !== "shot-archive")
+    .map(
         ([key, label]) =>
           `<a href="#${key}" ${state.page === key ? 'aria-current="page"' : ""}>${icon(key === "favorites" ? "star" : key)}<span>${h(label)}</span></a>`,
       )
@@ -243,6 +246,8 @@ async function route() {
     cleanupPage = null;
   }
   const revision = ++state.version;
+  const previousPage = state.page;
+  state.selected.clear();
   const [target, query] = location.hash.slice(1).split("?", 2);
   state.page = Object.hasOwn(pages, target) ? target : "library";
   const params = new URLSearchParams(query);
@@ -259,8 +264,10 @@ async function route() {
   const mount = document.createElement("section");
   root.append(mount);
   try {
-    if (["library", "titles", "favorites"].includes(state.page))
+    if (["library", "titles", "favorites"].includes(state.page)) {
       await mountLibrary(mount, ctx);
+      if (revision === state.version && previousPage === "shot-archive") $("#shot-archive-link", mount)?.focus();
+    }
     if (state.page === "discover") await mountDiscover(mount, ctx);
     if (state.page === "canvas") await mountCanvas(mount, ctx);
     if (state.page === "film") {
@@ -269,6 +276,7 @@ async function route() {
     }
     if (state.page === "book") await mountKnowledge(mount, api, shot => inspectShot(shot, ctx));
     if (state.page === "feeds") await mountSources(mount, ctx);
+    if (state.page === "shot-archive") await mountShotRecovery(mount, ctx, inspectShot);
   } catch (error) {
     if (revision === state.version)
       mount.innerHTML = `<h1>${h(pages[state.page])}</h1><p role="alert">${h(error.message)}</p><button id="retry">Try again</button>`;

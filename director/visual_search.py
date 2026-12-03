@@ -295,6 +295,6 @@ class VisualSearch:
         shots = []
         for _, sid, scores in heapq.nsmallest(limit, candidates()):
             shot = self.catalog.get(sid)
-            if shot:
+            if shot and not shot.get("lifecycle_state"):
                 shots.append(dict(shot, similarity=scores))
         return {"shots": shots, "total": total, "skipped": skipped}

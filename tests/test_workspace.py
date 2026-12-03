@@ -41,6 +41,83 @@ class WorkspaceHTTP(unittest.TestCase):
         with urllib.request.urlopen(request, timeout=20) as result:
             return json.load(result)
 
+    def test_shot_lifecycle_keeps_pins_pixels_and_attribution_and_filters_active_views(self):
+        endpoint = "/api/shot-lifecycle"
+        payload = dict(image_base64=base64.b64encode(JPEG).decode(), title="Rare lantern",
+                       film="Night Passage", provenance_kind="shotdeck_reference", shot_size="Wide shot",
+                       lifecycle_state="trashed")
+        reference = self.fetch("/api/shots", payload)
+        original = self.fetch("/api/shots", dict(image_base64=base64.b64encode(PATTERN_JPEG).decode(),
+                                               title="Morning view", film="Original frames",
+                                               provenance_kind="director_original"))
+        sid, other = reference["id"], original["id"]
+        board = self.fetch("/api/studio/boards", {"title": "Existing board", "frames": [{"shot_id": sid}]})["board"]
+        self.assertEqual(self.fetch("/api/shots?q=lantern")["total"], 1)
+        self.assertEqual(self.fetch("/api/shotdeck/status")["total"], 1)
+
+        raw = urllib.request.Request(self.server.origin + endpoint, data=json.dumps(
+            {"ids": [sid], "action": "archive"}).encode(), headers={"Content-Type": "application/json"})
+        with self.assertRaises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(raw, timeout=20)
+        self.assertEqual(denied.exception.code, 403)
+        with self.assertRaises(urllib.error.HTTPError) as missing:
+            self.fetch(endpoint, {"ids": [sid, "missing"], "action": "archive"})
+        self.assertEqual(missing.exception.code, 404)
+        self.assertEqual(self.fetch("/api/shots?q=lantern")["total"], 1)
+        with self.assertRaises(urllib.error.HTTPError) as malformed:
+            self.fetch(endpoint, {"ids": [sid, {}], "action": "trash"})
+        self.assertEqual(malformed.exception.code, 400)
+
+        result = self.fetch(endpoint, {"ids": [sid, other, sid], "action": "archive"})
+        self.assertEqual(result, {"ids": [sid, other], "state": "archived", "changed": 2})
+        query = endpoint + "?state=archived&page_size=1"
+        first, second = self.fetch(query), self.fetch(query + "&page=2")
+        self.assertEqual((first["total"], first["pages"], second["page"]), (2, 2, 2))
+        self.assertEqual({first["shots"][0]["id"], second["shots"][0]["id"]}, {sid, other})
+        self.assertEqual(first["shots"][0]["lifecycle_state"], "archived")
+        self.assertTrue(first["shots"][0]["lifecycle_at"])
+        self.assertEqual(first["counts"], {"archived": 2, "trashed": 0})
+        self.assertEqual(self.fetch(query + "&page=1000")["shots"], [])
+        self.assertEqual(self.fetch("/api/shots?q=lantern")["total"], 0)
+        self.assertEqual(self.fetch("/api/shots?film=Night+Passage")["total"], 0)
+        self.assertEqual(self.fetch("/api/shots?ids=" + sid)["total"], 0)
+        self.assertEqual(self.fetch("/api/library-size")["count"], 0)
+        self.assertEqual(self.fetch("/api/titles")["titles"], [])
+        self.assertEqual(self.fetch("/api/title-details?film=Night+Passage")["editions"], [])
+        self.assertEqual(self.fetch("/api/shotdeck/status")["total"], 0)
+        self.assertEqual(self.fetch("/api/shotdeck/feed")["shots"], [])
+
+        duplicate = self.fetch("/api/shots", payload)
+        self.assertEqual(duplicate["id"], sid)
+        edited = self.fetch("/api/shots/" + sid, {"description": "An edited lamp", "lifecycle_state": "active",
+                                                  "lifecycle_at": "fake"}, "PUT")
+        self.assertEqual(edited["lifecycle_state"], "archived")
+        self.assertNotEqual(edited["lifecycle_at"], "fake")
+        self.assertEqual(self.fetch("/api/shots?q=lamp")["total"], 0)
+        unchanged = self.fetch(endpoint, {"ids": [sid], "action": "archive"})
+        self.assertEqual(unchanged["changed"], 0)
+        self.fetch(endpoint, {"ids": [sid], "action": "trash"})
+        trash = self.fetch(endpoint + "?state=trashed")
+        self.assertEqual(trash["counts"], {"archived": 1, "trashed": 1})
+        self.assertEqual(trash["shots"][0]["original_provenance"], reference["original_provenance"])
+        inspected = self.fetch("/api/shots/" + sid)
+        self.assertEqual(inspected["id"], sid)
+        self.assertEqual(inspected["lifecycle_state"], "trashed")
+        self.assertEqual(inspected["lifecycle_at"], trash["shots"][0]["lifecycle_at"])
+        self.assertEqual(self.fetch("/api/studio/boards/" + board["id"])["board"]["frames"], board["frames"])
+        with urllib.request.urlopen(self.server.origin + "/media/" + sid, timeout=20) as stream:
+            self.assertEqual(stream.read(), JPEG)
+
+        resumed = self.fetch(endpoint, {"ids": [sid], "action": "restore"})
+        self.assertEqual(resumed["state"], "active")
+        self.assertNotIn("lifecycle_state", self.fetch("/api/shots/" + sid))
+        self.assertEqual(self.fetch("/api/shots?q=lamp")["shots"][0]["id"], sid)
+        self.assertEqual(self.fetch("/api/shotdeck/feed")["shots"][0]["id"], sid)
+        self.assertEqual(self.fetch("/api/shotdeck/status")["total"], 1)
+        self.assertEqual(self.fetch("/api/titles")["titles"][0]["title"], "Night Passage")
+        self.assertEqual(self.fetch("/api/title-details?film=Night+Passage")["editions"][0]["cover"], "/media/" + sid)
+        self.assertEqual(self.fetch(endpoint + "?state=trashed")["total"], 0)
+
     def test_title_details_are_persistent_and_scoped_to_the_catalog_edition(self):
         fixtures = (
             ("a" * 20, "Straße", "1997", "Movie", "shotdeck_reference"),

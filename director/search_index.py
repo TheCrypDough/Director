@@ -23,9 +23,13 @@ def document(tokens):
 
 def initialize(db, project):
     if not db.execute("SELECT 1 FROM pragma_module_list WHERE name='fts5'").fetchone():
+        # A different runtime can still record writes for an existing FTS index.
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='text_search_changes'").fetchone():
+            _install_changes(db)
         return False
     db.execute("CREATE TABLE IF NOT EXISTS text_search_version (version TEXT PRIMARY KEY) WITHOUT ROWID")
     if current(db):
+        _install_changes(db)
         return True
     db.execute("""CREATE VIRTUAL TABLE IF NOT EXISTS text_search_words USING
         fts5(tokens, content='', detail=none, columnsize=0)""")
@@ -51,6 +55,9 @@ def _install_changes(db):
         ("insert", "retired_catalog_shots", "SELECT NEW.id AS id"),
         ("update", "retired_catalog_shots", "SELECT OLD.id AS id UNION SELECT NEW.id"),
         ("delete", "retired_catalog_shots", "SELECT OLD.id AS id"),
+        ("insert", "shot_lifecycle", "SELECT NEW.id AS id"),
+        ("update", "shot_lifecycle", "SELECT OLD.id AS id UNION SELECT NEW.id"),
+        ("delete", "shot_lifecycle", "SELECT OLD.id AS id"),
     )
     for operation, table, affected in operations:
         db.execute(f"""CREATE TRIGGER IF NOT EXISTS text_search_{table}_{operation}

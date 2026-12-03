@@ -177,6 +177,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"token": server.token, "version": __version__})
         if path == "/api/shots" and method == "GET":
             return self.reply(server.catalog.search(params))
+        if path == "/api/shot-lifecycle" and method == "GET":
+            return self.reply(server.catalog.shot_lifecycle_page(params))
+        if path == "/api/shot-lifecycle" and method == "POST":
+            return self.reply(server.catalog.set_shot_lifecycle(params))
         if path == "/api/visual-search" and method == "POST":
             return self.reply(server.visual_search.search(params))
         if path == "/api/shot-palette" and method == "POST":

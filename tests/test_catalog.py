@@ -178,6 +178,58 @@ class CatalogTests(unittest.TestCase):
             folded = db.execute("SELECT folded FROM browse_terms WHERE field='film' AND value='Straße'").fetchone()[0]
         self.assertEqual(folded, "strasse")
 
+    def test_shot_lifecycle_upgrades_existing_indexes_and_tracks_an_external_writer(self):
+        active = self.catalog._store(dict(title="Clockwork lamp", film="Old title"), self.image)[0]["id"]
+        retired = self.catalog._store(dict(title="Retired frame"), self.image + b"legacy")[0]["id"]
+        with self.catalog._db() as db:
+            db.execute("UPDATE shots SET media='seed:legacy.jpg', payload=json_remove(payload, '$.provenance_kind') WHERE id=?",
+                       (retired,))
+            db.execute("INSERT INTO retired_catalog_shots VALUES (?)", (retired,))
+            db.execute("UPDATE shots SET payload=json_set(payload, '$.lifecycle_state', 'trashed') WHERE id=?", (active,))
+
+        # Keep complete pre-feature browse/text indexes, but reproduce their original active view.
+        with closing(sqlite3.connect(self.catalog.db_path)) as db, db:
+            for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='shot_lifecycle'").fetchall():
+                db.execute(f'DROP TRIGGER "{name}"')
+            db.execute("DROP VIEW active_catalog_shots")
+            db.execute("DROP TABLE IF EXISTS shot_lifecycle")
+            db.execute("""CREATE VIEW active_catalog_shots AS SELECT rowid AS library_order, * FROM shots
+                WHERE id NOT IN (SELECT id FROM retired_catalog_shots)""")
+        catalog = Catalog(Path(self.tmp.name))
+        self.assertEqual(catalog.count(), 1)
+        self.assertNotIn("lifecycle_state", catalog.get(active))
+        self.assertEqual(catalog.search({"q": "clockwork"})["total"], 1)
+
+        def external(action):
+            subprocess.run([sys.executable, "-B", "-c", """
+import sqlite3
+import sys
+from contextlib import closing
+from director import browse_index
+from director.catalog import browse_projection
+
+path, sid, action = sys.argv[1:]
+with closing(sqlite3.connect(path)) as db, db:
+    if action == "archive":
+        db.execute("INSERT INTO shot_lifecycle VALUES (?, 'archived', '2026-12-03T00:00:00+00:00')", (sid,))
+        db.execute("UPDATE shots SET payload=json_set(payload, '$.title', 'Clocktower lamp') WHERE id=?", (sid,))
+    else:
+        db.execute("DELETE FROM shot_lifecycle WHERE id=?", (sid,))
+    browse_index.flush(db, browse_projection)
+""", str(catalog.db_path), active, action], check=True, capture_output=True, timeout=10)
+
+        external("archive")
+        self.assertEqual(catalog.count(), 0)
+        self.assertEqual(catalog.search({"q": "clockwork"})["total"], 0)
+        self.assertEqual(catalog.get(active)["title"], "Clocktower lamp")
+        self.assertEqual(Catalog(Path(self.tmp.name)).shot_lifecycle_page({"state": "archived"})["total"], 1)
+        external("restore")
+        self.assertEqual(catalog.search({"q": "clocktower"})["shots"][0]["id"], active)
+        self.assertEqual(catalog.search({"q": "clockwork"})["total"], 0)
+        self.assertEqual(catalog.count(), 1)
+        self.assertEqual(catalog.set_shot_lifecycle({"action": "restore", "ids": [retired]})["changed"], 0)
+        self.assertEqual(catalog.count(), 1)
+
     def test_browse_projection_migrates_and_tracks_edits_and_retirement_across_connections(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

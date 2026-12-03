@@ -21,7 +21,7 @@ import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from . import browse_index, search_index
+from . import browse_index, search_index, shot_lifecycle
 from .reference_privacy import PRIVATE_SHOTDECK_FIELD, is_private_shotdeck_reference, retained_shotdeck_source
 from .search import CatalogQuery, annotation_words
 from .shotdeck import INBOX_NAME, RIGHTS_FIELDS, SOURCE_HOME, check_jpeg, exact_source, inbox_status, reference_metadata, refresh_inbox
@@ -104,6 +104,8 @@ def media_type_metadata(value, *, strict=False):
 
 
 def visible_shot(shot):
+    shot.pop("lifecycle_state", None)
+    shot.pop("lifecycle_at", None)
     shot.setdefault("shot_type", [])
     shot["media_type"] = media_type_metadata(shot.get("media_type"))
     if shot.get("provenance_kind") == "shotdeck_reference":
@@ -298,6 +300,8 @@ class Catalog:
                     failures INTEGER NOT NULL, retry_at REAL NOT NULL, error TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS shotdeck_inbox_status (id INTEGER PRIMARY KEY, error TEXT NOT NULL);
             """)
+            db.execute("BEGIN IMMEDIATE")
+            shot_lifecycle.initialize(db)
             try:
                 (self.data_dir / INBOX_NAME).mkdir(exist_ok=True)
             except OSError as error:
@@ -558,8 +562,10 @@ class Catalog:
 
     def get(self, sid):
         with self._db() as db:
-            row = db.execute("SELECT payload FROM shots WHERE id=?", (sid,)).fetchone()
-        return visible_shot(json.loads(row[0])) if row else None
+            row = db.execute("""SELECT shots.payload, lifecycle.state, lifecycle.changed_at
+                FROM shots LEFT JOIN shot_lifecycle AS lifecycle USING (id)
+                WHERE shots.id=?""", (sid,)).fetchone()
+        return shot_lifecycle.with_state(visible_shot(json.loads(row[0])), row[1], row[2]) if row else None
 
     def count(self, collection=None):
         provenance = self._collection_provenance(collection)
@@ -569,7 +575,18 @@ class Catalog:
 
     def shotdeck_count(self):
         with self._db() as db:
-            return db.execute("SELECT count(*) FROM shots WHERE json_extract(payload, '$.provenance_kind') = 'shotdeck_reference'").fetchone()[0]
+            return db.execute("""SELECT count(*) FROM active_catalog_shots
+                WHERE json_extract(payload, '$.provenance_kind') = 'shotdeck_reference'""").fetchone()[0]
+
+    def set_shot_lifecycle(self, params):
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return shot_lifecycle.transition(db, params, now())
+
+    def shot_lifecycle_page(self, params):
+        with self._db() as db:
+            db.execute("BEGIN")
+            return shot_lifecycle.page(db, params, visible_shot)
 
     def update_shot(self, sid, payload):
         """Edit local descriptive metadata without rewriting provider provenance/media."""
@@ -578,7 +595,9 @@ class Catalog:
         rights_fields = RIGHTS_FIELDS
         with self._lock, self._db() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT payload,origin FROM shots WHERE id=?", (sid,)).fetchone()
+            row = db.execute("""SELECT shots.payload, shots.origin, lifecycle.state, lifecycle.changed_at
+                FROM shots LEFT JOIN shot_lifecycle AS lifecycle USING (id)
+                WHERE shots.id=?""", (sid,)).fetchone()
             if row is None:
                 raise KeyError("Shot not found.")
             shot = json.loads(row[0])
@@ -616,7 +635,7 @@ class Catalog:
             shot["metadata_edited_at"] = now()
             db.execute("DELETE FROM retired_catalog_shots WHERE id=?", (sid,))
             db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), sid))
-            return visible_shot(shot)
+            return shot_lifecycle.with_state(visible_shot(shot), row[2], row[3])
 
     def media_path(self, sid):
         with self._db() as db:

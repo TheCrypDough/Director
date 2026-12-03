@@ -33,6 +33,8 @@ Try a craft description such as “two people talking” or “from above outsid
 
 In **Titles → Details**, choose a release to read or edit its synopsis and watch links. You can open the shots for that release directly from the details. The synopsis and links are saved in the local workspace.
 
+Use **Organize shot** in the inspector or **Organize selected** in the library to move references to Archive or Trash. **Archive & Trash** lists references you can restore. Existing projects can still open a pinned reference while it is archived or in Trash.
+
 Use **Projects → New folder** to organize projects and sub-decks. From a still or a selection, **Add to project** can add those references to several decks in one action or create a new deck. Search by title or folder path inside the picker. The same canvas remains active after adding to other projects. Canvas contact sheets support portrait or landscape layouts, one to four columns, optional notes, and PDF through browser printing.
 
 ## What updates
