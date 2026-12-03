@@ -1,20 +1,23 @@
 """Personal bookmarks, saved searches, and user-supplied reference clips."""
 import base64
 import hashlib
-import os
 import re
 import shutil
 import sqlite3
 import subprocess
 import tempfile
 import uuid
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 
-from .catalog import FIELDS, LIST_FIELDS, SOURCE_TIMECODE_FIELDS
+from .catalog import FIELDS, LIST_FIELDS, MAX_IMAGE, SOURCE_TIMECODE_FIELDS, store_media
 from .reference_privacy import (PRIVATE_SHOTDECK_FIELD, exact_motion_source_id,
                                 is_private_shotdeck_reference, retained_shotdeck_source)
 from .shotdeck import RIGHTS_FIELDS
+
+
+MAX_CLIP_BYTES = 32 * 1024 * 1024
+POSTER_IDENTITY_MARKER = b"\xff\xd8\xff\xfe\x00\x42"
 
 
 class Desk:
@@ -23,11 +26,13 @@ class Desk:
         self.dir = Path(data_dir) / "clips"
         self.dir.mkdir(parents=True, exist_ok=True)
         self.db = Path(data_dir) / "desk.sqlite3"
-        with closing(sqlite3.connect(self.db)) as db:
+        with closing(sqlite3.connect(self.db, timeout=20)) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS favorites (shot TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS searches (query TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS clips (shot TEXT PRIMARY KEY, asset TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS clip_identities (shot TEXT PRIMARY KEY, digest TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS clip_identity_digest ON clip_identities(digest);
                 CREATE TABLE IF NOT EXISTS preferences (name TEXT PRIMARY KEY, value TEXT NOT NULL);
             """)
 
@@ -117,39 +122,100 @@ class Desk:
 
     def import_clip(self, payload):
         raw = base64.b64decode(payload.get("video_base64", ""), validate=True)
-        if len(raw) > 32 * 1024 * 1024 or raw[4:8] != b"ftyp":
-            raise ValueError("Choose an MP4 under 32 MiB.")
-        asset = uuid.uuid4().hex + ".mp4"
+        return self.import_clip_bytes(payload, raw)
+
+    def _saved_clip(self, db, digest, size):
+        marker = POSTER_IDENTITY_MARKER + digest.encode("ascii")
+        rows = db.execute("""
+            SELECT c.asset,s.media,s.digest,i.digest
+            FROM desk.clips c JOIN shots s ON s.id=c.shot
+            LEFT JOIN desk.clip_identities i ON i.shot=c.shot
+            WHERE i.digest=? OR i.digest IS NULL
+            ORDER BY i.digest IS NULL,c.rowid
+        """, (digest,))
+        for asset, media, poster_digest, known_digest in rows:
+            path = self.catalog.media_dir / media
+            if Path(media).name != media or path.is_symlink():
+                if known_digest:
+                    raise ValueError("The clip poster must be a regular file in the workspace.")
+                continue
+            try:
+                with path.open("rb") as source:
+                    header = source.read(len(marker))
+                    if header != marker and not known_digest:
+                        continue
+                    poster = header + source.read(MAX_IMAGE + 1 - len(header))
+            except FileNotFoundError:
+                # Without a legacy poster, check only candidate movies of the same size.
+                if not known_digest:
+                    previous = self.file("/clips/" + asset)
+                    if not previous or previous.is_symlink() or not previous.is_file() or previous.stat().st_size != size:
+                        continue
+                    with previous.open("rb") as source:
+                        if hashlib.file_digest(source, "sha256").hexdigest() != digest:
+                            continue
+                poster = None
+            if poster is not None and (len(poster) > MAX_IMAGE or hashlib.sha256(poster).hexdigest() != poster_digest):
+                raise ValueError("The saved clip poster no longer matches its catalog record.")
+            return asset, poster_digest, poster
+        return None
+
+    def _make_poster(self, raw, digest):
         with tempfile.TemporaryDirectory(dir=self.dir) as temp:
             original = Path(temp) / "input.mp4"
             original.write_bytes(raw)
             cover = Path(temp) / "poster.jpg"
             self.ffmpeg(["-f", "mov", "-i", str(original), "-map", "0:v:0", "-frames:v", "1",
                          "-vf", "scale=960:-2", str(cover)])
-            # Two clips can open on exactly the same frame. Preserve the movie's
-            # identity with a standards-compliant JPEG comment before image data.
+            # Embed the movie identity so clips starting on the same frame have distinct posters.
             image = cover.read_bytes()
-            identity = hashlib.sha256(raw).hexdigest().encode("ascii")
-            poster = image[:2] + bytes([255, 254, 0, len(identity) + 2]) + identity + image[2:]
-            retained = FIELDS + LIST_FIELDS + SOURCE_TIMECODE_FIELDS + (
-                "title", "attribution", "license", "description", "source_name", "source_url", "license_url",
-            )
-            metadata = {key: payload[key] for key in retained if key in payload}
-            if is_private_shotdeck_reference(payload):
-                metadata[PRIVATE_SHOTDECK_FIELD] = True
-                history = retained_shotdeck_source(payload)
-                supplied = {key: metadata[key] for key in RIGHTS_FIELDS if key in metadata}
-                if not history or (not exact_motion_source_id(payload)
-                                   and exact_motion_source_id({"original_provenance": supplied})):
-                    history = supplied
-                if history:
-                    metadata["original_provenance"] = history
-            shot = self.catalog.import_shot({**metadata, "image_base64": base64.b64encode(poster).decode()})
-            with closing(sqlite3.connect(self.db)) as db, db:
-                prior = db.execute("SELECT asset FROM clips WHERE shot=?", (shot["id"],)).fetchone()
-                if not prior:
-                    os.replace(original, self.dir / asset)
-                    db.execute("INSERT INTO clips VALUES (?,?)", (shot["id"], asset))
+            if not image.startswith(b"\xff\xd8\xff"):
+                raise ValueError("FFmpeg did not return a JPEG clip poster.")
+            return POSTER_IDENTITY_MARKER + digest.encode("ascii") + image[2:]
+
+    def import_clip_bytes(self, payload, raw, *, check=None):
+        if len(raw) > MAX_CLIP_BYTES or raw[4:8] != b"ftyp":
+            raise ValueError("Choose an MP4 under 32 MiB.")
+        digest = hashlib.sha256(raw).hexdigest()
+        with self.catalog._db() as db:
+            db.execute("ATTACH DATABASE ? AS desk", (str(self.db),))
+            saved = self._saved_clip(db, digest, len(raw))
+        poster = saved[2] if saved and saved[2] is not None else self._make_poster(raw, digest)
+        retained = FIELDS + LIST_FIELDS + SOURCE_TIMECODE_FIELDS + (
+            "title", "attribution", "license", "description", "source_name", "source_url", "license_url",
+        )
+        metadata = {key: payload[key] for key in retained if key in payload}
+        if is_private_shotdeck_reference(payload):
+            metadata[PRIVATE_SHOTDECK_FIELD] = True
+            history = retained_shotdeck_source(payload)
+            supplied = {key: metadata[key] for key in RIGHTS_FIELDS if key in metadata}
+            if not history or (not exact_motion_source_id(payload)
+                               and exact_motion_source_id({"original_provenance": supplied})):
+                history = supplied
+            if history:
+                metadata["original_provenance"] = history
+        with self.catalog._lock, ExitStack() as rollback:
+            with self.catalog._db() as db:
+                # Commit the catalog and playable asset record together, including concurrent imports.
+                db.execute("ATTACH DATABASE ? AS desk", (str(self.db),))
+                db.execute("BEGIN IMMEDIATE")
+                current = self._saved_clip(db, digest, len(raw))
+                asset = uuid.uuid4().hex + ".mp4"
+                if current:
+                    asset, poster_digest, saved_poster = current
+                    poster = saved_poster if saved_poster is not None else poster
+                    if hashlib.sha256(poster).hexdigest() != poster_digest:
+                        raise ValueError("The saved clip poster is missing and could not be reproduced.")
+                target = self.file("/clips/" + asset)
+                if not target or target.suffix != ".mp4" or target.is_symlink():
+                    raise ValueError("The clip asset must be a regular MP4 in the workspace.")
+                if check is not None:
+                    check()
+                store_media(target, raw, rollback)
+                shot, _ = self.catalog._store(metadata, poster, user_import=True, transaction=db, rollback=rollback)
+                db.execute("INSERT OR IGNORE INTO desk.clips VALUES (?,?)", (shot["id"], asset))
+                db.execute("INSERT OR IGNORE INTO desk.clip_identities VALUES (?,?)", (shot["id"], digest))
+            rollback.pop_all()
         return shot
 
     def trim(self, payload):

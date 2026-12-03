@@ -1481,6 +1481,18 @@ function writeDeck(file, images, stem) {
   await page.locator('#close-dialog').click();
   check('natural-language search excludes handheld close-ups, combines with Color, and restores its results through browser history');
 
+  const watchedMotion = path.join(inbox, 'Watched motion.mp4');
+  fs.copyFileSync(toneClip, watchedMotion);
+  fs.writeFileSync(`${watchedMotion}.metadata.json`, JSON.stringify({
+    original_sha256: createHash('sha256').update(fs.readFileSync(toneClip)).digest('hex'),
+    source_url: 'https://shotdeck.com/shots?shotId=FIXCLIP8',
+  }));
+  await page.goto(origin + '/#feeds');
+  await page.getByRole('button', {name: 'Refresh now', exact: true}).click();
+  await page.getByText('1 clip processed', {exact: true}).waitFor();
+  assert((await api('/api/desk/state')).clips[soundShot.id]);
+  check('a hash-bound motion export syncs through Shot sources and preserves the existing clip identity');
+
   const linkedStill = await api('/api/shots', {
     title: 'Synthetic still with matching clip', image_base64: firstPersonal,
     original_sha256: createHash('sha256').update(Buffer.from(firstPersonal, 'base64')).digest('hex'),
