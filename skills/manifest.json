@@ -4,7 +4,7 @@
     "name": "director-scene-beat-blocking",
     "title": "Scene Beat Blocking",
     "topic": "direction",
-    "description": "Use when asked to plan dramatic blocking from a scene beat.",
+    "description": "Use when actor movement, mark placement or a scene's physical turning point is still being designed.",
     "deliverable": "A beat-by-beat blocking plan with character positions, eyelines, camera motivation and continuity constraints."
   },
   {
@@ -20,7 +20,7 @@
     "name": "director-dialogue-coverage",
     "title": "Dialogue Coverage",
     "topic": "cinematography",
-    "description": "Use when asked to plan dialogue coverage that preserves performance and eyelines.",
+    "description": "Use to plan or review dialogue angles, reactions, overlaps and edit handles after the actors' blocking is known.",
     "deliverable": "A coverage list with framing, eyeline, beat covered, reaction needs and matching constraints."
   },
   {
@@ -44,7 +44,7 @@
     "name": "director-motivated-lighting",
     "title": "Motivated Lighting",
     "topic": "lighting",
-    "description": "Use when asked to plan motivated lighting for a cinematic shot.",
+    "description": "Use to justify an in-scene light source, match its direction in a reverse, or plan exposure as a subject moves between light zones.",
     "deliverable": "A lighting plan with source motivation, direction, quality, exposure priority and continuity checks."
   },
   {
@@ -52,7 +52,7 @@
     "name": "director-palette-continuity",
     "title": "Palette Continuity",
     "topic": "lighting",
-    "description": "Use when asked to build and check a sequence color palette.",
+    "description": "Use to plan or review a pre-shoot palette board across sets, costumes, props, and light, or settle an intended color progression before grading.",
     "deliverable": "A palette continuity sheet with locked anchors, intentional changes and frame comparison checks."
   },
   {
@@ -76,7 +76,7 @@
     "name": "director-negative-prompt-review",
     "title": "Negative Prompt Review",
     "topic": "prompts",
-    "description": "Use when asked to target observed generation defects without relying on magic exclusion lists.",
+    "description": "Use to correct repeatable visible defects with a targeted positive-prompt revision and, when supported, a negative-field test.",
     "deliverable": "A defect diagnosis, revised positive prompt, bounded exclusions and comparison criteria."
   },
   {
@@ -92,7 +92,7 @@
     "name": "director-character-continuity",
     "title": "Character Continuity",
     "topic": "continuity",
-    "description": "Use when asked to build a usable character continuity specification.",
+    "description": "Use to create a character continuity card, check a new shot against identity or wardrobe references, or correct visible drift.",
     "deliverable": "A character continuity card, reference requirements and shot-level acceptance checklist."
   },
   {
@@ -100,7 +100,7 @@
     "name": "director-location-continuity",
     "title": "Location Continuity",
     "topic": "continuity",
-    "description": "Use when asked to build a location reference bible for a scene sequence.",
+    "description": "Use to map recurring location geometry, reconcile a wide or reverse angle, or track a planned change to the set across story beats.",
     "deliverable": "A location bible with layout, reference views, locked anchors and allowed variations."
   },
   {
@@ -124,7 +124,7 @@
     "name": "director-production-handoff",
     "title": "Production Handoff",
     "topic": "production",
-    "description": "Use when asked to prepare a production handoff from approved planning decisions.",
+    "description": "Use when a receiving crew needs dependencies, versions and acceptance criteria for approved production work.",
     "deliverable": "A source-linked production handoff with ready inputs, expected outputs, review checks and open dependencies."
   },
   {
@@ -188,7 +188,7 @@
     "name": "director-color-match-review",
     "title": "Color Match Review",
     "topic": "finishing",
-    "description": "Use when asked to plan or review color matching across a sequence.",
+    "description": "Use when graded clips or rendered shots show an exposure, tint, contrast or saturation jump at an edit.",
     "deliverable": "A shot-match checklist with anchor frame, correction priorities and export inspection notes."
   },
   {

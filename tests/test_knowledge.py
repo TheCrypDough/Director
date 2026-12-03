@@ -3,10 +3,10 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from director.chat import Conversations
-from director.knowledge import Knowledge
+from director.knowledge import Knowledge, LEGACY_SKILL_BODIES, PRIVATE_SOURCE_REFERENCES
 
 
 class KnowledgeTests(unittest.TestCase):
@@ -22,6 +22,29 @@ class KnowledgeTests(unittest.TestCase):
         (self.source / 'map.png').write_bytes(b'\x89PNG\r\n\x1a\nexample fixture bytes')
         (self.source / 'opaque.bin').write_bytes(bytes(range(256)))
         self.knowledge = Knowledge(self.base / 'userdata')
+
+    def test_private_topic_upgrade_preserves_refs_and_custom_editions(self):
+        self.knowledge.import_sources([self.source])
+        index_path = self.knowledge.index_path
+        before = index_path.read_bytes()
+        skill = next(item for item in self.knowledge._index['skills'] if item['id'] == 'cinematography')
+        _, _, refs = skill['text'].partition(PRIVATE_SOURCE_REFERENCES)
+        legacy = '# Historical guide\n\nUse the older generic checklist.'
+        skill['text'] = legacy + '\n' + PRIVATE_SOURCE_REFERENCES + refs
+        skill['title'] = 'Legacy title'
+        skill['description'] = 'Legacy description'
+        digests = {skill['name']: hashlib.sha256(legacy.encode()).hexdigest()}
+        with patch.dict(LEGACY_SKILL_BODIES, digests):
+            upgraded = next(item for item in self.knowledge._private_skills() if item['id'] == 'cinematography')
+            self.assertEqual(upgraded['title'], 'Camera Placement and Focus')
+            self.assertIn('Use to select camera distance', upgraded['description'])
+            self.assertIn(PRIVATE_SOURCE_REFERENCES + refs, upgraded['text'])
+            self.assertIn(legacy, skill['text'])
+            self.assertEqual(index_path.read_bytes(), before)
+            skill['text'] = skill['text'].replace('older generic checklist', 'my approved checklist')
+            custom = next(item for item in self.knowledge._private_skills() if item['id'] == 'cinematography')
+            self.assertEqual(custom['title'], 'Legacy title')
+            self.assertEqual(custom['text'], skill['text'])
 
     def test_lossless_import_all_files_and_restart(self):
         original = self.reference.read_bytes()
@@ -156,6 +179,114 @@ class KnowledgeTests(unittest.TestCase):
         self.assertNotIn('camera.md', message)
         self.assertNotIn('amber dolly', message)
         self.assertNotIn(hashlib.sha256(self.reference.read_bytes()).hexdigest(), message)
+
+    def test_private_storyboard_chat_uses_curated_audit_guidance(self):
+        audit = self._storyboard_audit()
+        self.knowledge.import_sources([audit])
+        listing = '/api/knowledge/skills/'
+        public = self.knowledge.handle('GET', listing + 'storyboard-shotlist')
+        private = self.knowledge.handle('GET', listing + 'private-storyboard-shotlist')
+        heading = '## Review Mind Map evidence'
+        self.assertNotIn(heading, public['text'])
+        self.assertIn(heading, private['text'])
+        self.assertEqual(Path(private['path']).read_text(encoding='utf-8'), private['text'])
+
+        studio = Mock()
+        sent = []
+
+        def studio_response(method, path, payload):
+            if method == 'POST':
+                sent.append(payload)
+                return {'job': {'id': 'fixture-job'}}
+            if '/jobs/' in path:
+                return {'job': {'status': 'completed', 'result': {'answer': 'Fixture response'}}}
+            return {}
+
+        studio.handle.side_effect = studio_response
+        chat = Conversations(self.base / 'userdata', studio, self.knowledge)
+        request = {'question': 'Break the arrival into a shot list.', 'host': 'codex', 'confirm': True}
+        chat.handle('POST', 'public-board', dict(request, skill='director-storyboard-shotlist'))
+        private_request = dict(request, skill='private-storyboard-shotlist')
+        with self.assertRaisesRegex(ValueError, 'Confirm that the selected private skill'):
+            chat.handle('POST', 'private-board', private_request)
+        self.assertEqual(len(sent), 1)
+        chat.handle('POST', 'private-board', dict(private_request, confirm_private_skill=True))
+        public_prompt, private_prompt = (payload['messages'][-1]['content'] for payload in sent)
+        self.assertNotIn(heading, public_prompt)
+        self.assertIn(heading, private_prompt)
+        self.assertIn('related study', private_prompt)
+        self.assertIn('specific missing evidence', private_prompt)
+        self.assertNotIn('Private source references', private_prompt)
+        self.assertNotIn('Mind Map Shot Checklist.md', private_prompt)
+        self.assertNotIn('SYNTHETIC_DO_NOT_SEND', private_prompt)
+        digest = hashlib.sha256((audit / 'Mind Map Shot Checklist.md').read_bytes()).hexdigest()
+        self.assertNotIn(digest, private_prompt)
+
+    def test_private_continuity_and_delivery_have_distinct_audit_guidance(self):
+        self.knowledge.import_sources([self._storyboard_audit()])
+        for skill, rule in [
+            ('continuity-audit', 'frames immediately before and after the cut'),
+            ('delivery-quality-check', 'decoded frame count'),
+        ]:
+            with self.subTest(skill=skill):
+                public = self.knowledge.handle('GET', '/api/knowledge/skills/' + skill)
+                private = self.knowledge.handle('GET', '/api/knowledge/skills/private-' + skill)
+                self.assertNotIn('## Review Mind Map evidence', public['text'])
+                self.assertIn(rule, private['text'])
+                guidance = self.knowledge.private_skill_guidance('private-' + skill)
+                self.assertIn(rule, guidance)
+                self.assertNotIn('SYNTHETIC_DO_NOT_SEND', guidance)
+                self.assertNotIn('Source Occurrences.csv', guidance)
+
+    def test_named_checklist_and_register_without_expected_columns_do_not_add_guidance(self):
+        audit = self._storyboard_audit()
+        (audit / 'Source Occurrences.csv').write_text(
+            'Unrelated column\nSYNTHETIC_DO_NOT_SEND\n', encoding='utf-8')
+        self.knowledge.import_sources([audit])
+        guidance = self.knowledge.private_skill_guidance('private-storyboard-shotlist')
+        self.assertNotIn('## Review Mind Map evidence', guidance)
+
+    def test_preexisting_private_storyboard_uses_audit_guidance_without_reimport(self):
+        self.knowledge.import_sources([self._storyboard_audit()])
+        index_path = self.knowledge.index_path
+        index = json.loads(index_path.read_text(encoding='utf-8'))
+        edition = next(skill for skill in index['skills'] if skill['id'] == 'storyboard-shotlist')
+        skill_path = Path(edition['path'])
+        public = self.knowledge.handle('GET', '/api/knowledge/skills/storyboard-shotlist')['text']
+        _, delimiter, references = edition['text'].partition('\n## Private source references\n')
+        edition['text'] = public + delimiter + references
+        skill_path.write_text(edition['text'], encoding='utf-8')
+        index_path.write_text(json.dumps(index), encoding='utf-8')
+        before = index_path.read_bytes(), skill_path.read_bytes()
+
+        reopened = Knowledge(self.base / 'userdata')
+        guidance = reopened.private_skill_guidance('private-storyboard-shotlist')
+        self.assertIn('## Review Mind Map evidence', guidance)
+        self.assertEqual(guidance.count('## Review Mind Map evidence'), 1)
+        self.assertNotIn('related study', reopened.private_skill_guidance('production'))
+        self.assertEqual((index_path.read_bytes(), skill_path.read_bytes()), before)
+
+    def test_custom_private_storyboard_stays_exact_with_checklist_available(self):
+        self.knowledge.import_sources([self._storyboard_audit()])
+        skill = next(item for item in self.knowledge._index['skills'] if item['id'] == 'storyboard-shotlist')
+        _, heading, refs = skill['text'].partition(PRIVATE_SOURCE_REFERENCES)
+        skill['text'] = '# My storyboard checklist\n\nUse my continuity notes.\n' + heading + refs
+        entry = next(item for item in self.knowledge._private_skills() if item['id'] == 'private-storyboard-shotlist')
+        self.assertEqual(entry['text'], skill['text'])
+
+    def _storyboard_audit(self):
+        folder = self.base / 'Director Mind Map Shot Audit'
+        folder.mkdir(exist_ok=True)
+        (folder / 'Mind Map Shot Checklist.md').write_text(
+            '# Mind Map Shot Checklist\n\n## Coverage\n\n## Source inventory\n\n## Checklist\n\n'
+            '### Stills and visual variants\n\n### Motion, focus, and playback\n\n'
+            '### Sequences and worked scenes\n\n## Planning guidance and exclusions\n\n'
+            'Continuity and delivery. SYNTHETIC_DO_NOT_SEND\n', encoding='utf-8')
+        (folder / 'Source Occurrences.csv').write_text(
+            '"Checklist key","Kind","Label","Family","Variant or context","Source file","Source line",'
+            '"Exact source line","Audit excerpt","Audit input","Status","Evidence for checklist key",'
+            '"Related reference","Evidence details"\n', encoding='utf-8')
+        return folder
 
     def test_running_instance_observes_external_import_and_working_editions(self):
         external = Knowledge(self.base / 'userdata')

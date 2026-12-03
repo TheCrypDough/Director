@@ -3,7 +3,7 @@ name: director-action-geography
 description: Use when asked to plan action coverage with readable movement and cause and effect.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: cinematography
   author: Director project
   tags: [cinema, production, cinematography]
@@ -29,7 +29,9 @@ Use the current approved action beats, hazards, location geography and permitted
 
 ## Examples
 
-A chase crosses a bridge left to right; show the blocked exit before the hero changes direction.
+A bridge chase changes direction at a blocked exit. A01 wide establishes the left-to-right route and the far gate. A02 shows the gate shut. A03 returns to the wide for the turn. A04 can now follow right to left. Play the cut in order and check that the closed gate motivates the turn.
+
+A dropped key slides under a cabinet during a repair. In B01 wide, show the shelf and the person's approach. B02 tracks the key from the shelf to the cabinet. B03 returns to the same screen side for the reach. Check whether the viewer can point to the key's destination before the reach starts.
 
 ## Validation
 

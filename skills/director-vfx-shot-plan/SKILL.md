@@ -3,7 +3,7 @@ name: director-vfx-shot-plan
 description: Use when asked to plan practical, digital or hybrid execution for a visual effect shot.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: vfx
   author: Director project
   tags: [cinema, production, vfx]
@@ -17,7 +17,7 @@ A VFX breakdown with execution choice, required inputs, integration plan and rev
 
 ## Prerequisites
 
-Use the current approved approved shot, production constraints, camera behavior and required effect. Preserve settled creative decisions. If a required input is missing, state the assumption or identify the exact missing reference before depending on it.
+Use the approved shot, production constraints, camera behavior and required effect. Preserve settled creative decisions. If a required input is missing, state the assumption or identify the exact missing reference before depending on it.
 
 ## Instructions
 
@@ -29,7 +29,8 @@ Use the current approved approved shot, production constraints, camera behavior 
 
 ## Examples
 
-A distant airborne vehicle may be digital, while interactive light and wind on the courier are planned with the foreground performance.
+- For a distant vehicle passing over the courier, use a digital silhouette and capture timed light and wind on the performer. Record a clean background plate and lens data. Approve the test when the moving shadow and fabric response coincide with the same point in the pass.
+- For a stationary reflection in a window, test a practical off-camera light and flag position before budgeting a composite. Approve the setup when glare leaves the actor's eyes readable across the full move and the light source stays out of the reaction angle.
 
 ## Validation
 
@@ -37,7 +38,7 @@ Check that the deliverable is specific enough for another production step to use
 
 ## Troubleshooting
 
-If the effect lacks believable contact, inspect integration inputs before increasing detail or resolution.
+If a contact point slides, inspect tracking landmarks, lens distortion and the contact plate at the worst frames. If lighting mismatches, compare the light reference and practical timing. Assign missing plate or lens evidence to the camera or VFX owner before approving a new version.
 
 ## Limitations
 

@@ -1,9 +1,9 @@
 ---
 name: director-motivated-lighting
-description: Use when asked to plan motivated lighting for a cinematic shot.
+description: Use to justify an in-scene light source, match its direction in a reverse, or plan exposure as a subject moves between light zones.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: lighting
   author: Director project
   tags: [cinema, production, lighting]
@@ -29,11 +29,13 @@ Use the current approved time of day, visible sources, location geometry, exposu
 
 ## Examples
 
-A night interior uses a warm table lamp as the key and a restrained cool window edge; preserve that direction in the reverse.
+- "Justify the warm key visible in the night interior." Draw the practical on the east side of the table and the window behind the subject. Check that the lamp-facing cheek carries the warm key and the window produces only a cool shoulder edge.
+- "The reverse makes the window light jump." Mark the window on the same wall in both camera diagrams. Compare the lit side of the subject against that position as screen direction changes.
+- "The actor moves from the dark hallway into the kitchen." Keep the hallway subdued and let the kitchen practical reveal the face. Test both floor marks in one exposure setup and protect facial detail at the brighter mark.
 
 ## Validation
 
-Check that the deliverable is specific enough for another production step to use, that continuity constraints are explicit, and that the proposed result can be judged from observable evidence. Record uncertainty and failed checks rather than inventing measurements.
+Check the source position, shadow direction, and intended exposure priority at each subject mark. Compare the wide and reverse under the same viewing transform. Identify exactly where the light changes when a move crosses zones.
 
 ## Troubleshooting
 

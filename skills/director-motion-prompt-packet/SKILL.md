@@ -3,7 +3,7 @@ name: director-motion-prompt-packet
 description: Use when asked to write a video motion prompt with coherent temporal action.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: prompts
   author: Director project
   tags: [cinema, production, prompts]
@@ -17,23 +17,25 @@ A motion prompt with start state, action progression, camera move, end state and
 
 ## Prerequisites
 
-Use the current approved approved start frame, duration, subject action, camera path and end state. Preserve settled creative decisions. If a required input is missing, state the assumption or identify the exact missing reference before depending on it.
+Use the approved duration, subject action, camera behavior and end state. For text-to-video, write the first frame as an observable state. For image-to-video, attach the approved start frame. Add an approved end reference when the interface supports it and the ending composition is fixed. Preserve settled creative decisions and flag an unavailable required image.
 
 ## Instructions
 
 1. State the subject’s initial condition and one primary change over time.
-2. Use one clear camera path with direction, pace and ending position.
+2. Specify a locked camera or one clear camera path with direction, pace and ending position.
 3. Separate subject motion, environmental motion and camera motion; avoid contradictory instructions.
 4. Specify the final state and continuity constraints, then inspect the whole clip rather than its best frame.
 5. Keep source shot IDs and relevant private knowledge references attached to the decision. Validate the result against the scene purpose and the deliverable above.
 
 ## Examples
 
-Over five seconds the courier lifts their head toward the clock while the camera slowly pushes forward; end before they turn away.
+- "Write a five-second push from a start still." Hold the actor's lowered gaze through the first second, then slowly push as they look up at the clock. End with their eyes still on the clock and check the last frame before accepting.
+- "The camera must stay locked in a text-only clip." Start with an upright book beside a window. Over four seconds a reader closes it while the curtains move lightly throughout. Check that the window frame stays fixed and the reader's palm rests on the closed cover by the end.
+- "Match the final frame to the approved detail." With supplied start and end references, begin with the pottery jar upright and follow one small tilt that exposes its label. Compare the last frame with the target label position and check for a premature jump during playback.
 
 ## Validation
 
-Check that the deliverable is specific enough for another production step to use, that continuity constraints are explicit, and that the proposed result can be judged from observable evidence. Record uncertainty and failed checks rather than inventing measurements.
+Check the clip at the start, during the primary change, and at the end. Record whether the camera followed its specified path and whether background and subject motion stayed distinct. Mark each unverified condition when only the prompt is available.
 
 ## Troubleshooting
 

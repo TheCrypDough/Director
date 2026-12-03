@@ -3,7 +3,7 @@ name: director-edit-rhythm
 description: Use when asked to review an edit for dramatic rhythm and readable transitions.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: finishing
   author: Director project
   tags: [cinema, production, finishing]
@@ -29,7 +29,9 @@ Use the current approved ordered sequence, intended beats, duration target and a
 
 ## Examples
 
-Hold the courier’s reaction long enough to register the closed gate before cutting to the empty platform.
+In cut v03 at 00:00:18:04, the courier's reaction gives way to the empty platform before recognition reads. Compare the current cut to a six-frame longer reaction using the available handle. Check whether the viewer reads recognition before the platform reveal.
+
+At the transition out of the workshop, the incoming room tone starts with the picture cut and makes the change feel abrupt. Compare that cut with a short incoming sound lead while keeping picture timing fixed. Check whether the new room becomes legible before the first line without giving away the reveal.
 
 ## Validation
 

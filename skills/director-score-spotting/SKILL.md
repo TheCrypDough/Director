@@ -3,7 +3,7 @@ name: director-score-spotting
 description: Use when asked to spot music entrances and exits against an edit.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: score
   author: Director project
   tags: [cinema, production, score]
@@ -29,7 +29,8 @@ Use the current approved picture timing, dialogue, emotional beats and the inten
 
 ## Examples
 
-Enter after the apology rather than under its first word; let a sparse sustained cue carry the silent reaction and end before the next scene.
+- In cut v03, cue M02 enters at 00:18.4 after the apology finishes. Use a sparse sustained note through the listener's silent reaction. Fade by 00:23.1 so the next scene opens with clean location sound.
+- Leave 00:41.0–00:47.5 unscored while the character listens for footsteps. Audition with production sound to confirm the distant footfall carries the reveal on its own.
 
 ## Validation
 

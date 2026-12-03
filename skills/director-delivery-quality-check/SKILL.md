@@ -3,7 +3,7 @@ name: director-delivery-quality-check
 description: Use when asked to check a finished film export against its delivery specification.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: finishing
   author: Director project
   tags: [cinema, production, finishing]
@@ -17,23 +17,25 @@ A delivery QC record with file identity, measured properties, observed defects a
 
 ## Prerequisites
 
-Use the current approved final export, target format, aspect ratio, duration, audio and accessibility requirements. Preserve settled creative decisions. If a required input is missing, state the assumption or identify the exact missing reference before depending on it.
+Get the delivery candidate, its export identity, the recipient's current spec and any required sidecars. Identify which checks are mandatory and record missing requirements before evaluating them.
 
 ## Instructions
 
-1. Read the actual file properties and compare them to the requested delivery specification.
+1. Inspect the actual file and record expected and observed values for properties the spec requires. These may include container, codec, dimensions, frame rate, duration, color tags, audio layout or loudness, and caption format. Check the file and any sidecars together.
 2. Play the export from beginning to end and inspect picture, audio, titles, transitions and final frames.
-3. Check frame crop, color shifts, sync, loudness expectations and missing or clipped content.
-4. Record verified checks separately from unmeasured properties and retain exact output identity.
-5. Keep source shot IDs and relevant private knowledge references attached to the decision. Validate the result against the scene purpose and the deliverable above.
+3. Log visible or audible defects with timecodes and keep playback observations separate from measured properties. When captions are required, check presence, readability, timing and whether the spec calls for embedded captions or a sidecar.
+4. Give each requirement an outcome of pass, fail or unverified. Keep delivery on hold while a mandatory requirement fails or remains unverified. Record the candidate filename and version so all outcomes apply to the same file.
+5. For a corrected export, rerun the affected checks and verify the playback areas or sidecars that the change could affect.
 
 ## Examples
 
-For a 30-second vertical delivery, inspect the actual exported dimensions, duration, subject crop, dialogue sync and final title hold.
+Vertical delivery v04 requires 1080 × 1920 and 30 seconds. File inspection shows 1920 × 1080 and 30 seconds. Record dimensions as failed and duration as passed, then hold delivery until the vertical re-export passes file and crop checks.
+
+A handoff requires stereo audio and a readable SRT sidecar. Stereo is confirmed by file inspection. The sidecar is present but could not be checked against picture in the available player. Mark caption sync unverified and hold until someone verifies it against this export.
 
 ## Validation
 
-Check that the deliverable is specific enough for another production step to use, that continuity constraints are explicit, and that the proposed result can be judged from observable evidence. Record uncertainty and failed checks rather than inventing measurements.
+Return a QC record with the exact file and spec revision, requirement, observed value or timecoded defect, evidence, disposition and next check. Release only through the project's applicable delivery approval.
 
 ## Troubleshooting
 

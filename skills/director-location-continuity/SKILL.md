@@ -1,9 +1,9 @@
 ---
 name: director-location-continuity
-description: Use when asked to build a location reference bible for a scene sequence.
+description: Use to map recurring location geometry, reconcile a wide or reverse angle, or track a planned change to the set across story beats.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: continuity
   author: Director project
   tags: [cinema, production, continuity]
@@ -17,7 +17,7 @@ A location bible with layout, reference views, locked anchors and allowed variat
 
 ## Prerequisites
 
-Use the current approved approved layout, entrances, landmarks, materials and lighting progression. Preserve settled creative decisions. If a required input is missing, state the assumption or identify the exact missing reference before depending on it.
+Use the approved layout, entrances, landmarks, materials and lighting progression. Collect the existing wide and reverse references or identify the missing viewpoint. Preserve settled creative decisions.
 
 ## Instructions
 
@@ -29,15 +29,17 @@ Use the current approved approved layout, entrances, landmarks, materials and li
 
 ## Examples
 
-The station clock stays above the east exit; the kiosk remains opposite the ticket gates in both wide and reverse views.
+- "Does the reverse still show the correct station?" Link wide W04 and reverse R06 to the same floor plan. Place the clock above the east exit and the kiosk opposite the gates. Mark each view's direction and verify that both fixtures sit on their actual walls.
+- "Update the set map after the station closes." Add a story-state row from Beat 12 onward for the shutter over the kiosk. The gates and clock retain their positions. Link the first closed reference and mark the earlier open-kiosk views for prior beats.
+- "A hallway view appears to add a door." Plot the suspect door against the existing opposing viewpoints. Record which segment of the wall each angle can see and mark the door position unresolved if neither approved view covers it.
 
 ## Validation
 
-Check that the deliverable is specific enough for another production step to use, that continuity constraints are explicit, and that the proposed result can be judged from observable evidence. Record uncertainty and failed checks rather than inventing measurements.
+For every checked view, record its reference ID, viewing direction, visible fixed anchors, and applicable story state. A changed fixture needs an approved override with its first beat and a matching reference.
 
 ## Troubleshooting
 
-If a reverse invents a new entrance, correct the layout reference before proceeding with motion generation.
+If a reverse shows an entrance that disagrees with the approved layout, preserve the verified plan and flag or correct the reverse before using it for motion. When the approved views leave that wall unseen, mark the entrance unresolved and request a reference from the missing viewpoint.
 
 ## Limitations
 

@@ -3,7 +3,7 @@ name: director-still-prompt-packet
 description: Use when asked to write a concrete image-generation prompt from an approved shot plan.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: prompts
   author: Director project
   tags: [cinema, production, prompts]
@@ -23,13 +23,14 @@ Use the current approved subject identity, action, composition, lighting and ref
 
 1. Extract the shot’s observable content and preserve locked character and location identifiers.
 2. Use a compact order: subject/action, environment, framing/perspective, light/color and finish.
-3. Resolve contradictions and separate desired appearance from platform settings.
+3. Resolve contradictions and separate desired appearance from settings. Record the intended crop, supported model controls, required reference IDs and their roles, and the visible pass condition. Flag missing or unsupported controls before handoff.
 4. Keep a minimal test prompt and compare one deliberate revision at a time.
 5. Keep source shot IDs and relevant private knowledge references attached to the decision. Validate the result against the scene purpose and the deliverable above.
 
 ## Examples
 
-A weary courier pauses beneath a station clock, wide environmental frame, cool morning skylight, warm kiosk practicals, restrained contrast.
+- Frame a weary courier beneath a station clock in cool morning skylight with a warm kiosk practical. Use a 2.39:1 delivery crop and approved set reference LOC-02 for the clock and kiosk positions. Check both landmarks and the courier's hands inside the crop. Set only the controls the selected interface exposes.
+- For a close insert, frame a hand holding the brass latch with the navy cuff visible against window light. Use WARD-04 for cuff material and PROP-02 for latch form. The cuff's weave and both latch screws must read at the delivery crop. Mark wardrobe matching pending if WARD-04 is unavailable.
 
 ## Validation
 

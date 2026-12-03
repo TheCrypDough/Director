@@ -3,7 +3,7 @@ name: director-platform-capability-check
 description: Use when asked to verify an AI media platform capability before a production decision.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: tools
   author: Director project
   tags: [cinema, production, tools]
@@ -29,7 +29,8 @@ Use the current approved target platform/model, concrete task and the relevant h
 
 ## Examples
 
-Before planning synchronized dialogue, verify that the exact selected model supports the required audio path and duration.
+- For an eight-second sync test, record check date, exact model, browser workspace, official audio-input documentation, authorized duration control, and whether an actual export confirmed synchronized audio. Mark export behavior pending until observed.
+- The browser offers a reference end frame while the API schema lists only a start frame. Record separate dated results for each surface and hold the API handoff until an official source or an authorized test confirms its support.
 
 ## Validation
 

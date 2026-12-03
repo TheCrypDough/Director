@@ -3,7 +3,7 @@ name: director-leitmotif-development
 description: Use when asked to design and vary a musical motif across story beats.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: score
   author: Director project
   tags: [cinema, production, score]
@@ -29,11 +29,13 @@ Use the current approved dramatic identity, emotional arc, instrumentation const
 
 ## Examples
 
-A rising three-note courier motif begins in a fragile solo texture and returns in slower unresolved harmony after the failed delivery.
+- "Bring back the courier motif after a setback." Start with scale degrees 1–2–5 in a short–short–long rhythm on one instrument. On the return, slow the cue and leave the harmony unresolved while retaining those scale degrees and their duration relationship.
+- "Let the home theme belong to the whole ensemble." Keep the original descending third and two pickup notes when the motif moves from a single clarinet to strings. Mark the instrument change at the scene where the family joins in.
+- "Recall the motif under dialogue using fewer notes." Retain its two quick attacks and long pause on one pitch. Compare that cue with its opening statement to check whether the rhythm alone carries the association.
 
 ## Validation
 
-Check that the deliverable is specific enough for another production step to use, that continuity constraints are explicit, and that the proposed result can be judged from observable evidence. Record uncertainty and failed checks rather than inventing measurements.
+For the composer, list the defining interval or rhythm, the cue timing, and what changes in each return. Audition the statement and each return against its own scene. Keep both the recognition result and the fit with dialogue and effects.
 
 ## Troubleshooting
 

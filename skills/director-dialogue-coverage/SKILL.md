@@ -1,9 +1,9 @@
 ---
 name: director-dialogue-coverage
-description: Use when asked to plan dialogue coverage that preserves performance and eyelines.
+description: Use to plan or review dialogue angles, reactions, overlaps and edit handles after the actors' blocking is known.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: cinematography
   author: Director project
   tags: [cinema, production, cinematography]
@@ -13,32 +13,33 @@ metadata:
 
 ## Purpose
 
-A coverage list with framing, eyeline, beat covered, reaction needs and matching constraints.
+Give editorial visible performances, compatible reverses and usable cut points across a recorded conversation.
 
 ## Prerequisites
 
-Use the current approved dialogue beats, character positions, action axis and editorial needs. Preserve settled creative decisions. If a required input is missing, state the assumption or identify the exact missing reference before depending on it.
+Get the current dialogue pages, blocking and axis, and the preferred performance beats. For a coverage review, collect the take log and dailies or edited proxies. Record which anticipated angles still await capture.
 
 ## Instructions
 
-1. Mark emotional reversals and who holds attention during each exchange.
-2. Use a master to establish geography, then select singles or shared frames for specific dramatic changes.
-3. Match eyelines, screen direction, camera height and lens perspective across intended cuts.
-4. Plan reaction holds, clean entrances, overlaps and sufficient edit handles.
-5. Keep source shot IDs and relevant private knowledge references attached to the decision. Validate the result against the scene purpose and the deliverable above.
+1. Map each line or beat to an available or planned angle. Include a master or shared frame if needed for entrances, exits or shifts in position. Assign singles, two-shots, and listener reactions to specific edit needs.
+2. Log each setup's screen side, off-camera eye mark, framing and matching gesture or prop position. When the exchange turns or crosses the axis, identify the re-establishing view that makes the intended cut legible.
+3. For an interruption or important overlap, flag the take with the right delivery and the alternate clean line or sound pickup needed for an edit. Confirm pre-line and post-line holds in the actual takes when footage exists.
+4. Check the critical edits in order. Note the clip and time range that provides each line, reaction or handle. Mark missing angles, clipped action, or compromised dialogue as pickups with a precise beat and setup.
 
 ## Examples
 
-For a tense negotiation, hold a balanced two-shot until one character withdraws; reserve the tighter single for that shift.
+At “I already called,” take A04 supplies the interruption. B02 supplies the listener's glance and a hold through the end of the line. The cup switches hands across the splice, so flag A06 as an alternate if its delivery matches.
+
+In a three-person exchange, a newcomer crosses behind the table and reverses the screen sides. Use the shared wide to establish the new positions before assigning each line and reaction to singles. When the crossing itself needs design, use Scene Beat Blocking.
 
 ## Validation
 
-Check that the deliverable is specific enough for another production step to use, that continuity constraints are explicit, and that the proposed result can be judged from observable evidence. Record uncertainty and failed checks rather than inventing measurements.
+Return a coverage grid with script beat, setup, planned/captured status, take/time range, edit use, and matching notes. Flag the first edit the available material cannot support.
 
 ## Troubleshooting
 
-If the cut feels spatially wrong, inspect axis and eyeline before changing color or lens decoration.
+When a reverse feels wrong, replay a shared frame to check the established screen sides and eye targets.
 
 ## Limitations
 
-This planning and review guidance does not execute production tools or establish rights to source material. Private references remain local. Model behavior, paid runs, publication and access changes follow the current task's authority and require current evidence where relevant.
+Keep take media within its approved access. Route new capture or transfers through production approval.

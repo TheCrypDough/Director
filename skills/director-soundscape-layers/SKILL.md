@@ -3,7 +3,7 @@ name: director-soundscape-layers
 description: Use when asked to design a scene soundscape with readable acoustic perspective.
 license: PolyForm-Noncommercial-1.0.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   topic: sound
   author: Director project
   tags: [cinema, production, sound]
@@ -29,7 +29,8 @@ Use the current approved location, dramatic beat, dialogue, motion and target li
 
 ## Examples
 
-The empty station begins with diffuse ventilation and distant rails; close footsteps become the focus as the courier stops beneath the clock.
+- Station cut v02, 00:04.0–00:08.3. Hold diffuse ventilation under the close footstep layer as the courier crosses. End the footsteps at the stop and keep the distant rails audible through the reaction.
+- A car door closes at 00:11.2. Transition from wide exterior traffic to a muffled interior bed. Play the exchange from the approach through the end of the first line to check for an audible ambience jump and confirm the first word stays intelligible.
 
 ## Validation
 
