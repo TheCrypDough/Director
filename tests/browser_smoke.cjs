@@ -2560,6 +2560,58 @@ function writeDeck(file, images, stem) {
   await pinLibraryClip.and(page.locator('button:enabled')).waitFor();
   check('the Production pin action stays disabled and non-draggable through a delayed save and control refresh');
 
+  const timedClip = path.join(fixture, '100-frame-source.mp4');
+  execFileSync(renderer, ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=24',
+    '-frames:v', '100', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', timedClip]);
+  const {board: timingBoard} = await api('/api/studio/boards', {title: 'Exact take edit check'});
+  const timingBoardPath = `/api/studio/boards/${timingBoard.id}`;
+  const {board: measuredBoard} = await api(timingBoardPath + '/import-clip', {
+    title: 'Measured 100-frame take', video_base64: fs.readFileSync(timedClip).toString('base64'),
+  });
+  const measuredPin = measuredBoard.frames[0];
+  assert.equal(measuredPin.duration, 100 / 24);
+  Object.assign(measuredPin, {x: -75.375, y: 50.625});
+  measuredBoard.frames.push({id: 'one-second-pin', shot_id: soundShot.id, title: 'One-second take', duration: 1});
+  const {board: beforeTimingEdit} = await api(timingBoardPath, {board: measuredBoard, expected_revision: measuredBoard.revision}, 'PUT');
+
+  await page.goto(origin + '/#canvas');
+  await page.reload();
+  const timingProject = page.locator(`[data-project="${timingBoard.id}"]`);
+  if (!(await timingProject.isVisible())) await page.getByRole('button', {name: 'Projects', exact: true}).click();
+  await timingProject.click();
+  await page.getByRole('heading', {name: 'Exact take edit check', exact: true}).waitFor();
+  await page.getByRole('button', {name: 'Sequence', exact: true}).click();
+  await page.locator(`#main .sequence [data-edit="${measuredPin.id}"]`).click();
+  assert.equal(Number(await directionEditor.getByLabel('Duration (seconds)', {exact: true}).inputValue()), measuredPin.duration);
+  assert.equal(Number(await directionEditor.getByLabel('Canvas X', {exact: true}).inputValue()), measuredPin.x);
+  assert.equal(Number(await directionEditor.getByLabel('Canvas Y', {exact: true}).inputValue()), measuredPin.y);
+  const timingNote = 'Hold the exact imported take after the opening shot.';
+  await directionEditor.getByLabel('Direction', {exact: true}).fill(timingNote);
+  await directionEditor.getByLabel('Sequence position', {exact: true}).fill('2');
+  assert(await directionEditor.locator('form').evaluate(form => form.checkValidity()),
+    'The Canvas editor must accept the saved measured duration and signed fractional coordinates');
+  await directionEditor.getByRole('button', {name: 'Save changes', exact: true}).click();
+  await directionEditor.waitFor({state: 'hidden'});
+  const {board: afterTimingEdit} = await api(timingBoardPath);
+  assert.deepEqual(afterTimingEdit.frames, [beforeTimingEdit.frames[1], {...measuredPin, notes: timingNote}]);
+
+  await page.getByRole('button', {name: 'Produce film', exact: true}).click();
+  await localRender.click();
+  const timingManifestLink = page.getByRole('link', {name: 'Render manifest', exact: true});
+  await timingManifestLink.waitFor({timeout: 60000});
+  const timingManifest = await (await page.request.get(origin + await timingManifestLink.getAttribute('href'))).json();
+  assert.equal(timingManifest.fps, 24);
+  assert.deepEqual(timingManifest.board.frames, afterTimingEdit.frames);
+  const timingDownloadLink = await page.getByRole('link', {name: 'Download MP4', exact: true}).getAttribute('href');
+  const timingFilmBytes = await (await page.request.get(origin + timingDownloadLink)).body();
+  assert.equal(createHash('sha256').update(timingFilmBytes).digest('hex'), timingManifest.sha256);
+  const timingFilmFile = path.join(fixture, 'exact-take-film.mp4');
+  fs.writeFileSync(timingFilmFile, timingFilmBytes);
+  const frameChecks = execFileSync(renderer, ['-v', 'error', '-i', timingFilmFile, '-map', '0:v:0',
+    '-f', 'framecrc', 'pipe:1'], {encoding: 'ascii'});
+  assert.equal(frameChecks.split(/\r?\n/).filter(line => /^0,/.test(line)).length, 124);
+  check('Canvas direction and sequence edits retain signed fractional placement and a measured 100-frame take in an exact 124-frame film');
+
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');
   assert.deepEqual(chatSends, [], 'No chat send requests');
