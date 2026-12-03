@@ -1,4 +1,4 @@
-"""Read an owner's JPEG deck export into the local reference library."""
+"""Read an owner's ShotDeck exports into the local reference library."""
 from contextlib import ExitStack, contextmanager
 from pathlib import Path, PurePosixPath
 import hashlib
@@ -34,7 +34,9 @@ INBOX_BATCH = 2
 INBOX_MAX_ENTRIES = 4096
 SIDECAR_SUFFIX = ".metadata.json"
 MAX_SIDECAR = 4 * 1024 * 1024
-IMAGE_CHECKSUM = re.compile(r"[0-9a-fA-F]{64}")
+SHA256 = re.compile(r"[0-9a-fA-F]{64}")
+REFERENCE_FIELDS = {"source_url", "shotdeck_id", "shot_size", "shot_type"}
+CLIP_DESCRIPTION_FIELDS = ("title", "film", "year")
 
 
 def initialize_private_feed(catalog):
@@ -100,7 +102,7 @@ def private_feed(catalog, params):
     return dict(shots=shots, next=next_page, revision=revision)
 
 
-def exact_source(payload, digest):
+def exact_source(payload, digest, *, kind="JPEG"):
     source = payload.get("source_url") or SOURCE_HOME
     supplied_id = payload.get("shotdeck_id")
     if source == SOURCE_HOME and supplied_id in (None, ""):
@@ -110,7 +112,7 @@ def exact_source(payload, digest):
         raise ValueError("Provide the exact ShotDeck shot URL and, if supplied, its matching shot ID.")
     checksum = payload.get("original_sha256")
     if not isinstance(checksum, str) or checksum.lower() != digest:
-        raise ValueError("The ShotDeck shot URL requires the original JPEG's matching SHA-256.")
+        raise ValueError(f"The ShotDeck shot URL requires the original {kind}'s matching SHA-256.")
     return {"source_url": source, "shotdeck_id": match[1]}
 
 
@@ -131,50 +133,82 @@ def unique_metadata_keys(pairs):
     return result
 
 
-def read_inbox_metadata(stream):
-    from .catalog import list_metadata
-
+def read_sidecar(stream):
     data = stream.read(MAX_SIDECAR + 1)
     if len(data) > MAX_SIDECAR:
         raise ValueError("The ShotDeck metadata sidecar exceeds 4 MiB.")
     try:
-        document = json.loads(data.decode("utf-8-sig"), object_pairs_hook=unique_metadata_keys)
+        return json.loads(data.decode("utf-8-sig"), object_pairs_hook=unique_metadata_keys)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise ValueError("The ShotDeck metadata sidecar must contain valid UTF-8 JSON.") from error
+
+
+def inbox_reference_metadata(row, digest, *, kind="JPEG"):
+    from .catalog import list_metadata
+
+    item = exact_source(row, digest, kind=kind)
+    if not item:
+        raise ValueError("Each ShotDeck metadata entry requires an exact ShotDeck shot URL.")
+    if "shotdeck_id" in row and row["shotdeck_id"] != item["shotdeck_id"]:
+        raise ValueError("An explicit shotdeck_id must match the ShotDeck shot URL.")
+    if "shot_size" in row:
+        value = row["shot_size"]
+        size = label(value, explicit=True) if isinstance(value, str) else None
+        if size in (None, "?"):
+            raise ValueError("ShotDeck metadata shot_size must be a recognized framing label.")
+        item["shot_size"] = size
+    if "shot_type" in row:
+        values = row["shot_type"]
+        if (not isinstance(values, list) or not 1 <= len(values) <= 40 or
+                any(not isinstance(value, str) or not 1 <= len(value) <= 80
+                    or not value.isprintable() or not value.strip() for value in values)):
+            raise ValueError("ShotDeck metadata shot_type must contain 1–40 text labels up to 80 characters each.")
+        classifications = list_metadata("shot_type", values)
+        if not classifications:
+            raise ValueError("ShotDeck metadata shot_type must contain a nonempty classification.")
+        item["shot_type"] = classifications
+    return item
+
+
+def read_inbox_metadata(stream):
+    document = read_sidecar(stream)
     if not isinstance(document, dict) or len(document) > MAX_ENTRIES:
         raise ValueError("The ShotDeck metadata sidecar must map up to 10,000 JPEG SHA-256 keys to metadata.")
     metadata = {}
     for key, row in document.items():
-        if not IMAGE_CHECKSUM.fullmatch(key):
+        if not SHA256.fullmatch(key):
             raise ValueError("ShotDeck metadata keys must be 64-character JPEG SHA-256 hashes.")
         digest = key.lower()
         if digest in metadata:
             raise ValueError("The ShotDeck metadata sidecar contains a duplicate JPEG SHA-256.")
-        if not isinstance(row, dict) or row.keys() - {"source_url", "shotdeck_id", "shot_size", "shot_type"}:
+        if not isinstance(row, dict) or row.keys() - REFERENCE_FIELDS:
             raise ValueError("ShotDeck metadata entries accept only source_url, shotdeck_id, shot_size and shot_type.")
-        item = exact_source(dict(row, original_sha256=digest), digest)
-        if not item:
-            raise ValueError("Each ShotDeck metadata entry requires an exact ShotDeck shot URL.")
-        if "shotdeck_id" in row and row["shotdeck_id"] != item["shotdeck_id"]:
-            raise ValueError("An explicit shotdeck_id must match the ShotDeck shot URL.")
-        if "shot_size" in row:
-            value = row["shot_size"]
-            size = label(value, explicit=True) if isinstance(value, str) else None
-            if size in (None, "?"):
-                raise ValueError("ShotDeck metadata shot_size must be a recognized framing label.")
-            item["shot_size"] = size
-        if "shot_type" in row:
-            values = row["shot_type"]
-            if (not isinstance(values, list) or not 1 <= len(values) <= 40 or
-                    any(not isinstance(value, str) or not 1 <= len(value) <= 80
-                        or not value.isprintable() or not value.strip() for value in values)):
-                raise ValueError("ShotDeck metadata shot_type must contain 1–40 text labels up to 80 characters each.")
-            classifications = list_metadata("shot_type", values)
-            if not classifications:
-                raise ValueError("ShotDeck metadata shot_type must contain a nonempty classification.")
-            item["shot_type"] = classifications
+        item = inbox_reference_metadata(dict(row, original_sha256=digest), digest)
         metadata[digest] = dict(item, original_sha256=digest)
     return metadata
+
+
+def read_clip_inbox_metadata(stream, digest):
+    row = read_sidecar(stream)
+    required = {"original_sha256", "source_url"}
+    if (not isinstance(row, dict) or not required <= row.keys()
+            or row.keys() - (REFERENCE_FIELDS | required | set(CLIP_DESCRIPTION_FIELDS))):
+        raise ValueError("Provide original_sha256 and source_url in the MP4 metadata sidecar. "
+                         "Optional fields are shotdeck_id, title, film, year, shot_size and shot_type.")
+    item = inbox_reference_metadata(row, digest, kind="MP4")
+    for key in CLIP_DESCRIPTION_FIELDS:
+        if key not in row:
+            continue
+        value = row[key]
+        if key == "year":
+            if type(value) is int and 1000 <= value <= 9999:
+                value = str(value)
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}", value):
+                raise ValueError("ShotDeck MP4 metadata year must contain four digits.")
+        elif not isinstance(value, str) or not 1 <= len(value) <= 300 or not value.isprintable() or not value.strip():
+            raise ValueError(f"ShotDeck MP4 metadata {key} must contain 1–300 printable characters.")
+        item[key] = value.strip()
+    return item
 
 
 def check_jpeg(data, framing_filename=None):
@@ -319,11 +353,18 @@ def inbox_status(catalog):
     with catalog._db() as db:
         db.execute("BEGIN")
         path, custom = inbox_location(catalog, db)
-        done, retries = db.execute("SELECT count(*) FILTER (WHERE error=''), count(*) FILTER (WHERE error!='') FROM shotdeck_inbox").fetchone()
+        decks, clips, clip_receipts, retries = db.execute("""SELECT
+            count(*) FILTER (WHERE error='' AND lower(substr(name,-4))='.zip'),
+            count(*) FILTER (WHERE error='' AND lower(substr(name,-4))='.mp4'),
+            count(*) FILTER (WHERE lower(substr(name,-4))='.mp4'),
+            count(*) FILTER (WHERE error!='') FROM shotdeck_inbox""").fetchone()
         folder = db.execute("SELECT error FROM shotdeck_inbox_status WHERE id=1").fetchone()
         failed = db.execute("SELECT name,error FROM shotdeck_inbox WHERE error!='' ORDER BY checked DESC LIMIT 1").fetchone()
     error = (folder[0] if folder else "") or (f"{failed[0]}: {failed[1]}" if failed else "")
-    return dict(folder=path.name, custom_folder=custom, imported_decks=done, retrying=retries, last_error=error)
+    result = dict(folder=path.name, custom_folder=custom, imported_decks=decks, retrying=retries, last_error=error)
+    if clip_receipts:
+        result["imported_clips"] = clips
+    return result
 
 
 def file_signature(info):
@@ -370,7 +411,8 @@ def inbox_files(folder, *, custom=False):
         for index, entry in enumerate(entries):
             if index >= INBOX_MAX_ENTRIES:
                 raise ValueError(f"The inbox supports {INBOX_MAX_ENTRIES:,} directory entries per workspace folder.")
-            if not entry.name.lower().endswith(".zip"):
+            extension = entry.name[-4:].lower()
+            if extension not in {".zip", ".mp4"}:
                 continue
             try:
                 # Windows directory listings can report 0 for inode and device.
@@ -381,6 +423,8 @@ def inbox_files(folder, *, custom=False):
                 try:
                     sidecar = file_signature((folder / (entry.name + SIDECAR_SUFFIX)).lstat())
                 except FileNotFoundError:
+                    if extension == ".mp4":
+                        continue
                     sidecar = None
                 files[entry.name] = (file_signature(info), sidecar)
     check_inbox_directory(folder, canonical=custom, expected=directory)
@@ -441,6 +485,47 @@ def import_inbox_file(catalog, folder, name, signatures, checked, check_folder):
         return import_deck(catalog, stream, complete=complete, deck_metadata=metadata)
 
 
+def import_inbox_clip(catalog, folder, name, signatures, checked, check_folder):
+    from .desk import Desk, MAX_CLIP_BYTES
+
+    video_signature, sidecar_signature = signatures
+    check_folder()
+    with (inbox_stream(folder / name, video_signature, "MP4") as (video, check_video),
+          inbox_stream(folder / (name + SIDECAR_SUFFIX), sidecar_signature,
+                       "ShotDeck metadata sidecar") as (sidecar, check_sidecar)):
+        def check_sources():
+            check_folder()
+            check_video()
+            check_sidecar()
+
+        raw = video.read(MAX_CLIP_BYTES + 1)
+        if not 0 < len(raw) <= MAX_CLIP_BYTES:
+            raise ValueError("Choose an MP4 up to 32 MiB.")
+        metadata = read_clip_inbox_metadata(sidecar, hashlib.sha256(raw).hexdigest())
+        title = "".join(ch for ch in name if ch.isprintable()) or "ShotDeck motion reference"
+        rights = dict(source_name="ShotDeck official motion export", source_url=metadata["source_url"],
+                      license=REFERENCE_RIGHTS, license_url="",
+                      attribution="Motion footage rights remain with the respective owners.",
+                      metadata_origin="User-supplied ShotDeck MP4 paired with hash-bound inbox metadata.")
+        payload = {"title": title, **metadata, **rights, "original_provenance": rights}
+        check_sources()
+        desk = Desk(catalog.data_dir, catalog)
+
+        def complete(db, shot):
+            row = db.execute("SELECT asset FROM desk.clips WHERE shot=?", (shot["id"],)).fetchone()
+            asset = desk.file("/clips/" + row[0]) if row else None
+            if asset is None or asset.suffix != ".mp4":
+                raise ValueError("The imported MP4 is unavailable and will be retried.")
+            info = asset.lstat()
+            if is_link(info) or not stat.S_ISREG(info.st_mode) or not info.st_size:
+                raise ValueError("The imported MP4 is unavailable and will be retried.")
+            check_sources()
+            db.execute("INSERT OR REPLACE INTO main.shotdeck_inbox VALUES (?,?,?,0,0,'')",
+                       (name, combined_signature(signatures), checked))
+
+        desk.import_clip_bytes(payload, raw, check=check_sources, complete=complete, verify_full=True)
+
+
 def refresh_inbox(catalog):
     with catalog._db() as db:
         folder, custom = inbox_location(catalog, db)
@@ -458,6 +543,9 @@ def refresh_inbox(catalog):
         records = {name: (sig, failures, retry_at) for name, sig, failures, retry_at in
                    db.execute("SELECT name,signature,failures,retry_at FROM shotdeck_inbox")}
         db.executemany("DELETE FROM shotdeck_inbox WHERE name=?", ((name,) for name in records.keys() - files.keys()))
+    if any(name.lower().endswith(".mp4") for name in files):
+        result["processed_clips"] = 0
+        result["imported_clips"] = 0
     candidates = []
     for name, signatures in files.items():
         signature = combined_signature(signatures)
@@ -472,10 +560,14 @@ def refresh_inbox(catalog):
     for failures, name, signatures in sorted(candidates)[:INBOX_BATCH]:
         result["attempted"] += 1
         try:
-            batch = import_inbox_file(catalog, folder, name, signatures, checked, check_folder)
-            result["imported"] += batch["imported"]
-            result["enriched"] += batch.get("enriched", 0)
-            result["processed"] += 1
+            if name.lower().endswith(".mp4"):
+                import_inbox_clip(catalog, folder, name, signatures, checked, check_folder)
+                result["processed_clips"] += 1
+            else:
+                batch = import_inbox_file(catalog, folder, name, signatures, checked, check_folder)
+                result["imported"] += batch["imported"]
+                result["enriched"] += batch.get("enriched", 0)
+                result["processed"] += 1
         except (OSError, ValueError) as error:
             message = error.strerror if isinstance(error, OSError) else str(error)
             retry_at = checked + min(3600, 60 * 2 ** min(failures, 6))

@@ -16,6 +16,7 @@ import urllib.request
 import zipfile
 
 from director.catalog import Catalog
+from director.desk import Desk
 from director.server import LocalServer
 from director.shotdeck import (MAX_ARCHIVE, REFERENCE_RIGHTS, SOURCE_HOME, import_deck,
                                initialize_private_feed, private_feed, receive_deck)
@@ -59,6 +60,42 @@ class ShotDeckImportTests(unittest.TestCase):
         self.assertEqual((result["status"], result["imported"]), ("partial", 0))
         self.assertIn("inbox changed", result["shotdeck_inbox"]["last_error"])
         self.assertEqual(self.catalog.search({"collection": "shotdeck"})["total"], 0)
+
+    def test_inbox_rolls_back_clip_if_sidecar_changes_after_poster_is_staged(self):
+        inbox = self.catalog.shotdeck_inbox_path()
+        clip = inbox / "Motion.mp4"
+        raw = b"\x00\x00\x00\x18ftypfixture MP4 bytes"
+        clip.write_bytes(raw)
+        sidecar = inbox / "Motion.mp4.metadata.json"
+        metadata = json.dumps({"original_sha256": hashlib.sha256(raw).hexdigest(),
+                               "source_url": "https://shotdeck.com/shots?shotId=TestMP4A"})
+        sidecar.write_text(metadata, encoding="utf-8")
+        store = self.catalog._store
+        desk = Desk(self.root, self.catalog)
+
+        def change_after_storing_poster(*args, **kwargs):
+            shot = store(*args, **kwargs)
+            sidecar.write_text(metadata + "\n", encoding="utf-8")
+            return shot
+
+        def decode(args, **_kwargs):
+            if args[-1] != "-":
+                Path(args[-1]).write_bytes(JPEG)
+
+        with patch.object(Desk, "ffmpeg", side_effect=decode):
+            with patch.object(self.catalog, "_store", side_effect=change_after_storing_poster):
+                failed = self.catalog.sync()["shotdeck_inbox"]
+            self.assertEqual((failed["imported_clips"], failed["processed_clips"], failed["retrying"]), (0, 0, 1))
+            self.assertIn("unchanged during import", failed["last_error"])
+            self.assertEqual(self.catalog.count(), 0)
+            self.assertEqual(list(self.catalog.media_dir.iterdir()), [])
+            self.assertEqual(list(desk.dir.iterdir()), [])
+            self.assertEqual(desk.handle("GET", "/api/desk/state", {})["clips"], {})
+
+            retried = self.catalog.sync()["shotdeck_inbox"]
+        self.assertEqual((retried["imported_clips"], retried["processed_clips"], retried["retrying"]), (1, 1, 0))
+        shot, = self.catalog.search({})["shots"]
+        self.assertEqual(desk.clip_path(shot["id"]).read_bytes(), raw)
 
     def assert_inbox_continues_after_decoder_error(self, decoder_error):
         inbox = self.catalog.shotdeck_inbox_path()

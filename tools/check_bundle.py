@@ -2,6 +2,7 @@
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from desktop_launcher import self_test_jpeg
 from director import __version__
 from director.catalog import Catalog
+from director.desk import Desk
 from director.shotdeck import INBOX_NAME
 
 
@@ -173,6 +175,26 @@ def main():
         stored = {catalog.media_path(shot["id"]).read_bytes() for shot in found["shots"]}
         if found["total"] != 2 or stored != {original, distinct}:
             raise SystemExit("Frozen sync did not use the chosen inbox and preserve both original JPEGs")
+        source = "https://shotdeck.com/shots?shotId=CLIP4321"
+        (watched / (archive.name + ".metadata.json")).write_text(json.dumps({
+            sha256(distinct).hexdigest(): {"source_url": source},
+        }), encoding="utf-8")
+        clip = watched / "Source motion.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                        "testsrc2=size=96x64:rate=12:duration=1", "-pix_fmt", "yuv420p", str(clip)],
+                       check=True, timeout=25, cwd=directory)
+        raw = clip.read_bytes()
+        (watched / (clip.name + ".metadata.json")).write_text(json.dumps({
+            "source_url": source, "original_sha256": sha256(raw).hexdigest(),
+        }), encoding="utf-8")
+        subprocess.run([*headless, "--sync"], check=True, timeout=45, cwd=directory)
+        attached = catalog.search({"collection": "shotdeck"})["shots"]
+        still = next((shot for shot in attached if shot.get("shotdeck_id") == "CLIP4321"), None)
+        desk = Desk(workspace, catalog)
+        matches = desk.matched_clips(still["id"]) if still else []
+        if len(attached) != 2 or len(matches) != 1 or desk.file(matches[0]["url"]).read_bytes() != raw:
+            raise SystemExit("Frozen sync did not match the original MP4 to the still by exact publisher ID")
+        result["motion_inbox_fixture"] = "private byte-identical exact-ID MP4"
         subprocess.run([*headless, "--reset-shotdeck-inbox"], check=True, timeout=45, cwd=directory)
         if catalog.shotdeck_inbox_path() != workspace / INBOX_NAME:
             raise SystemExit("Frozen sync did not restore the default inbox")

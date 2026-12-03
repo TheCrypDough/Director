@@ -44,6 +44,22 @@ Import an MP4 exported from ShotDeck to play and trim it locally. Director keeps
 
 When the private JPEG and imported MP4 carry the same exact ShotDeck shot ID, the still inspector offers **Matching motion**. In **Import a shot**, paste the clip's original ShotDeck shot URL into **Source link**. You can switch between the original JPEG and the local clip, pin the clip separately, or open its trim tools. The match uses the saved publisher link on the movie import. Saved pins of the still continue to render the still. Archive and Trash hide the clip from new matches until it is restored.
 
+### Automatically import matching motion exports
+
+Save the original ShotDeck MP4 and its metadata sidecar in the watched inbox. For `council.mp4`, name the sidecar `council.mp4.metadata.json`.
+
+```json
+{
+  "original_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "source_url": "https://shotdeck.com/shots?shotId=AbCd1234",
+  "title": "Council group shot",
+  "shot_size": "Medium wide shot",
+  "shot_type": ["Group shot"]
+}
+```
+
+Use the hash of the original MP4 and the verified source link for that export. You can also provide `shotdeck_id`, `film`, and `year`. Director processes up to two export files per refresh. MP4s wait for a sidecar, and a corrected sidecar makes the pair eligible again. Director uses FFmpeg to check the video, keeps the original bytes, and applies the same private-reference controls as a manual import. Shot sources counts clips separately from deck ZIPs. A still and its clip can arrive in either order. Open the still inspector after both have arrived to see **Matching motion**.
+
 ## Private ShotDeck feed
 
 From **Shot sources**, select **Open private ShotDeck feed** to view the current workspace’s imported frames as JSON. The feed starts empty and updates as Director imports new deck exports, including those picked up from `shotdeck-inbox`.

@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -64,6 +65,97 @@ class ExportInboxFlowTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0 if expect_success else 1, result.stderr)
         return json.loads(result.stdout) if expect_success else result.stderr
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional for browsing")
+    def test_truncated_motion_does_not_block_an_independent_export(self):
+        with TemporaryDirectory(prefix="director-motion-validation-") as directory:
+            root = Path(directory)
+            workspace = root / "workspace"
+            watched = root / "Watched clips"
+            watched.mkdir()
+            self.change_inbox(workspace, "--set-shotdeck-inbox", watched)
+            healthy = watched / "02 good.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                            "testsrc2=size=160x96:rate=12:duration=4", "-pix_fmt", "yuv420p",
+                            "-movflags", "+faststart", str(healthy)], check=True, timeout=20)
+            raw = healthy.read_bytes()
+            truncated = watched / "01 incomplete.mp4"
+            truncated.write_bytes(raw[:len(raw) * 2 // 3])
+            for path, source in ((truncated, "CRCFAIL1"), (healthy, "CRCOK001")):
+                path.with_name(path.name + ".metadata.json").write_text(json.dumps({
+                    "source_url": "https://shotdeck.com/shots?shotId=" + source,
+                    "original_sha256": sha256(path.read_bytes()).hexdigest(),
+                }), encoding="utf-8")
+            result = self.refresh_closed_workspace(workspace, "partial")["shotdeck_inbox"]
+            self.assertEqual((result["processed_clips"], result["retrying"]), (1, 1))
+            self.assertIn(truncated.name, result["last_error"])
+            with running_workspace(workspace) as origin:
+                clip_id, = request_json(origin, "/api/desk/state")["clips"].keys()
+                kept = request_json(origin, "/api/shots/" + clip_id)
+                self.assertEqual(kept["original_provenance"]["source_url"], "https://shotdeck.com/shots?shotId=CRCOK001")
+
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional for browsing")
+    def test_watched_motion_retries_and_matches_an_original_still(self):
+        with TemporaryDirectory(prefix="director-motion-inbox-") as directory:
+            root = Path(directory)
+            workspace = root / "workspace"
+            watched = root / "Selected originals"
+            watched.mkdir()
+            first, second = watched / "Council.mp4", watched / "Another council.mp4"
+            self.change_inbox(workspace, "--set-shotdeck-inbox", watched)
+            for path, pattern in ((first, "testsrc2"), (second, "smptebars")):
+                subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                                f"{pattern}=size=96x64:rate=12:duration=1", "-pix_fmt", "yuv420p", str(path)],
+                               check=True, timeout=20)
+
+            def sidecar(path, publisher_id, digest):
+                path.with_name(path.name + ".metadata.json").write_text(json.dumps({
+                    "original_sha256": digest, "source_url": "https://shotdeck.com/shots?shotId=" + publisher_id,
+                    "film": "Test Council", "title": "Council group shot", "shot_type": ["Group shot"],
+                }), encoding="utf-8")
+
+            self.assertNotIn("shotdeck_inbox", self.refresh_closed_workspace(workspace))
+            source_a, source_b = "COUNCILA", "COUNCILB"
+            sidecar(first, source_a, "0" * 64)
+            sidecar(second, source_b, sha256(second.read_bytes()).hexdigest())
+            partial = self.refresh_closed_workspace(workspace, "partial")["shotdeck_inbox"]
+            self.assertEqual((partial["imported"], partial["processed_clips"], partial["retrying"]), (0, 1, 1))
+            self.assertIn("original MP4's matching SHA-256", partial["last_error"])
+
+            still = watched / "Council deck.zip"
+            still.write_bytes(deck(("Council group shot.jpg", JPEG)).getvalue())
+            still.with_name(still.name + ".metadata.json").write_text(json.dumps({
+                sha256(JPEG).hexdigest(): {"source_url": "https://shotdeck.com/shots?shotId=" + source_a,
+                                          "shot_size": "Medium wide shot"},
+            }), encoding="utf-8")
+            sidecar(first, source_a, sha256(first.read_bytes()).hexdigest())
+            synced = self.refresh_closed_workspace(workspace)["shotdeck_inbox"]
+            self.assertEqual((synced["imported"], synced["processed_clips"], synced["imported_clips"]), (1, 1, 2))
+            self.assertNotIn("shotdeck_inbox", self.refresh_closed_workspace(workspace))
+
+            with running_workspace(workspace) as origin:
+                still_item, = request_json(origin, "/api/shots?collection=shotdeck")["shots"]
+                clip, = request_json(origin, "/api/desk/matched-clips?id=" + still_item["id"])["clips"]
+                attached = request_json(origin, "/api/shots/" + clip["id"])
+                self.assertTrue(attached["private_shotdeck_reference"])
+                self.assertEqual(attached["original_provenance"]["source_url"].split("=")[-1], source_a)
+                self.assertEqual(attached["shot_type"], ["Group shot"])
+                with fetch(origin, clip["url"]) as movie:
+                    self.assertEqual(movie.read(), first.read_bytes())
+                range_request = urllib.request.Request(origin + clip["url"], headers={"Range": "bytes=0-11"})
+                with LOOPBACK.open(range_request, timeout=6) as partial_video:
+                    self.assertEqual(partial_video.status, 206)
+                    self.assertEqual(partial_video.read(), first.read_bytes()[:12])
+
+            duplicate = watched / "Conflicting label.mp4"
+            duplicate.write_bytes(first.read_bytes())
+            sidecar(duplicate, source_b, sha256(first.read_bytes()).hexdigest())
+            rejected = self.refresh_closed_workspace(workspace, "partial")["shotdeck_inbox"]
+            self.assertIn("different ShotDeck source", rejected["last_error"])
+            with running_workspace(workspace) as origin:
+                self.assertEqual(request_json(origin, "/api/desk/matched-clips?id=" + still_item["id"])["clips"], [clip])
+                self.assertEqual(len(request_json(origin, "/api/desk/state")["clips"]), 2)
 
     def test_chosen_inbox_persists_and_waits_for_a_completed_export(self):
         with TemporaryDirectory(prefix="director-export-inbox-") as directory:

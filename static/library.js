@@ -958,8 +958,11 @@ async function mountLibrary(el, ctx) {
       const count = status.total ?? status.count;
       const shotDeckRevision = status.revision ?? status.shotdeck_revision;
       const metadataChanged = shotDeckRevision !== undefined && shotDeckRevision !== knownShotDeckRevision;
-      if (version === request && (count !== knownSize || metadataChanged) && canRefresh())
+      if (version === request && (count !== knownSize || metadataChanged) && canRefresh()) {
+        if (!isShotDeck() && count !== knownSize) await ctx.refreshDesk();
+        if (version !== request || !canRefresh()) return;
         await load({ background: true });
+      }
     } catch {
       // Offline catch-up happens on the next poll or the next normal search.
     } finally {
@@ -1086,14 +1089,16 @@ async function mountSources(el, ctx, lastRefresh) {
   const inbox = status.shotdeck_inbox;
   const folder = `<code>${h(inbox.folder)}</code>`;
   const inboxLocation = inbox.custom_folder
-    ? `Watching ${folder} for exported deck ZIPs.`
-    : `Watching ${folder} in your Director data folder for exported deck ZIPs.`;
+    ? `Watching ${folder} for ShotDeck exports.`
+    : `Watching ${folder} in your Director data folder for ShotDeck exports.`;
+  const clipCount = inbox.imported_clips ?? 0;
   const inboxRow = `<section class="source-row" aria-labelledby="inbox-source">
     <div>
       <h2 id="inbox-source">ShotDeck inbox</h2>
       <p>${inboxLocation} Use the Director desktop window to choose another folder.</p>
-      <p>Add an optional <code>.zip.metadata.json</code> file beside a ZIP to fill in exact shot links and framing.</p>
+      <p>Deck ZIPs accept optional metadata. MP4s need a matching <code>.mp4.metadata.json</code> file.</p>
       <p>${inbox.imported_decks} ${inbox.imported_decks === 1 ? "deck" : "decks"} processed${inbox.retrying ? ` · ${inbox.retrying} awaiting retry` : ""}</p>
+      ${clipCount ? `<p>${clipCount} ${clipCount === 1 ? "clip" : "clips"} processed</p>` : ""}
       ${inbox.last_error ? `<p>${h(inbox.last_error)}</p>` : ""}
       <p><a href="/api/shotdeck/feed" target="_blank" rel="noopener noreferrer">Open private ShotDeck feed</a></p>
     </div>
@@ -1105,10 +1110,12 @@ async function mountSources(el, ctx, lastRefresh) {
     const refreshed = await ctx.api("/api/sync", {});
     await mountSources(el, ctx, refreshed.shotdeck_inbox);
   });
-  if (lastRefresh?.enriched) {
-    const count = lastRefresh.enriched;
-    $("#sync-status", el).textContent = `Applied ${count} metadata ${count === 1 ? "update" : "updates"}.`;
-  }
+  const enriched = lastRefresh?.enriched ?? 0;
+  const processedClips = lastRefresh?.processed_clips ?? 0;
+  const updates = [];
+  if (enriched) updates.push(`Applied ${enriched} metadata ${enriched === 1 ? "update" : "updates"}.`);
+  if (processedClips) updates.push(`Processed ${processedClips} ${processedClips === 1 ? "clip" : "clips"}.`);
+  if (updates.length) $("#sync-status", el).textContent = updates.join(" ");
   $$("[data-feed],[data-interval]", el).forEach(
     (b) =>
       (b.onchange = guard(async () => {
