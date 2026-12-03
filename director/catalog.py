@@ -670,20 +670,25 @@ class Catalog:
             raise ValueError("Page and page_size must be numbers.")
         offset = (page - 1) * page_size
         sort = params.get("sort", "relevance" if query else "newest")
-        if not query and selected_ids is None and not chosen_facets and sort in ("newest", "relevance"):
+        if not query and sort in ("newest", "relevance"):
             provenance = self._collection_provenance(collection)
             with self._db() as db:
                 browse_index.snapshot(db, browse_projection)
-                total = browse_index.count(db, provenance)
-                shots = ([visible_shot(json.loads(row[0])) for row in
-                          db.execute(newest_sql + " LIMIT ? OFFSET ?", (*args, page_size, offset))]
-                         if offset < total else [])
+                library_total = browse_index.count(db, provenance)
+                if selected_ids is not None or chosen_facets:
+                    total, payloads = browse_index.filter_page(db, provenance, chosen_facets,
+                                                               selected_ids, offset, page_size)
+                else:
+                    total = library_total
+                    payloads = (db.execute(newest_sql + " LIMIT ? OFFSET ?", (*args, page_size, offset))
+                                if offset < total else ())
+                shots = [visible_shot(json.loads(row[0])) for row in payloads]
                 facets = {field: [] for field in FACET_OUTPUT_FIELDS}
                 for field, value, amount, _, _ in browse_index.rows(db, provenance):
                     facets[field].append({"value": value, "count": amount})
             for values in facets.values():
                 values.sort(key=lambda choice: choice["value"].casefold())
-            return dict(shots=shots, total=total, library_total=total, page=page,
+            return dict(shots=shots, total=total, library_total=library_total, page=page,
                         page_size=page_size, pages=(total + page_size - 1) // page_size, facets=facets)
 
         with self._db() as db:
