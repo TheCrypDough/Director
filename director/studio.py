@@ -31,6 +31,7 @@ MCP_URL = "https://mcp.higgsfield.ai/mcp"
 MAX_DECK_MEDIA = 210 * 1024 * 1024
 MAX_BOARDS = 100
 MAX_FOLDERS = 200
+MAX_FRAMES = 200
 INACTIVE_PROJECT_STATES = ("archived", "trashed")
 
 
@@ -74,6 +75,15 @@ def bounded_number(value, low, high, name):
     if not math.isfinite(result) or not low <= result <= high:
         raise StudioError(f"{name} must be between {low} and {high}")
     return result
+
+
+def pin_selection(values, label, limit):
+    if not isinstance(values, list) or not values or any(not isinstance(value, str) or not value for value in values):
+        raise StudioError(f"Select at least one {label}.")
+    selection = list(dict.fromkeys(values))
+    if len(selection) > limit:
+        raise StudioError(f"Select up to {limit} {label}s.")
+    return selection
 
 
 def tool_body(result):
@@ -449,8 +459,8 @@ class Studio:
         if existing and "origin_id" in existing:
             board["origin_id"] = existing["origin_id"]
         frames = board.setdefault("frames", [])
-        if not isinstance(frames, list) or len(frames) > 200:
-            raise StudioError("A board can contain at most 200 frames")
+        if not isinstance(frames, list) or len(frames) > MAX_FRAMES:
+            raise StudioError(f"A board can contain at most {MAX_FRAMES} frames")
         ids = set()
         for index, frame in enumerate(frames):
             if not isinstance(frame, dict):
@@ -473,6 +483,50 @@ class Studio:
 
     def _find(self, board_id):
         return next((board for board in self.state["boards"] if board["id"] == board_id), None)
+
+    def _pin_shots(self, payload):
+        project_ids = pin_selection(payload.get("project_ids"), "project", MAX_BOARDS)
+        shot_ids = pin_selection(payload.get("shot_ids"), "shot", MAX_FRAMES)
+        boards = {board["id"]: board for board in self.state["boards"]}
+        projects = self._projects()
+        for project_id in project_ids:
+            if project_id not in boards:
+                raise StudioError("Destination project not found. Refresh the project list and try again.", 404)
+            if self._inactive_project(boards[project_id], projects):
+                raise StudioError(f"Restore {boards[project_id]['title']} from Archive or Trash before adding shots.", 409)
+
+        shots = {}
+        for shot_id in shot_ids:
+            shot = self.catalog.get(shot_id)
+            if not shot:
+                raise StudioError("A selected shot could not be found. Refresh the library and try again.", 404)
+            title, framing = shot["title"], shot.get("shot_size", "")
+            normalized_title, normalized_framing = title.lower(), framing.lower()
+            if framing and normalized_title != normalized_framing and not normalized_title.startswith(normalized_framing + " · "):
+                title = f"{framing} · {title}"
+            shots[shot_id] = {"type": "shot", "shot_id": shot_id, "image_url": shot["thumbnail_url"],
+                              "title": title, "notes": "", "prompt": "", "duration": 3, "width": 300, "height": 170}
+
+        added = 0
+        for project_id in project_ids:
+            board = boards[project_id]
+            frames = board["frames"].copy()
+            pinned = {frame["shot_id"] for frame in frames
+                      if frame.get("type") != "note" and isinstance(frame.get("shot_id"), str)}
+            new_shots = [shot for shot_id, shot in shots.items() if shot_id not in pinned]
+            if not new_shots:
+                continue
+            for index, shot in enumerate(new_shots, start=len(frames)):
+                frames.append({**shot, "x": 40 + index % 4 * 350, "y": 40 + index // 4 * 235})
+            try:
+                boards[project_id] = self._board({**board, "frames": frames}, board)
+            except StudioError as error:
+                raise StudioError(f"Cannot add shots to {board['title']}. {error}", error.status) from error
+            added += len(new_shots)
+
+        if added:
+            self._save_projects(list(boards.values()), self.state["folders"])
+        return {"boards": copy.deepcopy([boards[project_id] for project_id in project_ids]), "added": added}
 
     def _set_lifecycle(self, board, status, expected_revision=None):
         if status not in (*INACTIVE_PROJECT_STATES, "active"):
@@ -530,6 +584,8 @@ class Studio:
                             "active_board_id": next(iter(active_ids), None), "active_board_ids": active_ids}
                 if method == "POST":
                     return self._create_board(payload.get("board", payload))
+            if parts == ["boards", "pin"] and method == "POST":
+                return self._pin_shots(payload)
             if parts and parts[0] == "folders":
                 return self._handle_folders(method, parts, payload)
             if parts == ["import"] and method == "POST":

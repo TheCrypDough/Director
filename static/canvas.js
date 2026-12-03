@@ -25,9 +25,7 @@ async function save(ctx, board, redraw = true) {
     board,
     "PUT",
   );
-  if (ctx.state.board?.id === board.id) ctx.state.board = updated;
-  const i = ctx.state.boards.findIndex((b) => b.id === board.id);
-  if (i >= 0) ctx.state.boards[i] = updated;
+  ctx.rememberBoard(updated);
   if (redraw) {
     await ctx.sidebars();
     if (ctx.state.page === "canvas") await ctx.route();

@@ -16,19 +16,25 @@ function projectTree(state) {
   return { children, projects };
 }
 
-function projectOptions(state, { selected = null, exclude = null, destinations = false } = {}) {
+function projectLocations(state, exclude) {
   const { children } = projectTree(state);
-  function options(parent, path) {
-    return (children.get(parent) || []).map(item => {
-      if (item.id === exclude || item.lifecycle) return "";
+  const locations = [];
+  function visit(parent, path) {
+    for (const item of children.get(parent) || []) {
+      if (item.id === exclude || item.lifecycle) continue;
       const title = item.title || "Untitled film";
-      const nextPath = [...path, title];
-      const option = destinations && item.kind === "folder" ? "" :
-        `<option value="${h(item.id)}" ${item.id === selected ? "selected" : ""}>${h(nextPath.join(" › "))}</option>`;
-      return option + options(item.id, nextPath);
-    }).join("");
+      locations.push({ id: item.id, kind: item.kind, title, path });
+      visit(item.id, [...path, title]);
+    }
   }
-  return (destinations ? "" : '<option value="">Top level</option>') + options(null, []);
+  visit(null, []);
+  return locations;
+}
+
+function projectOptions(state, { selected = null, exclude = null } = {}) {
+  return '<option value="">Top level</option>' + projectLocations(state, exclude).map(({ id, title, path }) =>
+    `<option value="${h(id)}" ${id === selected ? "selected" : ""}>${h([...path, title].join(" › "))}</option>`
+  ).join("");
 }
 
 async function refreshProjects(ctx) {
@@ -211,40 +217,123 @@ function mountProjectSidebar(el, ctx, newProject) {
 
 function addToProject(ctx, ids, onAdded) {
   const active = ctx.state.board?.id;
-  const box = modal("Add to project or deck", `<form class="stack">
-    <label><span id="project-destination-label">Project or deck</span><select name="destination" aria-labelledby="project-destination-label">${projectOptions(ctx.state, { selected: active, destinations: true })}<option value="new">Create a new deck…</option></select></label>
-    <div class="stack" data-new-deck hidden><label>Deck title<input name="title" maxlength="200"></label>
-    <label><span id="project-location-label">Location</span><select name="parent_id" aria-labelledby="project-location-label">${projectOptions(ctx.state)}</select></label></div>
+  const destinations = projectLocations(ctx.state).filter(item => item.kind === "project" && ctx.state.activeBoardIds.has(item.id));
+  const box = modal("Add to project or deck", `<form class="stack project-picker">
+    <fieldset class="project-picker-existing" aria-label="Existing projects and decks" aria-describedby="project-picker-error" data-existing>
+      <label>Find a project or deck<input type="search" name="query" autocomplete="off" ${destinations.length ? "autofocus" : ""}></label>
+      <ul class="project-picker-list">${destinations.map(({ id, title, path }) => `<li>
+        <label class="project-picker-choice">
+          <input type="checkbox" name="project_ids" value="${h(id)}" aria-label="${h([...path, title].join(" › "))}" ${id === active ? 'aria-describedby="project-picker-active"' : ""}>
+          <span><strong>${h(title)}</strong>${path.length ? `<small>${h(path.join(" › "))}</small>` : ""}
+            ${id === active ? '<small id="project-picker-active">Current canvas</small>' : ""}
+          </span>
+        </label>
+      </li>`).join("")}</ul>
+      <p class="project-picker-status" role="status"></p>
+    </fieldset>
+    <button type="button" class="quiet project-picker-toggle" aria-expanded="false" aria-controls="project-picker-new" data-picker-toggle ${destinations.length ? "" : "hidden"}>Create a new deck…</button>
+    <fieldset class="stack" id="project-picker-new" aria-label="New deck" hidden>
+      <label>Deck title<input name="title" maxlength="200" aria-describedby="project-picker-error" ${destinations.length ? "" : "autofocus"}></label>
+      <label><span id="project-picker-location">Location</span><select name="parent_id" aria-labelledby="project-picker-location">${projectOptions(ctx.state)}</select></label>
+    </fieldset>
+    <p class="project-picker-error" id="project-picker-error" role="alert"></p>
     <button type="submit" class="primary">${ids.length === 1 ? "Add shot" : `Add ${ids.length} shots`}</button>
   </form>`);
   const form = $("form", box);
-  const fields = $("[data-new-deck]", form);
-  function updateDestination(focus = false) {
-    const creating = form.elements.destination.value === "new";
-    fields.hidden = !creating;
-    form.elements.title.required = creating;
-    if (creating && focus) form.elements.title.focus();
+  const existing = $("[data-existing]", form);
+  const newDeck = $("#project-picker-new", form);
+  const toggle = $("[data-picker-toggle]", form);
+  const list = $(".project-picker-list", form);
+  const status = $("[role=status]", form);
+  const error = $("#project-picker-error", form);
+  const submit = $("button[type=submit]", form);
+  const { query, title, parent_id: location } = form.elements;
+  const dialog = form.closest("dialog");
+  const close = $("#close-dialog", dialog);
+  const searchText = value => value.normalize("NFD").replace(/\p{Mark}/gu, "").toLowerCase();
+  const choices = $$("li", list).map(row => {
+    const input = $("input", row);
+    return { row, input, text: searchText(input.getAttribute("aria-label")) };
+  });
+  const selected = () => choices.filter(({ input }) => input.checked).map(({ input }) => input.value);
+  let creating = false;
+  let saving = false;
+  function updateStatus() {
+    const terms = searchText(query.value).trim().split(/\s+/).filter(Boolean);
+    let visible = 0;
+    for (const { row, text } of choices) {
+      row.hidden = !terms.every(term => text.includes(term));
+      if (!row.hidden) visible++;
+    }
+    list.hidden = !visible;
+    const count = selected().length;
+    const matchStatus = terms.length ? ` · ${visible ? `${visible} ${visible === 1 ? "match" : "matches"}` : "No matches"}` : "";
+    status.textContent = `${count} ${count === 1 ? "destination" : "destinations"} selected${matchStatus}`;
   }
-  form.elements.destination.onchange = () => updateDestination(true);
-  updateDestination();
+  function setMode(newMode) {
+    creating = newMode;
+    existing.hidden = creating;
+    newDeck.hidden = !creating;
+    title.required = creating;
+    title.removeAttribute("aria-invalid");
+    toggle.setAttribute("aria-expanded", String(creating));
+    toggle.textContent = creating ? "Back to existing projects" : "Create a new deck…";
+    error.textContent = "";
+    (creating ? title : query).focus();
+  }
+  function preventCancel(event) {
+    event.preventDefault();
+  }
+  toggle.onclick = () => setMode(!creating);
+  query.oninput = () => {
+    error.textContent = "";
+    updateStatus();
+  };
+  query.onkeydown = event => {
+    if (event.key === "Enter" && !event.isComposing) event.preventDefault();
+  };
+  list.onchange = () => {
+    error.textContent = "";
+    updateStatus();
+  };
+  title.oninput = () => {
+    title.removeAttribute("aria-invalid");
+    error.textContent = "";
+  };
+  setMode(!destinations.length);
+  updateStatus();
   form.onsubmit = guard(async event => {
     event.preventDefault();
-    const data = formValues(form);
-    const button = $("button[type=submit]", form);
-    button.disabled = true;
-    try {
-      if (data.destination === "new") {
-        const title = data.title.trim();
-        if (!title) throw Error("Give the deck a title.");
-        await ctx.createBoardWithShots({ title, parent_id: data.parent_id || null }, ids);
-      } else {
-        await ctx.pin(ids, undefined, data.destination);
-      }
-      closeModal();
-      await onAdded?.();
-    } finally {
-      button.disabled = false;
+    if (saving) return;
+    const projectIds = selected();
+    const deckTitle = title.value.trim();
+    error.textContent = "";
+    if (creating && !deckTitle) {
+      error.textContent = "Give the deck a title.";
+      title.setAttribute("aria-invalid", "true");
+      title.focus();
+      return;
     }
+    if (!creating && !projectIds.length) {
+      error.textContent = "Choose at least one project or deck.";
+      (choices.find(({ row }) => !row.hidden)?.input || query).focus();
+      return;
+    }
+    saving = submit.disabled = toggle.disabled = existing.disabled = newDeck.disabled = close.disabled = true;
+    dialog.addEventListener("cancel", preventCancel);
+    try {
+      if (creating) await ctx.createBoardWithShots({ title: deckTitle, parent_id: location.value || null }, ids);
+      else await ctx.pin(ids, undefined, projectIds);
+    } catch (err) {
+      error.textContent = err.message || "Couldn’t add those shots.";
+      return;
+    } finally {
+      saving = submit.disabled = toggle.disabled = existing.disabled = newDeck.disabled = close.disabled = false;
+      dialog.removeEventListener("cancel", preventCancel);
+      if (error.textContent) submit.focus();
+    }
+    if (form.isConnected && dialog.open) closeModal();
+    await onAdded?.();
   });
 }
 

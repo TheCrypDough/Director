@@ -44,6 +44,7 @@ const ctx = {
   syncLibraryHistory,
   updateBoards,
   selectBoard,
+  rememberBoard,
   pin,
   addToProject: (ids, onAdded) => addToProject(ctx, ids, onAdded),
   createBoardWithShots,
@@ -125,20 +126,31 @@ async function shotPins(ids, start = 0, position) {
 }
 function rememberBoard(board) {
   const index = state.boards.findIndex(item => item.id === board.id);
+  const isActive = state.board?.id === board.id;
+  if (state.boards[index]?.revision > board.revision || (isActive && state.board.revision > board.revision)) return;
   if (index < 0) state.boards.push(board);
   else state.boards[index] = board;
   state.activeBoardIds.add(board.id);
-  if (state.board?.id === board.id) state.board = board;
+  if (isActive) state.board = board;
 }
 async function finishPin(board, count) {
   rememberBoard(board);
-  state.selected.clear();
   await sidebars();
   toast(`${count === 1 ? "Shot" : `${count} shots`} pinned to ${board.title}`);
 }
-async function pin(ids, position, boardId = state.board?.id) {
-  if (!boardId) throw Error("Create or restore a project before pinning shots.");
-  const path = "/api/studio/boards/" + boardId;
+async function pin(ids, position, destination = state.board?.id) {
+  if (Array.isArray(destination)) {
+    const { boards, added } = await api("/api/studio/boards/pin", { project_ids: destination, shot_ids: ids });
+    const activeRevision = state.board?.revision;
+    for (const board of boards) rememberBoard(board);
+    if (state.board?.revision !== activeRevision && ["canvas", "film"].includes(state.page)) await route();
+    else await sidebars();
+    const label = boards.length === 1 ? boards[0].title : `${boards.length} selected decks`;
+    toast(added ? `Added ${added} ${added === 1 ? "pin" : "pins"} to ${label}` : `The selected shots are already in ${label}.`);
+    return;
+  }
+  if (!destination) throw Error("Create or restore a project before pinning shots.");
+  const path = "/api/studio/boards/" + destination;
   const { board } = await api(path);
   board.frames.push(...await shotPins(ids, board.frames.length, position));
   const result = await api(path, board, "PUT");
@@ -276,12 +288,13 @@ window.addEventListener("keydown", (e) => {
 });
 async function boot() {
   try {
-    const [, , originals] = await Promise.all([
+    const [, , shotdeck, originals] = await Promise.all([
       updateBoards(),
       refreshDesk(),
+      api("/api/library-size?collection=shotdeck"),
       api("/api/library-size?" + new URLSearchParams({collection: originalsCollection})),
     ]);
-    defaultLibraryCollection = originals.count ? originalsCollection : "shotdeck";
+    defaultLibraryCollection = shotdeck.count || !originals.count ? "shotdeck" : originalsCollection;
     state.libraryCollection = defaultLibraryCollection;
     await route();
   } catch (error) {

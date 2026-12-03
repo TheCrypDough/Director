@@ -625,7 +625,10 @@ function writeDeck(file, images, stem) {
     shot_type: ['Establishing shot'],
     director: 'Dana Fuji', genre: 'Drama',
   });
-  await Promise.all([libraryResponse('director_originals'), page.goto(origin + '/?originals-check#library')]);
+  await Promise.all([libraryResponse('shotdeck'), page.goto(origin + '/?originals-check#library')]);
+  await page.locator('[data-reference-scope="shotdeck"][aria-pressed="true"]').waitFor();
+  assert.equal(await page.locator(`.shot-card[data-shot="${directorOriginal.id}"]`).count(), 0);
+  await chooseCollection('Director originals', 'director_originals');
   await page.locator('[data-reference-scope="director_originals"][aria-pressed="true"]').waitFor();
   const originalCard = page.locator(`.shot-card[data-shot="${directorOriginal.id}"]`);
   await originalCard.getByText('The Lantern Room · Director originals', {exact: true}).waitFor();
@@ -660,7 +663,7 @@ function writeDeck(file, images, stem) {
   assert.equal(restoredOriginals.frames.find(frame => frame.shot_id === directorOriginal.id).title, 'Wide shot · Lantern in the corridor');
   assert.equal((await api('/api/shots?collection=director_originals')).total, 1);
   assert.equal((await api('/api/shots/' + directorOriginal.id)).provenance_kind, 'director_original');
-  check('Director originals default when present, with scoped search, titles, pinning and editable project restore');
+  check('ShotDeck opens first in a mixed workspace and originals remain available for search, titles, pinning and project restore');
 
   const moreOriginals = await page.evaluate(() => ['#657981', '#b98045'].map(color => {
     const canvas = document.createElement('canvas');
@@ -716,7 +719,7 @@ function writeDeck(file, images, stem) {
   assert.equal(await page.locator('.shot-card').count(), 2);
   check('repeated craft filters combine within and across facets and survive saved search, browser Back, and independent clearing');
 
-  await page.goto(origin + '/#discover');
+  await page.getByRole('link', {name: 'Discover', exact: true}).click();
   const recent = page.getByRole('region', {name: 'Recently added', exact: true});
   await recent.getByRole('button', {name: 'Lantern in the corridor Wide shot', exact: true}).click();
   const inspection = page.getByRole('navigation', {name: 'Browse shots', exact: true});
@@ -724,8 +727,19 @@ function writeDeck(file, images, stem) {
   await page.getByRole('heading', {name: 'Silhouette at the gate', exact: true}).waitFor();
   await inspection.getByRole('button', {name: 'Next shot', exact: true}).press('ArrowRight');
   await page.getByRole('heading', {name: 'Lantern in the corridor', exact: true}).waitFor();
+  await page.getByRole('button', {name: 'More from this title', exact: true}).click();
+  const sameTitle = page.locator('[data-inspection-results]');
+  await sameTitle.getByRole('button', {name: 'Inspect Bright corridor edge', exact: true}).waitFor();
+  assert.equal(await sameTitle.getByRole('button', {name: 'Inspect Lantern in the corridor', exact: true}).count(), 0);
+  assert.equal(await sameTitle.getByRole('button', {name: 'Inspect Silhouette at the gate', exact: true}).count(), 1);
+  await sameTitle.getByRole('button', {name: 'Inspect Bright corridor edge', exact: true}).click();
+  await page.getByRole('heading', {name: 'Bright corridor edge', exact: true}).waitFor();
+  await page.getByRole('button', {name: 'Back to inspected shot', exact: true}).click();
+  await page.getByRole('heading', {name: 'Lantern in the corridor', exact: true}).waitFor();
+  check('the shot inspector compares an exact-title peer and restores the original browsing context');
   await page.getByRole('button', {name: 'Find visually similar stills', exact: true}).click();
   const matching = page.getByRole('dialog', {name: 'Visual matches', exact: true});
+  const visualResults = matching.locator('#dialog-body');
   await matching.getByRole('button', {name: /Bright corridor edge/}).waitFor();
   await matching.getByRole('button', {name: 'Close', exact: true}).click();
   await page.getByRole('link', {name: 'Titles', exact: true}).click();
@@ -739,7 +753,7 @@ function writeDeck(file, images, stem) {
     name: 'fixture.png', mimeType: 'image/png', buffer: Buffer.from(originalBytes, 'base64'),
   });
   await page.getByRole('button', {name: 'Find matches', exact: true}).click();
-  await matching.getByRole('button', {name: /Lantern in the corridor/}).waitFor();
+  await visualResults.getByRole('button', {name: /Lantern in the corridor/}).waitFor();
   assert.equal((await api('/api/shots?collection=director_originals')).total, 3);
   await matching.getByRole('button', {name: 'Close', exact: true}).click();
   await page.getByRole('button', {name: 'All references', exact: true}).click();
@@ -771,8 +785,10 @@ function writeDeck(file, images, stem) {
   await originalCard.getByRole('button', {name: 'Inspect Lantern in the corridor', exact: true}).click();
   await page.getByRole('button', {name: 'Add to project…', exact: true}).click();
   const addProject = page.getByRole('dialog', {name: 'Add to project or deck', exact: true});
-  const destinations = addProject.getByLabel('Project or deck', {exact: true});
-  await destinations.selectOption({label: 'Look development › Interior selects'});
+  const destinationSearch = addProject.getByRole('searchbox', {name: 'Find a project or deck', exact: true});
+  const interiorName = 'Look development › Interior selects';
+  await destinationSearch.fill('interior');
+  await addProject.getByRole('checkbox', {name: interiorName, exact: true}).check();
   await addProject.getByRole('button', {name: 'Add shot', exact: true}).click();
   await addProject.waitFor({state: 'hidden'});
   assert.deepEqual((await api('/api/studio/boards/' + interior.id)).board.frames.map(frame => frame.shot_id), [directorOriginal.id]);
@@ -782,7 +798,7 @@ function writeDeck(file, images, stem) {
   await page.getByLabel('Select Lantern in the corridor', {exact: true}).check();
   await page.getByLabel('Select Silhouette at the gate', {exact: true}).check();
   await page.getByRole('button', {name: 'Add selected to project…', exact: true}).click();
-  await destinations.selectOption('new');
+  await addProject.getByRole('button', {name: 'Create a new deck…', exact: true}).click();
   await addProject.getByLabel('Deck title', {exact: true}).fill('Late light');
   await addProject.getByLabel('Location', {exact: true}).selectOption(interior.id);
   await addProject.getByRole('button', {name: 'Add 2 shots', exact: true}).click();
@@ -791,6 +807,30 @@ function writeDeck(file, images, stem) {
   assert.equal(lateLight.parent_id, interior.id);
   assert.equal(lateLight.frames.length, 2);
   assert.equal((await api('/api/studio/boards/' + restoredOriginals.id)).board.frames.length, restoredOriginals.frames.length);
+
+  await page.locator('#multi').click();
+  await page.getByLabel('Select Silhouette at the gate', {exact: true}).check();
+  await page.getByLabel('Select Bright corridor edge', {exact: true}).check();
+  await page.getByRole('button', {name: 'Add selected to project…', exact: true}).click();
+  await destinationSearch.fill('interior');
+  await addProject.getByRole('checkbox', {name: interiorName, exact: true}).check();
+  await destinationSearch.fill('late light');
+  assert.equal(await addProject.getByRole('checkbox', {name: interiorName, exact: true}).count(), 0);
+  const lateLightName = `${interiorName} › Late light`;
+  await addProject.getByRole('checkbox', {name: lateLightName, exact: true}).check();
+  await destinationSearch.fill('');
+  assert.equal(await addProject.getByRole('checkbox', {name: interiorName, exact: true}).isChecked(), true);
+  assert.equal(await addProject.getByRole('checkbox', {name: lateLightName, exact: true}).isChecked(), true);
+  await addProject.getByRole('button', {name: 'Add 2 shots', exact: true}).click();
+  await addProject.waitFor({state: 'hidden'});
+  await projects.locator(`[data-project="${restoredOriginals.id}"].chosen`).waitFor();
+  const updatedLateLight = (await api('/api/studio/boards/' + lateLight.id)).board;
+  const updatedInterior = (await api('/api/studio/boards/' + interior.id)).board;
+  const expectedShots = (await api('/api/shots?collection=director_originals')).shots.map(shot => shot.id).sort();
+  assert.deepEqual(updatedLateLight.frames.map(frame => frame.shot_id).sort(), expectedShots);
+  assert.deepEqual(updatedInterior.frames.map(frame => frame.shot_id).sort(), expectedShots);
+  assert.deepEqual((await api('/api/studio/boards/' + restoredOriginals.id)).board.frames, restoredOriginals.frames);
+  check('one shot selection adds to multiple destinations across picker searches without duplicates or a canvas switch');
 
   const childRow = projects.locator(`[data-project-item="${lateLight.id}"]`);
   const targetRow = projects.locator(`[data-project-item="${restoredOriginals.id}"]`);
@@ -803,8 +843,33 @@ function writeDeck(file, images, stem) {
   await targetRow.locator('..').getByRole('button', {name: 'Late light', exact: true}).waitFor();
   const reordered = (await api('/api/studio/boards/' + lateLight.id)).board;
   assert.equal(reordered.parent_id, restoredOriginals.id);
-  assert.deepEqual(reordered.frames, lateLight.frames);
+  assert.deepEqual(reordered.frames, updatedLateLight.frames);
   check('folders and sub-decks keep stable canvases through moves, and single or bulk shots can be added without changing the active project');
+
+  await page.getByRole('button', {name: 'Inspect Bright corridor edge', exact: true}).click();
+  await page.getByRole('button', {name: 'Add to project…', exact: true}).click();
+  await addProject.getByRole('checkbox', {name: 'Restored originals smoke test', exact: true}).check();
+  let releasePinReply, acknowledgePin;
+  const holdPinReply = new Promise(resolve => { releasePinReply = resolve; });
+  const pinCommitted = new Promise(resolve => { acknowledgePin = resolve; });
+  await page.route('**/api/studio/boards/pin', async route => {
+    const response = await route.fetch();
+    acknowledgePin(response.ok());
+    await holdPinReply;
+    await route.fulfill({response});
+  }, {times: 1});
+  try {
+    await addProject.getByRole('button', {name: 'Add shot', exact: true}).click();
+    assert.equal(await pinCommitted, true);
+    if (!(await drawer.isVisible())) await addProject.getByRole('button', {name: 'Canvas', exact: true}).click();
+    await drawer.getByRole('button', {name: 'Open full canvas', exact: true}).click();
+    await page.getByText(`${restoredOriginals.frames.length} items on canvas`, {exact: true}).waitFor();
+  } finally {
+    releasePinReply();
+  }
+  await page.getByText(`${restoredOriginals.frames.length + 1} items on canvas`, {exact: true}).waitFor();
+  await page.locator('.stage').getByRole('button', {name: /Bright corridor edge/}).waitFor();
+  check('the full canvas refreshes when an in-flight destination pin completes after navigation');
 
   await page.goto(origin + '/#library?collection=shotdeck');
   await page.getByRole('button', {name: 'Import ShotDeck deck', exact: true}).click();
@@ -872,7 +937,7 @@ function writeDeck(file, images, stem) {
   assert(!lifecycleListing.active_board_ids.includes(restoredOriginals.id));
   assert(!lifecycleListing.active_board_ids.includes(lateLight.id));
   assert.equal(lifecycleListing.boards.find(item => item.id === restoredOriginals.id).lifecycle, 'archived');
-  assert.deepEqual(lifecycleListing.boards.find(item => item.id === lateLight.id).frames, lateLight.frames);
+  assert.deepEqual(lifecycleListing.boards.find(item => item.id === lateLight.id).frames, updatedLateLight.frames);
   await projects.getByRole('button', {name: 'Archive', exact: true}).click();
   await projects.getByRole('button', {name: `Restore ${restoredOriginals.title}`, exact: true}).click();
   await projects.getByText('No archived projects.', {exact: true}).waitFor();
@@ -906,7 +971,7 @@ function writeDeck(file, images, stem) {
   await projects.getByRole('button', {name: 'Close projects', exact: true}).click();
   await page.getByRole('heading', {name: restoredOriginals.title, level: 1, exact: true}).waitFor();
   await page.setViewportSize({width: 1440, height: 1000});
-  assert.deepEqual((await api('/api/studio/boards/' + lateLight.id)).board.frames, lateLight.frames);
+  assert.deepEqual((await api('/api/studio/boards/' + lateLight.id)).board.frames, updatedLateLight.frames);
   check('archive and trash protect nested canvases, restore their locations, and recover the last active project on mobile');
 
   await page.goto(origin + '/#titles?collection=all');
