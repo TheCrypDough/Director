@@ -112,7 +112,7 @@ Page positions advance after processing completes. If a request fails, committed
 
 ## Refresh with the interface closed
 
-Run the native executable with `--sync` for a single refresh without opening a window or browser. For repeated runs with your OS scheduler, use `--sync --due-only` to check the inbox every time and refresh enabled remote feeds only when they are due. The packaged command uses Director's bundled Python. Use the same data folder shown by **Open my data folder** in the native window. Omit `--data-dir` to use the native default or the scheduler's `DIRECTOR_DATA_DIR` environment value.
+Run the native executable with `--sync` for a single refresh without opening a window or browser. For repeated runs with your OS scheduler, use `--sync --due-only` to check the inbox every time and refresh enabled remote feeds only when they are due. Pass `--data-dir` with the folder shown by **Open my data folder** to keep the task tied to that workspace. Without that argument, both launchers use `DIRECTOR_DATA_DIR` when set. Otherwise, the native launcher uses the remembered desktop workspace if valid, then falls back to its default. The Python source launcher uses its default.
 
 | Installation | Program or script | Arguments |
 | --- | --- | --- |
