@@ -12,7 +12,9 @@ from contextlib import closing
 from pathlib import Path
 
 from .catalog import FIELDS, LIST_FIELDS, SOURCE_TIMECODE_FIELDS
-from .reference_privacy import PRIVATE_SHOTDECK_FIELD, is_private_shotdeck_reference, retained_shotdeck_source
+from .reference_privacy import (PRIVATE_SHOTDECK_FIELD, exact_motion_source_id,
+                                is_private_shotdeck_reference, retained_shotdeck_source)
+from .shotdeck import RIGHTS_FIELDS
 
 
 class Desk:
@@ -41,6 +43,8 @@ class Desk:
         return self.file("/clips/" + row[0]) if row else None
 
     def handle(self, method, path, payload):
+        if method == "GET" and path == "/api/desk/matched-clips":
+            return {"clips": self.matched_clips(payload.get("id"))}
         if method == "POST" and path == "/api/desk/import-clip":
             return self.import_clip(payload)
         if method == "POST" and path == "/api/desk/trim":
@@ -81,6 +85,22 @@ class Desk:
                 return {"saved": payload.get("saved") is True}
         raise KeyError("Unknown desk action")
 
+    def matched_clips(self, still_id):
+        still = self.catalog.get(still_id)
+        if not still or still.get("provenance_kind") != "shotdeck_reference" or not still.get("shotdeck_id"):
+            return []
+        with closing(sqlite3.connect(self.db)) as db:
+            assets = dict(db.execute("SELECT shot, asset FROM clips"))
+        pairs = []
+        for shot in self.catalog.active_shots(list(assets)):
+            if exact_motion_source_id(shot) != still["shotdeck_id"]:
+                continue
+            url = "/clips/" + assets[shot["id"]]
+            clip = self.file(url)
+            if clip and clip.is_file():
+                pairs.append({"id": shot["id"], "title": shot["title"], "url": url})
+        return pairs
+
     @staticmethod
     def ffmpeg(args):
         binary = shutil.which("ffmpeg")
@@ -118,6 +138,10 @@ class Desk:
             if is_private_shotdeck_reference(payload):
                 metadata[PRIVATE_SHOTDECK_FIELD] = True
                 history = retained_shotdeck_source(payload)
+                supplied = {key: metadata[key] for key in RIGHTS_FIELDS if key in metadata}
+                if not history or (not exact_motion_source_id(payload)
+                                   and exact_motion_source_id({"original_provenance": supplied})):
+                    history = supplied
                 if history:
                     metadata["original_provenance"] = history
             shot = self.catalog.import_shot({**metadata, "image_base64": base64.b64encode(poster).decode()})

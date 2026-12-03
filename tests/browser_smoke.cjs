@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {setTimeout: delay} = require('node:timers/promises');
 const {execFileSync, spawn} = require('node:child_process');
+const {createHash} = require('node:crypto');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const root = path.resolve(__dirname, '..');
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'director-browser-smoke-'));
@@ -1351,6 +1352,7 @@ function writeDeck(file, images, stem) {
     '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=1', '-c:v', 'libx264', '-c:a', 'aac', toneClip]);
   const soundShot = await api('/api/desk/import-clip', {
     title: 'Synthetic sound reference', video_base64: fs.readFileSync(toneClip).toString('base64'),
+    source_url: 'https://shotdeck.com/shots?search=Sound+reference&shotId=FIXCLIP8',
   });
   const {board: soundBoard} = await api('/api/studio/boards', {title: 'Audio export check'});
   soundBoard.frames.push({id: 'audio-frame', shot_id: soundShot.id, duration: 1});
@@ -1372,6 +1374,36 @@ function writeDeck(file, images, stem) {
   assert.equal(audioManifest.clips_with_audio, 1);
   assert.equal(audioManifest.board.id, soundBoard.id);
   check('an imported clip with sound renders from Production and records its source audio in the manifest');
+
+  const linkedStill = await api('/api/shots', {
+    title: 'Synthetic still with matching clip', image_base64: firstPersonal,
+    original_sha256: createHash('sha256').update(Buffer.from(firstPersonal, 'base64')).digest('hex'),
+    source_url: 'https://shotdeck.com/shots?shotId=FIXCLIP8', provenance_kind: 'shotdeck_reference',
+  });
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto(origin + '/#library?collection=shotdeck');
+  await cardFor(linkedStill).locator('.still [data-inspect]').click();
+  const showMotion = inspector.getByRole('button', {name: 'Show clip', exact: true});
+  await showMotion.waitFor();
+  assert.equal(await inspector.locator('.inspection-media img').getAttribute('src'), linkedStill.image_url);
+  await showMotion.click();
+  const video = inspector.locator('.inspection-media video');
+  await video.waitFor();
+  assert.equal(await video.getAttribute('src'), (await api('/api/desk/state')).clips[soundShot.id]);
+  await inspector.getByRole('button', {name: 'Show still', exact: true}).click();
+  await inspector.locator('.inspection-media img').waitFor();
+  await showMotion.click();
+  const playing = await video.elementHandle();
+  await playing.evaluate(element => { element.loop = true; element.muted = true; return element.play(); });
+  assert.equal(await playing.evaluate(element => element.paused), false);
+  await page.keyboard.press('Escape');
+  await inspector.waitFor({state: 'hidden'});
+  await page.waitForFunction(element => element.paused, playing);
+  await cardFor(linkedStill).locator('.still [data-inspect]').click();
+  await inspector.getByRole('button', {name: 'Open clip details', exact: true}).click();
+  await inspector.getByRole('heading', {name: 'Export clip', exact: true}).waitFor();
+  await page.locator('#close-dialog').click();
+  check('an exact ShotDeck still opens its local matching clip and returns to the original JPEG on mobile');
 
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');

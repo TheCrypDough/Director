@@ -1008,6 +1008,17 @@ dialog.wide {
 .inspection-media .inspection-still-unavailable {
   min-height: clamp(120px, 26vw, 240px);
 }
+.matched-motion {
+  margin-block: 12px 16px;
+}
+.matched-motion h4 {
+  margin: 0 0 8px;
+}
+.matched-motion select {
+  display: block;
+  width: 100%;
+  margin-block: 6px 10px;
+}
 .shot-organization summary {
   width: fit-content;
   padding: 8px 0;

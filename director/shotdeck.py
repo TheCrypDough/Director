@@ -1,6 +1,7 @@
 """Read an owner's JPEG deck export into the local reference library."""
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import PurePosixPath
+import hashlib
 import json
 import os
 import re
@@ -10,7 +11,7 @@ import time
 import zipfile
 import zlib
 
-from .framing import PHOTOSHOP_APP13, XMP_APP1, resolve_labels
+from .framing import PHOTOSHOP_APP13, XMP_APP1, label, resolve_labels
 
 MAX_ARCHIVE = 256 * 1024 * 1024
 MAX_ENTRIES = 10000
@@ -21,6 +22,9 @@ SOURCE_SHOT = re.compile(r"https://shotdeck\.com/shots\?shotId=([A-Za-z0-9]{8,32
 INBOX_NAME = "shotdeck-inbox"
 INBOX_BATCH = 2
 INBOX_MAX_ENTRIES = 4096
+SIDECAR_SUFFIX = ".metadata.json"
+MAX_SIDECAR = 4 * 1024 * 1024
+IMAGE_CHECKSUM = re.compile(r"[0-9a-fA-F]{64}")
 
 
 def initialize_private_feed(catalog):
@@ -106,6 +110,61 @@ def reference_metadata(payload):
                 metadata_origin="User-supplied ShotDeck reference. Descriptive labels are entered by the user.")
 
 
+def unique_metadata_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("The ShotDeck metadata sidecar contains a duplicate key.")
+        result[key] = value
+    return result
+
+
+def read_inbox_metadata(stream):
+    from .catalog import list_metadata
+
+    data = stream.read(MAX_SIDECAR + 1)
+    if len(data) > MAX_SIDECAR:
+        raise ValueError("The ShotDeck metadata sidecar exceeds 4 MiB.")
+    try:
+        document = json.loads(data.decode("utf-8-sig"), object_pairs_hook=unique_metadata_keys)
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        raise ValueError("The ShotDeck metadata sidecar must contain valid UTF-8 JSON.") from error
+    if not isinstance(document, dict) or len(document) > MAX_ENTRIES:
+        raise ValueError("The ShotDeck metadata sidecar must map up to 10,000 JPEG SHA-256 keys to metadata.")
+    metadata = {}
+    for key, row in document.items():
+        if not IMAGE_CHECKSUM.fullmatch(key):
+            raise ValueError("ShotDeck metadata keys must be 64-character JPEG SHA-256 hashes.")
+        digest = key.lower()
+        if digest in metadata:
+            raise ValueError("The ShotDeck metadata sidecar contains a duplicate JPEG SHA-256.")
+        if not isinstance(row, dict) or row.keys() - {"source_url", "shotdeck_id", "shot_size", "shot_type"}:
+            raise ValueError("ShotDeck metadata entries accept only source_url, shotdeck_id, shot_size and shot_type.")
+        item = exact_source(dict(row, original_sha256=digest), digest)
+        if not item:
+            raise ValueError("Each ShotDeck metadata entry requires an exact ShotDeck shot URL.")
+        if "shotdeck_id" in row and row["shotdeck_id"] != item["shotdeck_id"]:
+            raise ValueError("An explicit shotdeck_id must match the ShotDeck shot URL.")
+        if "shot_size" in row:
+            value = row["shot_size"]
+            size = label(value, explicit=True) if isinstance(value, str) else None
+            if size in (None, "?"):
+                raise ValueError("ShotDeck metadata shot_size must be a recognized framing label.")
+            item["shot_size"] = size
+        if "shot_type" in row:
+            values = row["shot_type"]
+            if (not isinstance(values, list) or not 1 <= len(values) <= 40 or
+                    any(not isinstance(value, str) or not 1 <= len(value) <= 80
+                        or not value.isprintable() or not value.strip() for value in values)):
+                raise ValueError("ShotDeck metadata shot_type must contain 1–40 text labels up to 80 characters each.")
+            classifications = list_metadata("shot_type", values)
+            if not classifications:
+                raise ValueError("ShotDeck metadata shot_type must contain a nonempty classification.")
+            item["shot_type"] = classifications
+        metadata[digest] = dict(item, original_sha256=digest)
+    return metadata
+
+
 def check_jpeg(data, framing_filename=None):
     """Validate frame and scan markers while keeping the archive's exact byte stream."""
     if not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
@@ -172,10 +231,10 @@ def image_members(pack):
     return images
 
 
-def import_deck(catalog, archive, defaults=None, *, complete=None):
+def import_deck(catalog, archive, defaults=None, *, complete=None, deck_metadata=None):
     if isinstance(archive, (str, os.PathLike)):
         with open(archive, "rb") as source:
-            return import_deck(catalog, source, defaults, complete=complete)
+            return import_deck(catalog, source, defaults, complete=complete, deck_metadata=deck_metadata)
     defaults = defaults or {}
     metadata = {key: defaults[key] for key in ("film", "year", "shot_size") if defaults.get(key)}
     try:
@@ -193,6 +252,8 @@ def import_deck(catalog, archive, defaults=None, *, complete=None):
             images = image_members(pack)
             ids = {}
             imported = 0
+            enriched = 0
+            pending_metadata = dict(deck_metadata or {})
             with catalog._lock, ExitStack() as rollback:
                 with catalog._db() as db:
                     db.execute("BEGIN IMMEDIATE")
@@ -200,15 +261,26 @@ def import_deck(catalog, archive, defaults=None, *, complete=None):
                         data = pack.read(member)
                         name = PurePosixPath(member.filename).name
                         row = dict(metadata, title=name, original_filename=name)
+                        entry = pending_metadata.pop(hashlib.sha256(data).hexdigest(), None) if pending_metadata else None
+                        labels = {key: entry[key] for key in ("shot_size", "shot_type") if entry and key in entry}
+                        row = {**labels, **row}
                         shot, added = catalog._store(row, data, shotdeck=True, transaction=db, rollback=rollback)
+                        if entry:
+                            changed = catalog._enrich_inbox_shot(db, shot["id"], entry, labels)
+                            enriched += changed and not added
                         ids[shot["id"]] = None
                         imported += added
+                    if pending_metadata:
+                        raise ValueError("The ShotDeck metadata sidecar lists JPEG hashes that do not match any image in this ZIP.")
                     if complete:
                         complete(db)
                 rollback.pop_all()
     except (zipfile.BadZipFile, NotImplementedError, EOFError, zlib.error) as error:
         raise ValueError("The file is not a complete, supported ShotDeck JPEG ZIP.") from error
-    return {"imported": imported, "total": len(images), "ids": list(ids)}
+    result = {"imported": imported, "total": len(images), "ids": list(ids)}
+    if deck_metadata is not None:
+        result["enriched"] = enriched
+    return result
 
 
 def receive_deck(catalog, stream, size, defaults=None):
@@ -261,37 +333,70 @@ def inbox_files(folder):
             except FileNotFoundError:
                 continue
             if stat.S_ISREG(info.st_mode) and not is_link(info):
-                files[entry.name] = file_signature(info)
+                try:
+                    sidecar = file_signature((folder / (entry.name + SIDECAR_SUFFIX)).lstat())
+                except FileNotFoundError:
+                    sidecar = None
+                files[entry.name] = (file_signature(info), sidecar)
     return files
 
 
-def import_inbox_file(catalog, folder, name, signature, checked):
-    path = folder / name
+@contextmanager
+def inbox_stream(path, signature, kind):
+    def check_path():
+        current = path.lstat()
+        if (is_link(path.parent.lstat()) or is_link(current) or not stat.S_ISREG(current.st_mode)
+                or file_signature(current) != signature):
+            raise ValueError(f"The {kind} must be a regular local file and must stay unchanged during import.")
+        return current
+
+    check_path()
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     with os.fdopen(os.open(path, flags), "rb") as stream:
         initial_handle = os.fstat(stream.fileno())
+
         def check_signature():
-            current = path.lstat()
+            current = check_path()
             handle = os.fstat(stream.fileno())
             # Windows may report creation time for lstat ctime and metadata-change
             # time for fstat ctime. Compare each API's timestamps to its own baseline.
-            if (is_link(folder.lstat()) or is_link(current) or file_signature(current) != signature or
-                    not os.path.samestat(current, handle) or current.st_size != handle.st_size or
+            if (not os.path.samestat(current, handle) or current.st_size != handle.st_size or
                     current.st_mtime_ns != handle.st_mtime_ns or file_signature(handle) != file_signature(initial_handle)):
-                raise ValueError("The ZIP changed during import and will be retried.")
-
-        def complete(db):
-            check_signature()
-            db.execute("INSERT OR REPLACE INTO shotdeck_inbox VALUES (?,?,?,0,0,'')", (name, signature, checked))
+                raise ValueError(f"The {kind} changed during import and will be retried.")
 
         check_signature()
-        return import_deck(catalog, stream, complete=complete)
+        yield stream, check_signature
+
+
+def combined_signature(signatures):
+    archive, sidecar = signatures
+    return archive if sidecar is None else archive + "|" + sidecar
+
+
+def import_inbox_file(catalog, folder, name, signatures, checked):
+    archive, sidecar = signatures
+    with ExitStack() as files:
+        stream, check_zip = files.enter_context(inbox_stream(folder / name, archive, "ZIP"))
+        metadata = None
+        if sidecar is not None:
+            sidecar_path = folder / (name + SIDECAR_SUFFIX)
+            source, check_sidecar = files.enter_context(inbox_stream(sidecar_path, sidecar, "ShotDeck metadata sidecar"))
+            metadata = read_inbox_metadata(source)
+
+        def complete(db):
+            check_zip()
+            if sidecar is not None:
+                check_sidecar()
+            db.execute("INSERT OR REPLACE INTO shotdeck_inbox VALUES (?,?,?,0,0,'')",
+                       (name, combined_signature(signatures), checked))
+
+        return import_deck(catalog, stream, complete=complete, deck_metadata=metadata)
 
 
 def refresh_inbox(catalog):
     folder = catalog.data_dir / INBOX_NAME
     checked = time.time()
-    result = dict(attempted=0, processed=0, imported=0, queued=0)
+    result = dict(attempted=0, processed=0, imported=0, enriched=0, queued=0)
     try:
         files = inbox_files(folder)
     except (OSError, ValueError) as error:
@@ -305,21 +410,23 @@ def refresh_inbox(catalog):
                    db.execute("SELECT name,signature,failures,retry_at FROM shotdeck_inbox")}
         db.executemany("DELETE FROM shotdeck_inbox WHERE name=?", ((name,) for name in records.keys() - files.keys()))
     candidates = []
-    for name, signature in files.items():
+    for name, signatures in files.items():
+        signature = combined_signature(signatures)
         previous, failures, retry_at = records.get(name, (None, 0, 0))
         if previous != signature or (failures and retry_at <= checked):
-            candidates.append((failures if previous == signature else 0, name, signature))
+            candidates.append((failures if previous == signature else 0, name, signatures))
     result["queued"] = max(0, len(candidates) - INBOX_BATCH)
-    for failures, name, signature in sorted(candidates)[:INBOX_BATCH]:
+    for failures, name, signatures in sorted(candidates)[:INBOX_BATCH]:
         result["attempted"] += 1
         try:
-            batch = import_inbox_file(catalog, folder, name, signature, checked)
+            batch = import_inbox_file(catalog, folder, name, signatures, checked)
             result["imported"] += batch["imported"]
+            result["enriched"] += batch.get("enriched", 0)
             result["processed"] += 1
         except (OSError, ValueError) as error:
             message = error.strerror if isinstance(error, OSError) else str(error)
             retry_at = checked + min(3600, 60 * 2 ** min(failures, 6))
             with catalog._db() as db:
                 db.execute("INSERT OR REPLACE INTO shotdeck_inbox VALUES (?,?,?,?,?,?)",
-                           (name, signature, checked, failures + 1, retry_at, (message or "Inbox file unavailable")[:300]))
+                           (name, combined_signature(signatures), checked, failures + 1, retry_at, (message or "Inbox file unavailable")[:300]))
     return dict(result, **inbox_status(catalog))

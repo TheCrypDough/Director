@@ -16,9 +16,29 @@ Record **Media type** and **Source timecode** in the same editor when the source
 
 Save subsequent exports in `shotdeck-inbox` in your Director data folder. The normal scheduler checks the inbox on its 15-second cycle, alongside manual refresh and the native `--sync` command. With scheduled refresh disabled, use a manual refresh. Each pass checks up to two ZIPs. Incomplete copies stay in place and are retried. A completed replacement becomes eligible on the next pass. Director keeps the ZIPs, stores each unique frame once and retains framing edits and canvas pins. **New on ShotDeck** opens the publisher’s [Tuesday Drops](https://community.shotdeck.com/tuesday-drops/) for contemporary titles.
 
+### Add exact links and framing to an inbox deck
+
+For a deck named `my-deck.zip`, put optional `my-deck.zip.metadata.json` beside it in the inbox. Use the SHA-256 of each original JPEG inside the ZIP as the key. The sidecar supplies exact shot links you already verified and optional labels. It can cover any subset of the JPEGs in the deck.
+
+```json
+{
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef": {
+    "source_url": "https://shotdeck.com/shots?shotId=AbCd1234",
+    "shot_size": "Close-up",
+    "shot_type": ["Single", "Profile"]
+  }
+}
+```
+
+Replace the example key with the original file’s hash. On Windows, use `Get-FileHash -Algorithm SHA256` on the JPEG. On macOS and Linux, use `shasum -a 256`. Each entry requires the canonical shot URL. You can also supply `shotdeck_id` when it matches that URL. The optional `shot_size` takes a recognized framing label such as `Close-up` or `MCU`, and `shot_type` takes an array of one to 40 nonempty classifications up to 80 characters each. Director accepts UTF-8 JSON up to 4 MiB and 10,000 keys.
+
+The inbox detects a sidecar even when it arrives after the ZIP. It fills missing source links and fills missing framing labels on unedited shots. It keeps existing JPEG bytes, shot IDs, canvas pins and reviewed metadata. Invalid or conflicting entries put the ZIP and sidecar in retry. Correct the file or move it out of the inbox to let Director retry. Removing a processed sidecar preserves metadata already saved in the catalog.
+
 For a selected JPEG whose exact ShotDeck link you already have, the authenticated local `POST /api/shots` accepts the original `image_base64`, `provenance_kind` set to `shotdeck_reference`, the JPEG's `original_sha256`, and a `source_url` of the form `https://shotdeck.com/shots?shotId=AbCd1234`. Director checks the checksum and records `shotdeck_id` from the URL. An explicitly supplied `shotdeck_id` must match the link. This attaches the link you provide without contacting ShotDeck. Importing the same bytes enriches the existing record while retaining its ID and local annotations. Use this route only for authorized images you can match to their ShotDeck page.
 
 Import an MP4 exported from ShotDeck to play and trim it locally. Director keeps the clip's poster private when the import or its saved catalog record identifies ShotDeck. Remove protected references from the selection before publishing a public snapshot. The canvas bridge gives the AI host framing text for those references. The editable project format retains the source restriction for local transfers. The ShotDeck collection and feed count the original JPEGs.
+
+When the private JPEG and imported MP4 carry the same exact ShotDeck shot ID, the still inspector offers **Matching motion**. In **Import a shot**, paste the clip's original ShotDeck shot URL into **Source link**. You can switch between the original JPEG and the local clip, pin the clip separately, or open its trim tools. The match uses the saved publisher link on the movie import. Saved pins of the still continue to render the still. Archive and Trash hide the clip from new matches until it is restored.
 
 ## Private ShotDeck feed
 
