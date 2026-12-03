@@ -143,6 +143,14 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual([shot["id"] for shot in current["shots"]], ["retired", "original", "shotdeck"])
             self.assertEqual(current["facets"]["tags"], [])
             self.assertEqual(current["facets"], reader.search({"ids": "shotdeck"})["facets"])
+            with closing(sqlite3.connect(file)) as db, db:
+                order = db.execute("SELECT rowid FROM shots WHERE id='shotdeck'").fetchone()[0]
+                db.execute("INSERT OR REPLACE INTO shots(rowid,id,digest,origin,payload,media) VALUES (?,?,NULL,NULL,?,'reference.jpg')",
+                           (order, "replacement", json.dumps(dict(id="replacement", title="New", film="Nearby"))))
+            updated = reader.search({})
+            self.assertEqual([shot["id"] for shot in updated["shots"]], ["retired", "original", "replacement"])
+            self.assertEqual(reader.count("shotdeck"), 0)
+            self.assertEqual(updated["facets"], reader.search({"ids": "replacement"})["facets"])
 
     def test_stopword_only_query_ranks_exact_title_or_film_first(self):
         self.catalog._store(dict(title="And", film="Where"), self.image + b"older")

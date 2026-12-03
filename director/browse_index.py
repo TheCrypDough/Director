@@ -34,9 +34,9 @@ def _track_sql(condition):
 def _install_change_tracking(db):
     operations = (
         ("insert", "shots", """SELECT NEW.id AS id UNION SELECT id FROM shots
-                                WHERE digest = NEW.digest OR origin = NEW.origin"""),
+                                WHERE rowid = NEW.rowid OR digest = NEW.digest OR origin = NEW.origin"""),
         ("update", "shots", """SELECT OLD.id AS id UNION SELECT NEW.id UNION SELECT id FROM shots
-                                WHERE digest = NEW.digest OR origin = NEW.origin"""),
+                                WHERE rowid = NEW.rowid OR digest = NEW.digest OR origin = NEW.origin"""),
         ("delete", "shots", "SELECT OLD.id AS id"),
         ("insert", "retired_catalog_shots", "SELECT NEW.id AS id"),
         ("update", "retired_catalog_shots", "SELECT OLD.id AS id UNION SELECT NEW.id"),

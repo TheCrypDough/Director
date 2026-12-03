@@ -21,6 +21,8 @@ Keep the native window open while working. **Open Director** opens the active wo
 
 Choose **Open existing workspace…** to use a populated Director data folder, such as the checkout's `Director/userdata`. Open that folder directly to see its Knowledge files, private skills, projects and boards in the downloaded app. The launcher shows the current folder and remembers the selection for future desktop launches and native `--sync` runs. An explicit `DIRECTOR_DATA_DIR` or `--data-dir` override still takes precedence where supported.
 
+The first open of an older workspace builds the catalog's browse index. That work takes longer and uses additional SQLite storage for large existing catalogs. A [headless refresh](sources.md#refresh-with-the-interface-closed) with the new executable can build the index before opening the desktop window.
+
 To build a new Knowledge library, choose **Import reference folders…**. Select one source folder and choose **Yes** to add another or **No** to start importing. Director copies the originals into the current workspace, reports file and private skill counts, and opens Knowledge in your browser.
 
 ## Where personal work lives

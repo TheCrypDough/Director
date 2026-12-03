@@ -28,6 +28,8 @@ class ShotDeckImportTests(unittest.TestCase):
         self.catalog.import_shot({"image_base64": base64.b64encode(PATTERN_JPEG).decode(), "film": "Synthetic local project"})
         result = import_deck(self.catalog, deck(("Folder/Image 001.JPEG", JPEG)))
         self.assertEqual((result["imported"], result["total"]), (1, 1))
+        with self.catalog._db() as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM browse_changes LIMIT 1").fetchone())
         sid, = result["ids"]
         shot = self.catalog.get(sid)
         self.assertEqual((shot["title"], shot["subject_title"], shot["film"], shot["shot_size"]), ("Image 001.JPEG", "Image 001.JPEG", "", ""))
