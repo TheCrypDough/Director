@@ -2,13 +2,13 @@
 
 A local filmmaking workspace for Windows, macOS and Linux. Search a library of film stills, pin references to a canvas, direct a sequence with your own AI subscription, and render a film on your computer.
 
-**The shot library opens on your own ShotDeck deck exports.** Import a deck ZIP to see its original JPEGs and set the framing beneath each image. Projects, reference pixels and captions stay in your local workspace.
+**Start in the shot library.** Import your own ShotDeck deck ZIPs to see the original JPEGs and set the framing beneath each image. Projects, reference pixels and captions stay in your local workspace.
 
 To get a deck ZIP in ShotDeck, open the deck’s menu, choose **Export**, then choose **ZIP**. Director imports the files you select. It has no live entitlement to ShotDeck’s subscription catalog. [Official export guide](https://help.shotdeck.com/decks/export-a-deck/) · [ShotDeck image-use guidance](https://help.shotdeck.com/content/how-can-i-use-the-images-on-shotdeck/)
 
 ## Get Director
 
-Download Director 0.2.1 for Windows x64, macOS on Apple Silicon or Intel, and Linux x64 from [GitHub Releases](https://github.com/TheCrypDough/Director/releases/tag/v0.2.1). Extract the archive and open Director. The launcher opens your system browser and keeps the workspace running. Each download includes Python. On this computer, **Open existing workspace…** can select a source checkout’s `userdata` folder. Install FFmpeg to edit clips or render movies. [Installation and build guide](docs/install.md)
+Download Director for Windows x64, macOS on Apple Silicon or Intel, and Linux x64. Extract the archive and open Director. The launcher opens your system browser and keeps the workspace running. Each download includes Python. **Open existing workspace…** can select a source checkout’s `userdata` folder. Install FFmpeg to edit clips or render movies. [Latest GitHub release](https://github.com/TheCrypDough/Director/releases/latest) · [Installation and build guide](docs/install.md)
 
 To run from source, install Python 3.11 or later, then run these commands in a terminal.
 
@@ -40,7 +40,7 @@ Select one or more personal deck ZIPs in the import picker. Director keeps succe
 
 ## Field guide and skills
 
-The public installation includes **27 production skills** for direction, blocking, coverage, movement, continuity, lighting, sound, finishing and AI workflows. In **Field guide**, select a skill and choose **Use in AI chat** to apply it to the current project. Use the desktop launcher’s **Open existing workspace…** to reopen a populated Director data folder, or **Import reference folders…** to bring in source documents, diagrams and working editions. The Field guide lets you browse the imported documents and select their source-linked skills. Personal imports stay in the chosen data directory, outside Git. [Knowledge and import guide](docs/knowledge.md) · [Skill catalog](skills/manifest.json) · [NVIDIA SkillEvaluator results](docs/skill-evaluation.md)
+The public installation includes **27 production skills** for direction, blocking, coverage, movement, continuity, lighting, sound, finishing and AI workflows. In **Field guide**, select a skill and choose **Use in AI chat** to apply it to the current project. Use the desktop launcher’s **Open existing workspace…** to reopen a populated Director data folder, or **Import reference folders…** to bring in source documents, diagrams and working editions. Field guide documents can open linked local stills, timed clips and companion files. Personal imports stay in the chosen data directory, outside Git. [Knowledge and import guide](docs/knowledge.md) · [Skill catalog](skills/manifest.json) · [NVIDIA SkillEvaluator results](docs/skill-evaluation.md)
 
 ## Data and sharing
 

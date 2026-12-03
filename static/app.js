@@ -1,5 +1,5 @@
 import { $, $$, h, icon, api, toast, guard } from "./ui.js";
-import { mountLibrary, mountSources, importShot, originalsCollection, libraryFilterParams, readLibraryFilters } from "./library.js";
+import { mountLibrary, mountSources, importShot, originalsCollection, libraryFilterParams, readLibraryFilters, detail as inspectShot } from "./library.js";
 import { mountCanvas, mountCanvasDrawer, newProject } from "./canvas.js";
 import { mountChat } from "./chat.js";
 import { addToProject, mountProjectSidebar } from "./project-folders.js";
@@ -252,7 +252,7 @@ async function route() {
       if (state.board) cleanupPage = mountProduction(mount, state.board, api);
       else mount.innerHTML = '<header class="page-head"><h1>Production</h1></header><p>Create or restore a project from Projects to open production.</p>';
     }
-    if (state.page === "book") await mountKnowledge(mount, api);
+    if (state.page === "book") await mountKnowledge(mount, api, shot => inspectShot(shot, ctx));
     if (state.page === "feeds") await mountSources(mount, ctx);
   } catch (error) {
     if (revision === state.version)

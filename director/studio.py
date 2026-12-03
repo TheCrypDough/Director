@@ -766,7 +766,7 @@ class Studio:
         for key in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "HIGGSFIELD_MCP_ACCESS_TOKEN"):
             environment.pop(key, None)
         login_command = [binary, "login", "status"] if host == "codex" else [binary, "auth", "status", "--json"]
-        login = subprocess.run(login_command, capture_output=True, text=True, timeout=15, env=environment)
+        login = subprocess.run(login_command, capture_output=True, encoding="utf-8", timeout=15, env=environment)
         if host == "codex":
             subscription = login.returncode == 0 and "chatgpt" in (login.stdout + login.stderr).lower()
         else:
@@ -799,7 +799,8 @@ class Studio:
         else:
             command = [binary, "-p", "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--no-session-persistence", "--output-format", "text"]
         with tempfile.TemporaryDirectory(prefix="director-plan-", dir=self.root) as directory:
-            result = subprocess.run(command, input=prompt, cwd=directory, capture_output=True, text=True, timeout=180, env=environment)
+            result = subprocess.run(command, input=prompt, cwd=directory, capture_output=True,
+                                    encoding="utf-8", timeout=180, env=environment)
         if result.returncode:
             raise StudioError(f"{host} did not complete the plan. Check native login and subscription access. " + result.stderr[-1000:])
         response = result.stdout.strip()

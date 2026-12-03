@@ -16,6 +16,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 
+from director import __version__
 from director.runtime import WorkspaceInUse, configure_frozen_certificates, default_data_dir
 from director.server import LocalServer, ROOT
 
@@ -144,6 +145,7 @@ def self_test(output):
                 sources = json.loads(get("/api/sources"))["sources"]
                 page = get("/")
                 assert session.get("token"), "Session token unavailable"
+                assert session.get("version") == __version__, "Running Director version differs from the bundle"
                 assert shots["total"] == 0, "Pristine workspace contains reference shots"
                 assert not any(source["enabled"] for source in sources), "Pristine workspace has enabled feeds"
                 assert b"<html" in page.lower(), "Bundled web interface missing"
@@ -182,7 +184,7 @@ def self_test(output):
                         for row in inventory.read_text(encoding="utf-8").splitlines()[1:]:
                             package = row.split("\t", 1)[0].split(":", 1)[0]
                             assert (inventory.parent / package / "copyright").is_file(), "Bundled license missing: " + package
-                result = {"status": "ok", "frozen": bool(getattr(sys, "frozen", False)),
+                result = {"status": "ok", "version": __version__, "frozen": bool(getattr(sys, "frozen", False)),
                           "shots": shots["total"], "disabled_sources": len(sources), "static_bytes": len(page),
                           "fixture_image_bytes": len(original),
                           "private_fixture_import": "byte-identical"}

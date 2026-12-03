@@ -371,17 +371,19 @@ class StudioTests(unittest.TestCase):
             calls.append((command, kwargs))
             if "login" in command:
                 return subprocess.CompletedProcess(command, 0, "", "Logged in using ChatGPT")
-            return subprocess.CompletedProcess(command, 0, "Hold the opening shot and match the light.", "")
+            return subprocess.CompletedProcess(command, 0, "Hold the director’s opening shot and match the lumière.", "")
         with patch("director.studio.executable", return_value="codex"), patch("director.studio.subprocess.run", side_effect=runner), patch.dict("os.environ", {"OPENAI_API_KEY": "should-never-reach-host", "ANTHROPIC_API_KEY": "neither-should-this"}):
-            result = self.studio._host_run(self.board, {"host": "codex", "messages": [{"role": "user", "content": "How should I cut this?"}]}, {"id": "a" * 32})
-        self.assertIn("match the light", result["answer"])
+            result = self.studio._host_run(self.board, {"host": "codex", "messages": [{"role": "user", "content": "How should I cut the café scene’s first beat?"}]}, {"id": "a" * 32})
+        self.assertIn("match the lumière", result["answer"])
         command, kwargs = calls[-1]
         self.assertIn("--ignore-user-config", command)
         self.assertIn("shell_tool", command)
         self.assertIn("plugins", command)
         self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
         self.assertNotIn("ANTHROPIC_API_KEY", kwargs["env"])
-        self.assertIn("How should I cut this?", kwargs["input"])
+        self.assertEqual(kwargs["encoding"], "utf-8")
+        self.assertEqual(calls[0][1]["encoding"], "utf-8")
+        self.assertIn("How should I cut the café scene’s first beat?", kwargs["input"])
 
     def test_text_host_brief_has_selected_visual_metadata_without_private_fields(self):
         self.catalog.get = lambda shot_id: {"lighting": "soft rim light", "composition": "centered", "colors": ["blue"], "description": "a face https://private.example/source", "source_url": "https://private.example/source", "private_notes": "do not send me"}

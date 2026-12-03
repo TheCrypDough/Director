@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from .search import CatalogQuery
-from .shotdeck import INBOX_NAME, RIGHTS_FIELDS, check_jpeg, inbox_status, reference_metadata, refresh_inbox
+from .shotdeck import INBOX_NAME, RIGHTS_FIELDS, SOURCE_HOME, check_jpeg, exact_source, inbox_status, reference_metadata, refresh_inbox
 
 SEED_DIR = Path(__file__).parent / "seeds"
 MAX_IMAGE = 16 * 1024 * 1024
@@ -319,8 +319,11 @@ class Catalog:
         original = user_import and not source and payload.get("provenance_kind") == DIRECTOR_ORIGINAL
         if original:
             payload = dict(payload, source_name=ORIGINALS_SOURCE, metadata_origin=ORIGINALS_METADATA)
+        shotdeck_source = {}
         if shotdeck:
+            shotdeck_source = exact_source(payload, digest)
             payload = reference_metadata(payload)
+            payload.update(shotdeck_source)
             inspect_framing = not user_import and not clean(payload.get("shot_size"), 300)
             detected = check_jpeg(data, payload["original_filename"] if inspect_framing else None)
             if detected:
@@ -357,7 +360,7 @@ class Catalog:
                     shot["prior_provenance"]["provenance_kind"] = shot.get("provenance_kind", "personal_import")
                     shot.update({key: payload[key] for key in RIGHTS_FIELDS})
                     shot.update(provenance_kind="shotdeck_reference", original_sha256=digest,
-                                original_filename=payload["original_filename"])
+                                original_filename=payload["original_filename"], **shotdeck_source)
                     shot["original_provenance"] = {key: shot[key] for key in RIGHTS_FIELDS}
                     for key in ("film", "year", "shot_size"):
                         if not shot.get(key) and not shot.get("metadata_edited_at"):
@@ -368,6 +371,14 @@ class Catalog:
                         shot["title"] = clean(payload.get("title"), 300) or shot["original_filename"]
                     db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
                     return visible_shot(shot), True
+                if shotdeck_source:
+                    if (shot.get("source_url") not in (None, "", SOURCE_HOME, shotdeck_source["source_url"])
+                            or shot.get("shotdeck_id") not in (None, "", shotdeck_source["shotdeck_id"])):
+                        raise ValueError("This JPEG already has a different ShotDeck source.")
+                    if any(shot.get(key) != value for key, value in shotdeck_source.items()):
+                        shot.update(shotdeck_source)
+                        shot["original_provenance"] = {key: shot[key] for key in RIGHTS_FIELDS}
+                        db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
                 if original and existing[1] == digest and shot.get("provenance_kind") == "personal_import":
                     shot["prior_provenance"] = dict(shot.get("original_provenance", {}), provenance_kind="personal_import")
                     shot.update(provenance_kind=DIRECTOR_ORIGINAL, source_name=ORIGINALS_SOURCE,
@@ -395,7 +406,7 @@ class Catalog:
                 shot["provenance_kind"] = DIRECTOR_ORIGINAL
             if shotdeck:
                 shot.update(provenance_kind="shotdeck_reference", original_sha256=digest,
-                            original_filename=payload["original_filename"])
+                            original_filename=payload["original_filename"], **shotdeck_source)
             shot["original_provenance"] = {key: shot[key] for key in RIGHTS_FIELDS}
             media = sid + extension
             store_media(self.media_dir / media, data, rollback)
@@ -456,7 +467,8 @@ class Catalog:
             restricted = shot.get("provenance_kind") == "shotdeck_reference"
             sourced = (shot.get("provenance_kind") in {"shotdeck_reference", "licensed_source", DIRECTOR_ORIGINAL}
                        or ("provenance_kind" not in shot and bool(row[1])))
-            immutable = ("id", "image_url", "thumbnail_url", "added_at", "provenance_kind", "original_provenance", "original_sha256", "original_filename", "prior_provenance")
+            immutable = ("id", "image_url", "thumbnail_url", "added_at", "provenance_kind", "original_provenance",
+                         "original_sha256", "original_filename", "prior_provenance", "shotdeck_id")
             for key in immutable + (rights_fields if sourced else ()):
                 if key in payload and payload[key] != shot.get(key):
                     raise ValueError("Original source licensing, credit, provenance and image identity are read-only.")

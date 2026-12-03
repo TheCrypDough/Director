@@ -14,11 +14,13 @@ Use **Shot classifications** in the full metadata editor for additional descript
 
 Save subsequent exports in `shotdeck-inbox` in your Director data folder. The normal scheduler checks the inbox on its 15-second cycle, alongside manual refresh and the native `--sync` command. With scheduled refresh disabled, use a manual refresh. Each pass checks up to two ZIPs. Incomplete copies stay in place and are retried. A completed replacement becomes eligible on the next pass. Director keeps the ZIPs, stores each unique frame once and retains framing edits and canvas pins. **New on ShotDeck** opens the publisher’s [Tuesday Drops](https://community.shotdeck.com/tuesday-drops/) for contemporary titles.
 
+For a selected JPEG whose exact ShotDeck link you already have, the authenticated local `POST /api/shots` accepts the original `image_base64`, `provenance_kind` set to `shotdeck_reference`, the JPEG's `original_sha256`, and a `source_url` of the form `https://shotdeck.com/shots?shotId=AbCd1234`. Director checks the checksum and records `shotdeck_id` from the URL. An explicitly supplied `shotdeck_id` must match the link. This attaches the link you provide without contacting ShotDeck. Importing the same bytes enriches the existing record while retaining its ID and local annotations. Use this route only for authorized images you can match to their ShotDeck page.
+
 ## Private ShotDeck feed
 
 From **Shot sources**, select **Open private ShotDeck feed** to view the current workspace’s imported frames as JSON. The feed starts empty and updates as Director imports new deck exports, including those picked up from `shotdeck-inbox`.
 
-For a local script, request `/api/shotdeck/feed?limit=50` from the running workspace’s origin. The `shots` array lists frames newest first. Follow `next` for older pages until it returns `null`. Each frame’s `image_url` is relative to the same local origin. Check the first page again for new arrivals and use each frame’s `id` to recognize entries you already received.
+For a local script, request `/api/shotdeck/feed?limit=50` from the running workspace’s origin. The `shots` array lists frames newest first. Follow `next` for older pages until it returns `null`. Each frame’s `image_url` is relative to the same local origin. Entries with a supplied exact link include `source_url` and `shotdeck_id`. Check the first page again for new arrivals and use each frame’s `id` to recognize entries you already received.
 
 The server listens on loopback. Programs running on your computer can read the feed without a token. On first upgrade, Director orders existing frames by their original library import. Subsequent frames enter the feed when they join the ShotDeck collection.
 

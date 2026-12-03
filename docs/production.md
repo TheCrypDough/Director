@@ -61,6 +61,8 @@ The server checks native login status before invoking the host and requires an a
 
 The text-only brief includes selected catalog description, lighting, composition, color and camera metadata, alongside shot notes and timing. It excludes source URLs, arbitrary board fields and private production documents. A genuine native ChatGPT-account Codex invocation was verified with only a synthetic nonpersonal fixture and returned `DIRECTOR_SUBSCRIPTION_SMOKE_OK`; this establishes that tested installation's text path, not video generation entitlement.
 
+The 0.3.0 Windows release check sent a synthetic canvas prompt with Unicode punctuation through the live Codex subscription. The reply recovered metadata from the pinned frame. Director saved the result as a motion prompt and rendered a two-second local MP4. The read-only MCP bridge separately returned the fixture JPEG byte for byte.
+
 ## Sources and verification
 
 Official documentation was checked on 2026-12-01, with non-spending live discovery. The MCP protected-resource endpoint advertised header bearer authentication and account authorization. The connected Higgsfield `models_list` call with `type: "video"` and `input: "image"` returned live Seedance 2.5 and 2.0 schemas, each advertising a media-reference input. No provider quote, upload or generation request was made. The local tests use a simulated provider response to verify exact quote binding, one-use authorization, and the HTTPS-reference confirmation gate. FFmpeg rendered actual mixed-media MP4s and the frame bridge returned a pinned catalog JPEG in the tests. Installed Codex CLI `exec --help`, `mcp --help` and `login status` were inspected, and the local installation reported a ChatGPT account login.
