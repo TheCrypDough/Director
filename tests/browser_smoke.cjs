@@ -1342,6 +1342,33 @@ function writeDeck(file, images, stem) {
   assert.equal(await page.getByRole('link', {name:'Unsafe link',exact:true}).count(), 0);
   check('Field guide opens safe linked stills and timed clips, pages large companions, and returns to the original');
 
+  const toneClip = path.join(fixture, 'synthetic-tone.mp4');
+  execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=24:duration=1',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=1', '-c:v', 'libx264', '-c:a', 'aac', toneClip]);
+  const soundShot = await api('/api/desk/import-clip', {
+    title: 'Synthetic sound reference', video_base64: fs.readFileSync(toneClip).toString('base64'),
+  });
+  const {board: soundBoard} = await api('/api/studio/boards', {title: 'Audio export check'});
+  soundBoard.frames.push({id: 'audio-frame', shot_id: soundShot.id, duration: 1});
+  await api(`/api/studio/boards/${soundBoard.id}`, {board: soundBoard, expected_revision: soundBoard.revision}, 'PUT');
+  await page.setViewportSize({width: 1440, height: 1000});
+  await page.goto(origin + '/#film');
+  await page.reload();
+  const soundProject = page.locator(`[data-project="${soundBoard.id}"]`);
+  await page.getByRole('heading', {name: 'Make the cut', exact: true}).waitFor();
+  if (!(await soundProject.isVisible())) await page.getByRole('button', {name: 'Projects', exact: true}).click();
+  await soundProject.click();
+  await page.locator(`[data-project="${soundBoard.id}"].chosen`).waitFor();
+  await includeClipAudio.check();
+  await localRender.click();
+  await page.getByText(/Clip audio included/).waitFor({timeout: 60000});
+  const exportedManifest = await page.getByRole('link', {name: 'Render manifest'}).getAttribute('href');
+  const audioManifest = await (await page.request.get(origin + exportedManifest)).json();
+  assert.equal(audioManifest.audio, 'source-clips');
+  assert.equal(audioManifest.clips_with_audio, 1);
+  assert.equal(audioManifest.board.id, soundBoard.id);
+  check('an imported clip with sound renders from Production and records its source audio in the manifest');
+
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');
   assert.deepEqual(chatSends, [], 'No chat send requests');
