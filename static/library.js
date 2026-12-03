@@ -14,6 +14,7 @@ import {
 import {openVisualSearch} from "./visual-search.js";
 import {mountShotPalette} from "./shot-palette.js";
 import {mountTitles} from "./titles.js";
+import {bindShotOrganization, shotOrganization} from "./shot-lifecycle.js";
 
 const labels = {
   film: "Film",
@@ -330,6 +331,18 @@ function renderShotDetail(shot, ctx, box) {
   addElsewhere.textContent = "Add to project…";
   addElsewhere.onclick = () => ctx.addToProject([shot.id]);
   similar.after(addElsewhere);
+  if (!shot.lifecycle_state || shot.lifecycle_state === "active") {
+    info.insertAdjacentHTML("beforeend", shotOrganization("Organize shot"));
+    const organize = $(".shot-organization", info);
+    const version = ctx.state.version;
+    bindShotOrganization(organize, ctx.api, () => [shot.id], async () => {
+      ctx.state.selected.delete(shot.id);
+      if (!organize.isConnected || version !== ctx.state.version) return;
+      closeModal();
+      await ctx.route();
+      $("#shot-archive-link")?.focus();
+    });
+  }
   $("[data-add]", box).onclick = guard(async () => {
     await ctx.pin([shot.id]);
     closeModal();
@@ -510,7 +523,7 @@ async function mountLibrary(el, ctx) {
     $("#shot-results").dataset.layout = layout;
   }
   const canFullscreen = document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === "function";
-  el.innerHTML = `<header class="page-head"><div><h1>${isFav ? "Favorites" : "Shot library"}</h1>${isFav ? '<p class="subhead">References you’ve marked for another look.</p>' : ""}</div></header>
+  el.innerHTML = `<header class="page-head"><div><h1>${isFav ? "Favorites" : "Shot library"}</h1>${isFav ? '<p class="subhead">References you’ve marked for another look.</p>' : ""}</div><button type="button" id="shot-archive-link">Archive &amp; Trash</button></header>
   ${isFav ? "" : `<div class="reference-toolbar">
     <div class="reference-scopes" role="group" aria-label="Reference collection"><button type="button" data-reference-scope="${originalsCollection}">Director originals</button><button type="button" data-reference-scope="shotdeck">ShotDeck</button><button type="button" data-reference-scope="all">All references</button></div>
     <div class="row" id="shotdeck-actions" ${isShotDeck() ? "" : "hidden"}>
@@ -540,6 +553,10 @@ async function mountLibrary(el, ctx) {
   if (!isFav) $("#visual-search", el).onclick = () => openVisualSearch(
     ctx, collection(), (match, matches, position) => detail(match, ctx, matches, position),
   );
+  $("#shot-archive-link", el).onclick = () => {
+    ctx.state.shotRecoveryOrigin = location.hash;
+    ctx.go("shot-archive");
+  };
   const facetRows = field => facets[field === "tag" ? "tags" : field === "color" ? "colors" : field] || [];
   function facetOptions(field, placeholder, showCount = false) {
     const selected = facetValues(f[field]);
@@ -712,7 +729,7 @@ async function mountLibrary(el, ctx) {
       )}</select>
       ${canFullscreen ? `<button type="button" class="quiet" id="shot-fullscreen" ${document.fullscreenElement ? "hidden" : ""}>Full screen</button>` : ""}
       <button class="quiet" id="multi">${selection ? "Done" : "Select"}</button>
-    </div></div><div class="multi-actions row" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button><button id="add-many">Add selected to project…</button></div><div id="shot-results" class="shot-grid ${selection ? "selecting" : ""}" data-layout="${layout}">${r.shots.map((s) => card(s, ctx)).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : "No matching shots"}</h2><p>${isFav ? "Star a shot in the library to keep it here." : "Try a broader search, clear a filter, or import a reference."}</p></div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
+    </div></div><div class="multi-actions row" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button><button id="add-many">Add selected to project…</button>${shotOrganization(`Organize selected (${state.selected.size})`)}</div><div id="shot-results" class="shot-grid ${selection ? "selecting" : ""}" data-layout="${layout}">${r.shots.map((s) => card(s, ctx)).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : "No matching shots"}</h2><p>${isFav ? "Star a shot in the library to keep it here." : "Try a broader search, clear a filter, or import a reference."}</p></div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
     $("#shot-layout", body).onchange = guard(async (event) => {
       const layout = event.target.value;
       pendingShotLayout = layout;
@@ -765,6 +782,11 @@ async function mountLibrary(el, ctx) {
       if (!state.selected.size) return toast("Select a shot first");
       ctx.addToProject([...state.selected], finishSelection);
     };
+    bindShotOrganization($(".multi-actions .shot-organization", body), api, () => [...state.selected], async () => {
+      if (!isCurrent()) return;
+      if (page > 1) page = 1;
+      await finishSelection();
+    });
     $$("[data-page]", body).forEach(
       (b) =>
         (b.onclick = guard(async () => {
@@ -821,6 +843,7 @@ async function mountLibrary(el, ctx) {
         node.classList.toggle("selected", e.target.checked);
         $("#pin-many", body).textContent =
           `Pin selected (${state.selected.size})`;
+        $(".multi-actions .shot-organization summary", body).textContent = `Organize selected (${state.selected.size})`;
       };
     });
     if (background) window.scrollTo({ top: scrollTop, behavior: "instant" });

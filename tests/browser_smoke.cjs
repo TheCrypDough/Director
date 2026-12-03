@@ -1229,6 +1229,62 @@ function writeDeck(file, images, stem) {
   await page.setViewportSize({width: 1440, height: 1000});
   check('release-specific synopsis and official links persist, show the correct cover, and preserve a mobile stale draft');
 
+  const recoveryFirst = personalShots[0];
+  const recoverySecond = personalShots[1];
+  const {board: recoveryBoard} = await api('/api/studio/boards', {title: 'Shot recovery fixture'});
+  await api('/api/studio/boards/pin', {project_ids: [recoveryBoard.id], shot_ids: [recoveryFirst.id]});
+  await api('/api/desk/favorite', {id: recoverySecond.id, saved: true});
+  await page.goto(origin + '/#library?collection=all&film=Synthetic+rehearsal');
+  const cardFor = shot => page.locator(`.shot-card[data-shot="${shot.id}"]`);
+  await page.getByRole('button', {name: 'Select', exact: true}).click();
+  await cardFor(recoveryFirst).getByRole('checkbox').check();
+  await page.getByRole('link', {name: 'Favorites', exact: true}).click();
+  await page.getByRole('button', {name: 'Remove Film filter Synthetic rehearsal', exact: true}).click();
+  await page.getByRole('button', {name: 'Select', exact: true}).click();
+  await cardFor(recoverySecond).getByRole('checkbox').check();
+  await page.getByText('Organize selected (1)', {exact: true}).click();
+  await page.getByRole('button', {name: 'Move to Trash', exact: true}).click();
+  await cardFor(recoverySecond).waitFor({state: 'hidden'});
+  assert.equal((await api('/api/shots?' + new URLSearchParams({ids: recoveryFirst.id}))).total, 1);
+  const archiveLink = page.getByRole('button', {name: 'Archive & Trash', exact: true});
+  await archiveLink.click();
+  const archiveHeading = page.getByRole('heading', {name: 'Shot archive and trash', exact: true});
+  await archiveHeading.waitFor();
+  assert.equal(await archiveHeading.evaluate(heading => heading === document.activeElement), true);
+  await page.getByRole('button', {name: 'Trash (1)', exact: true}).click();
+  await page.setViewportSize({width: 390, height: 844});
+  await page.getByRole('button', {name: `Inspect ${recoverySecond.title}`, exact: true}).click();
+  const recoveryDialog = page.locator('#dialog[open]');
+  await recoveryDialog.getByRole('button', {name: 'Edit shot metadata', exact: true}).click();
+  await recoveryDialog.getByRole('textbox', {name: 'Description', exact: true}).fill('Edited while in Trash.');
+  await recoveryDialog.getByRole('button', {name: 'Save metadata', exact: true}).click();
+  await recoveryDialog.getByText('Edited while in Trash.', {exact: true}).waitFor();
+  assert.equal(await recoveryDialog.getByText('Organize shot', {exact: true}).count(), 0);
+  await recoveryDialog.getByRole('button', {name: 'Close', exact: true}).click();
+  await page.getByRole('button', {name: `Restore ${recoverySecond.title}`, exact: true}).click();
+  await page.getByRole('heading', {name: 'No shots in Trash', exact: true}).waitFor();
+  await page.getByRole('button', {name: 'Back to Favorites', exact: true}).click();
+  await cardFor(recoverySecond).waitFor();
+  assert.equal(await archiveLink.evaluate(button => button === document.activeElement), true);
+  await page.setViewportSize({width: 1440, height: 1000});
+
+  await page.goto(origin + '/#library?collection=all&film=Synthetic+rehearsal');
+  await cardFor(recoveryFirst).locator('[data-inspect]').first().click();
+  await recoveryDialog.getByText('Organize shot', {exact: true}).click();
+  await recoveryDialog.getByRole('button', {name: 'Archive', exact: true}).click();
+  await cardFor(recoveryFirst).waitFor({state: 'hidden'});
+  await archiveLink.click();
+  await page.getByRole('button', {name: 'Archive (1)', exact: true}).click();
+  const retained = await api('/api/studio/boards/' + recoveryBoard.id);
+  assert.equal(retained.board.frames[0].shot_id, recoveryFirst.id);
+  const originalAfterArchive = await page.request.get(origin + recoveryFirst.image_url);
+  assert.deepEqual(await originalAfterArchive.body(), Buffer.from(firstPersonal, 'base64'));
+  await page.getByRole('button', {name: `Restore ${recoveryFirst.title}`, exact: true}).click();
+  await page.getByRole('heading', {name: 'No archived shots', exact: true}).waitFor();
+  await page.getByRole('button', {name: 'Back to shot library', exact: true}).click();
+  await cardFor(recoveryFirst).waitFor();
+  check('individual shot Archive and Trash restore media and pins, keep metadata editing scoped, and clear selection across routes');
+
   const sample = await api('/api/desk/import-clip', {
     title: 'Rendered evidence clip',
     media_type: 'Music video',

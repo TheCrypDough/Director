@@ -46,6 +46,8 @@ Choose **Calculate still palette** in the inspector to sample the saved image wi
 
 In **Details**, choose a release when a title has more than one edition. Use **Add synopsis or links** to write a synopsis and save up to six named HTTPS links to a distributor, streaming service, or other source. The details stay in your local workspace and follow the release across collection views. Director opens a link only when you select it. Check availability on the linked site.
 
+Choose **Organize shot** in the inspector, or select a batch and open **Organize selected**, to archive a reference or move it to Trash. Both actions remove it from active browsing, search, title counts, and the private ShotDeck feed. Existing canvas pins and local media remain available. Open **Archive & Trash** from the library to restore a reference to its original collection. A batch can contain up to 100 shots.
+
 ## Fresh installations and upgrades
 
 Reference collections start empty on fresh installations. **All references** contains the frames you import and any material from feeds you configure. A newer export of a personal deck adds new ShotDeck frames without replacing older pins. A publisher-authorized integration is required for live access to its complete catalog.

@@ -167,6 +167,19 @@ def self_test(output):
                 assert frame["provenance_kind"] == "shotdeck_reference", "ShotDeck provenance missing"
                 assert json.loads(get("/api/shotdeck/status"))["total"] == 1, "ShotDeck count did not update"
                 assert get(frame["image_url"]) == original, "Reference pixels changed"
+                for action, state in (("archive", "archived"), ("trash", "trashed"), ("restore", "active")):
+                    move = urllib.request.Request(server.origin + "/api/shot-lifecycle",
+                        data=json.dumps({"action": action, "ids": [frame["id"]]}).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "Origin": server.origin,
+                                 "X-Director-Token": session["token"]})
+                    with client.open(move, timeout=10) as reply:
+                        assert json.load(reply)["state"] == state, "Saved shot lifecycle state differs"
+                    visible = json.loads(get(scoped))
+                    assert visible["total"] == int(state == "active"), "Shot lifecycle browse count differs"
+                    if state != "active":
+                        recovery = json.loads(get("/api/shot-lifecycle?state=" + state))
+                        assert [shot["id"] for shot in recovery["shots"]] == [frame["id"]], "Shot missing from recovery"
+                    assert get(frame["image_url"]) == original, "Shot lifecycle changed reference pixels"
                 assert (ROOT / "skills" / "director-reference-workflow" / "SKILL.md").is_file(), "Public workflow skill missing"
                 assert (ROOT / "docs" / "sources.md").is_file(), "Attribution documentation missing"
                 assert b"PolyForm Noncommercial License 1.0.0" in (ROOT / "LICENSE").read_bytes(), "Director license missing"
@@ -187,7 +200,7 @@ def self_test(output):
                 result = {"status": "ok", "version": __version__, "frozen": bool(getattr(sys, "frozen", False)),
                           "shots": shots["total"], "disabled_sources": len(sources), "static_bytes": len(page),
                           "fixture_image_bytes": len(original),
-                          "private_fixture_import": "byte-identical"}
+                          "private_fixture_import": "byte-identical", "shot_lifecycle": "archive-trash-restore"}
             finally:
                 server.shutdown()
                 thread.join(timeout=3)
