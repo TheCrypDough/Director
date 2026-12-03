@@ -1386,6 +1386,37 @@ dialog.wide {
   align-self: auto;
   margin: 0;
 }
+.production-soundtrack {
+  margin: 10px 0 14px;
+  max-width: 610px;
+}
+.production-soundtrack summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.production-soundtrack input[type="file"] {
+  min-width: 0;
+  width: 100%;
+}
+.production-soundtrack-level {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4ch;
+  align-items: center;
+  max-width: 320px;
+}
+.production-soundtrack-level > span {
+  grid-column: 1 / -1;
+}
+.production-soundtrack input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.production-soundtrack-level output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .production-clip-return {
   max-width: 610px;
   margin: 10px 0 14px;

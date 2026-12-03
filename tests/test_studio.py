@@ -1,5 +1,6 @@
 import json
 import io
+import math
 import os
 from array import array
 from pathlib import Path
@@ -246,6 +247,26 @@ class StudioTests(unittest.TestCase):
                 self.studio.handle("POST", "/api/studio/boards/" + self.board["id"] + "/render",
                                    {"include_clip_audio": "true"})
         self.assertEqual(self.catalog.requested, ["unknown"])
+
+    def test_soundtrack_options_refuse_paths_invalid_data_and_invalid_gain(self):
+        self.catalog.source = self.root / "synthetic-chart.jpg"
+        self.catalog.source.write_bytes(PATTERN_JPEG)
+        self.save([{"id": "still", "shot_id": "known-shot", "duration": 0.5}])
+        soundtrack = {"soundtrack_name": "Test.wav", "soundtrack_base64": "YWJj"}
+        endpoint = "/api/studio/boards/" + self.board["id"] + "/render"
+        with patch("director.studio.ffmpeg_path", return_value="ffmpeg"):
+            for changes, reason in [
+                ({"soundtrack_name": "../outside.wav"}, "filename"),
+                ({"soundtrack_name": "C:\\outside.wav"}, "filename"),
+                ({"soundtrack_name": "title\n.wav"}, "filename"),
+                ({"soundtrack_name": "list.m3u8"}, "support"),
+                ({"soundtrack_base64": "https://example.invalid/audio"}, "base64"),
+                ({"soundtrack_volume": float("inf")}, "volume"),
+                ({"soundtrack_volume": 1.1}, "volume"),
+            ]:
+                with self.subTest(changes=changes), self.assertRaisesRegex(StudioError, reason):
+                    self.studio.handle("POST", endpoint, {**soundtrack, **changes})
+        self.assertEqual(self.studio.state["jobs"], [])
 
     def test_download_traversal_and_secret_extensions_rejected(self):
         for path in ("/exports/../studio.json", "/exports/C:/secret.txt", "/exports/" + "a" * 32 + ".env", "/exports/%2e%2e/studio.json"):
@@ -638,6 +659,192 @@ class StudioTests(unittest.TestCase):
                                   "-c:a", "pcm_s16le", "-f", "s16le", "-"], capture_output=True, check=True).stdout
         self.assertGreaterEqual(len(decoded), 24000 * 4)
         self.assertFalse(any(decoded))
+
+    @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
+    def test_independent_soundtrack_pads_or_trims_and_mixes_with_clip_audio(self):
+        movie = self.root / "clip-tone.mp4"
+        source = self.root / "input-tone.wav"
+        subprocess.run([ffmpeg_path(), "-v", "error", "-f", "lavfi", "-i",
+                        "testsrc2=size=160x90:rate=12:duration=0.5", "-f", "lavfi", "-i",
+                        "sine=frequency=440:sample_rate=48000:duration=0.5", "-c:v", "libx264",
+                        "-c:a", "aac", str(movie)], check=True, capture_output=True)
+        self.catalog.source = self.root / "synthetic-chart.jpg"
+        self.catalog.source.write_bytes(PATTERN_JPEG)
+        self.studio.clip_path = lambda shot_id: movie if shot_id == "tone" else None
+        self.save([{"id": "still", "shot_id": "known-shot", "duration": 0.5},
+                   {"id": "motion", "shot_id": "tone", "duration": 0.5}])
+        endpoint = "/api/studio/boards/" + self.board["id"]
+
+        def payload(duration, **options):
+            subprocess.run([ffmpeg_path(), "-v", "error", "-y", "-f", "lavfi", "-i",
+                            f"sine=frequency=880:sample_rate=48000:duration={duration}", str(source)],
+                           check=True, capture_output=True)
+            return {"width": 160, "height": 90, "fps": 12,
+                    "soundtrack_name": "Separate score.wav",
+                    "soundtrack_base64": base64.b64encode(source.read_bytes()).decode("ascii"),
+                    **options}
+
+        def render(settings):
+            queued = self.studio.handle("POST", endpoint + "/render", settings)["job"]
+            serialized = (self.root / "studio.json").read_text(encoding="utf-8")
+            self.assertNotIn(settings["soundtrack_base64"], serialized)
+            for _ in range(400):
+                job = self.studio.handle("GET", "/api/studio/jobs/" + queued["id"])["job"]
+                if job["status"] in {"failed", "completed"}:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(job["status"], "completed", job.get("error"))
+            result = job["result"]
+            self.assertEqual(result["duration"], 1.0)
+            self.assertNotIn(settings["soundtrack_base64"], json.dumps(job))
+            manifest = json.loads(self.studio.file(result["manifest_url"]).read_text(encoding="utf-8"))
+            self.assertEqual(manifest["soundtrack"], result["soundtrack"])
+            self.assertEqual(manifest["board"], self.board)
+            self.assertNotIn(settings["soundtrack_base64"], json.dumps(manifest))
+            self.assertFalse(list(self.root.glob("director-render-*")))
+            output = self.studio.file(result["url"])
+            frames = subprocess.run([ffmpeg_path(), "-v", "error", "-i", str(output),
+                                     "-map", "0:v:0", "-f", "framemd5", "-"], text=True,
+                                    check=True, capture_output=True).stdout
+            self.assertEqual(sum(bool(line and not line.startswith("#")) for line in frames.splitlines()), 12)
+            pcm = subprocess.run([ffmpeg_path(), "-v", "error", "-i", str(output), "-map", "0:a:0",
+                                  "-ac", "1", "-ar", "48000", "-f", "s16le", "-"], check=True,
+                                 capture_output=True).stdout
+            samples = array("h")
+            samples.frombytes(pcm)
+            if sys.byteorder != "little":
+                samples.byteswap()
+            self.assertLessEqual(abs(len(samples) - 48000), 1024)
+            return result, samples
+
+        def tone(samples, frequency, start, end):
+            segment = samples[round(start * 48000):round(end * 48000)]
+            omega = math.tau * frequency / 48000
+            sine = sum(value * math.sin(index * omega) for index, value in enumerate(segment))
+            cosine = sum(value * math.cos(index * omega) for index, value in enumerate(segment))
+            return 2 * math.hypot(sine, cosine) / len(segment)
+
+        soundtrack, padded = render(payload(0.7))
+        self.assertEqual(soundtrack["audio"], "soundtrack")
+        self.assertEqual(soundtrack["soundtrack"], {"name": "Separate score.wav", "volume": 0.6})
+        self.assertGreater(tone(padded, 880, 0.55, 0.65), 1500)
+        self.assertLess(max(map(abs, padded[38400:45600])), 60)
+
+        mixed, trimmed = render(payload(1.4, include_clip_audio=True, soundtrack_volume=0.3))
+        self.assertEqual((mixed["audio"], mixed["clips_with_audio"]), ("mixed", 1))
+        self.assertGreater(tone(trimmed, 880, 0.85, 0.95), 600)
+        self.assertGreater(tone(trimmed, 440, 0.85, 0.95), 1500)
+        gain_ratio = tone(trimmed, 880, 0.55, 0.65) / tone(padded, 880, 0.55, 0.65)
+        self.assertAlmostEqual(gain_ratio, 0.5, delta=0.08)
+        self.assertNotIn("soundtrack", self.studio.handle("GET", endpoint + "/export")["board"])
+
+    @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
+    def test_soundtrack_rejects_a_video_container_and_playlist_disguised_as_audio(self):
+        movie = self.root / "video-with-sound.mp4"
+        subprocess.run([ffmpeg_path(), "-v", "error", "-f", "lavfi", "-i",
+                        "testsrc2=size=160x90:rate=12:duration=0.5", "-f", "lavfi", "-i",
+                        "sine=duration=0.5", "-c:v", "libx264", "-c:a", "aac", str(movie)],
+                       check=True, capture_output=True)
+        self.catalog.source = self.root / "synthetic-chart.jpg"
+        self.catalog.source.write_bytes(PATTERN_JPEG)
+        self.save([{"id": "still", "shot_id": "known-shot", "duration": 0.5}])
+        for name, data in [
+            ("Video disguised as audio.m4a", movie.read_bytes()),
+            ("Playlist.wav", b"#EXTM3U\nfile:///nonexistent.wav\n"),
+        ]:
+            with self.subTest(name=name):
+                options = self.studio._render_options(self.board, {
+                    "width": 160, "height": 90, "fps": 12, "soundtrack_name": name,
+                    "soundtrack_base64": base64.b64encode(data).decode("ascii"),
+                })
+                with patch.object(self.studio, "_render_span", wraps=self.studio._render_span) as span:
+                    with self.assertRaisesRegex(StudioError, "audio-only"):
+                        self.studio._render(self.board, options, {"id": "7" * 32})
+                    self.assertEqual(span.call_count, 0, "Reject soundtrack data before encoding picture")
+        self.assertEqual(list(self.studio.exports.iterdir()), [])
+        self.assertFalse(list(self.root.glob("director-render-*")))
+
+    @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
+    def test_soundtrack_accepts_audio_with_embedded_cover_art(self):
+        image = self.root / "synthetic-chart.jpg"
+        image.write_bytes(PATTERN_JPEG)
+        cover = self.root / "album-cover.m4a"
+        subprocess.run([ffmpeg_path(), "-v", "error", "-f", "lavfi", "-i", "sine=duration=0.5",
+                        "-i", str(image), "-map", "0:a:0", "-map", "1:v:0", "-c:a", "aac",
+                        "-c:v", "copy", "-disposition:v:0", "attached_pic", str(cover)],
+                       check=True, capture_output=True)
+        self.catalog.source = image
+        self.save([{"id": "still", "shot_id": "known-shot", "duration": 0.5}])
+        options = self.studio._render_options(self.board, {
+            "width": 160, "height": 90, "fps": 12, "soundtrack_name": cover.name,
+            "soundtrack_base64": base64.b64encode(cover.read_bytes()).decode("ascii"),
+        })
+        result = self.studio._render(self.board, options, {"id": "0" * 32})
+        self.assertEqual((result["audio"], result["duration"]), ("soundtrack", 0.5))
+        self.assertGreater(self.studio.file(result["url"]).stat().st_size, 100)
+
+    @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
+    def test_soundtrack_mix_limits_hot_overlap_without_shifting_picture_or_audio(self):
+        movie = self.root / "hot-clip.mp4"
+        score = self.root / "hot-score.wav"
+        common = [ffmpeg_path(), "-v", "error", "-f", "lavfi", "-i",
+                  "sine=frequency=37:sample_rate=48000:duration=0.6"]
+        hot = "volume=7,adelay=400,pan=stereo|c0=c0|c1=c0"
+        subprocess.run([*common, "-af", hot, str(score)], check=True, capture_output=True)
+        subprocess.run([*common, "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=12:duration=1",
+                        "-af", hot, "-c:v", "libx264", "-c:a", "aac", str(movie)],
+                       check=True, capture_output=True)
+        self.studio.clip_path = lambda _: movie
+        self.save([{"id": "clip", "shot_id": "hot-clip", "duration": 1.0}])
+        settings = {"width": 160, "height": 90, "fps": 12, "soundtrack_name": "Hot score.wav",
+                    "soundtrack_base64": base64.b64encode(score.read_bytes()).decode("ascii"),
+                    "soundtrack_volume": 1}
+
+        def float_pcm(raw):
+            samples = array("f")
+            samples.frombytes(raw)
+            if sys.byteorder != "little":
+                samples.byteswap()
+            return samples[::2]
+
+        decoded_mix = []
+        run = subprocess.run
+
+        def capture_before_aac(args, **kwargs):
+            if "-filter_complex" in args:
+                end = args.index("-filter_complex") + 2
+                if "amix=" in args[end - 1]:
+                    raw = run([*args[:end], "-map", "[audio]", "-c:a", "pcm_f32le", "-f", "f32le", "-"],
+                              capture_output=True, check=True).stdout
+                    decoded_mix.extend(float_pcm(raw))
+            return run(args, **kwargs)
+
+        def export_pcm(job_id, include_clip_audio):
+            options = self.studio._render_options(self.board, {**settings, "include_clip_audio": include_clip_audio})
+            with patch("director.studio.subprocess.run", side_effect=capture_before_aac):
+                result = self.studio._render(self.board, options, {"id": job_id * 32})
+            self.assertEqual(result["duration"], 1.0)
+            output = self.studio.file(result["url"])
+            frames = subprocess.run([ffmpeg_path(), "-v", "error", "-i", str(output),
+                                     "-map", "0:v:0", "-f", "framemd5", "-"], text=True,
+                                    check=True, capture_output=True).stdout
+            self.assertEqual(sum(bool(line and not line.startswith("#")) for line in frames.splitlines()), 12)
+            pcm = subprocess.run([ffmpeg_path(), "-v", "error", "-i", str(output), "-map", "0:a:0",
+                                  "-c:a", "pcm_f32le", "-f", "f32le", "-"], capture_output=True,
+                                 check=True).stdout
+            return float_pcm(pcm)
+
+        standalone = export_pcm("8", False)
+        mixed = export_pcm("9", True)
+        self.assertEqual(len(standalone), len(mixed))
+        self.assertEqual(len(decoded_mix), 48000)
+        self.assertLessEqual(max(map(abs, decoded_mix)), 0.951)
+        peak = max(map(abs, mixed[24000:43200]))
+        self.assertGreater(peak, 0.8)
+        self.assertLess(peak, 0.995)
+        onset = [next(index for index, value in enumerate(samples) if abs(value) > 0.12)
+                 for samples in (standalone, mixed)]
+        self.assertLessEqual(abs(onset[0] - onset[1]), 96)
 
     @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
     def test_opt_in_keeps_a_source_frame_shorter_than_the_target_frame(self):

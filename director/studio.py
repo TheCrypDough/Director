@@ -39,6 +39,16 @@ INACTIVE_PROJECT_STATES = ("archived", "trashed")
 AUDIO_RATE = 48000
 AUDIO_CHANNELS = 2
 AUDIO_FRAME_BYTES = AUDIO_CHANNELS * 2
+MAX_SOUNDTRACK_BYTES = 24 * 1024 * 1024
+SOUNDTRACK_FORMATS = {
+    ".wav": ("wav", "pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_f64le,pcm_alaw,pcm_mulaw,adpcm_ima_wav,adpcm_ms"),
+    ".mp3": ("mp3", "mp3,mp3float"),
+    ".m4a": ("mov", "aac,aac_fixed,alac"),
+    ".aac": ("aac", "aac,aac_fixed"),
+    ".flac": ("flac", "flac"),
+    ".ogg": ("ogg", "vorbis,opus,libopus,flac,speex"),
+    ".opus": ("ogg", "opus,libopus"),
+}
 
 
 def now():
@@ -90,6 +100,31 @@ def bounded_number(value, low, high, name):
     if not math.isfinite(result) or not low <= result <= high:
         raise StudioError(f"{name} must be between {low} and {high}")
     return result
+
+
+def soundtrack_options(options):
+    if not any(key in options for key in ("soundtrack_base64", "soundtrack_name", "soundtrack_volume")):
+        return None
+    name = options.get("soundtrack_name")
+    if (not isinstance(name, str) or not 1 <= len(name) <= 240 or not name.isprintable()
+            or name != name.strip() or re.search(r'[\\/:*?"<>|]', name)):
+        raise StudioError("Enter the soundtrack filename without a path.")
+    format_spec = SOUNDTRACK_FORMATS.get(Path(name).suffix.lower())
+    if not format_spec:
+        raise StudioError("Choose a supported soundtrack file: WAV, MP3, M4A, AAC, FLAC, OGG, or Opus.")
+    volume = bounded_number(options.get("soundtrack_volume", 0.6), 0, 1, "Soundtrack volume")
+    encoded = options.get("soundtrack_base64")
+    if not isinstance(encoded, str) or not encoded:
+        raise StudioError("Attach the soundtrack as base64 audio data.")
+    if len(encoded) > 4 * ((MAX_SOUNDTRACK_BYTES + 2) // 3):
+        raise StudioError("The soundtrack must be 24 MiB or smaller.", 413)
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        raise StudioError("The soundtrack base64 data is invalid.") from None
+    if len(raw) > MAX_SOUNDTRACK_BYTES:
+        raise StudioError("The soundtrack must be 24 MiB or smaller.", 413)
+    return {"name": name, "volume": volume, "bytes": raw, "format": format_spec}
 
 
 def pin_selection(values, label, limit):
@@ -949,6 +984,7 @@ class Studio:
         include_clip_audio = options.get("include_clip_audio", False)
         if type(include_clip_audio) is not bool:
             raise StudioError("Include clip audio must be a boolean.")
+        soundtrack = soundtrack_options(options)
         width -= width % 2
         height -= height % 2
         frames = [frame for frame in board["frames"] if frame.get("type") != "note"]
@@ -968,7 +1004,7 @@ class Studio:
                 raise StudioError("Each film frame needs a staged catalog image. Missing image for " + str(frame.get("title") or frame["id"]))
             sources.append((frame, Path(source).resolve(), bool(clip)))
         return {"binary": binary, "width": width, "height": height, "fps": fps, "sources": sources,
-                "include_clip_audio": include_clip_audio}
+                "include_clip_audio": include_clip_audio, "soundtrack": soundtrack}
 
     @staticmethod
     def _render_span(command, source, is_clip, count, path, options):
@@ -1037,21 +1073,50 @@ class Studio:
             raise StudioError("FFmpeg could not decode the staged clip audio: " + error[-1500:])
         return result.stdout
 
+    @staticmethod
+    def _decode_soundtrack(command, soundtrack, directory, sample_count):
+        source = directory / "soundtrack-upload"
+        source.write_bytes(soundtrack["bytes"])
+        output = directory / "soundtrack.pcm"
+        demuxer, codecs = soundtrack["format"]
+        args = [*command, "-format_whitelist", demuxer, "-codec_whitelist", codecs, "-f", demuxer]
+        if demuxer == "mov":
+            args.extend(["-enable_drefs", "0", "-use_absolute_path", "0"])
+        filters = (f"aresample={AUDIO_RATE},asetpts=N/SR/TB,atrim=end_sample={sample_count},"
+                   f"volume={soundtrack['volume']}")
+        # Applying an audio codec to a mapped video stream fails. Capital V excludes album artwork.
+        args.extend(["-i", str(source), "-map", "0:a:0", "-map", "0:V?",
+                     "-af", filters, "-ac", str(AUDIO_CHANNELS), "-c", "pcm_s16le", "-f", "s16le",
+                     "-t", f"{sample_count / AUDIO_RATE:.9f}", str(output)])
+        try:
+            result = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
+        except subprocess.TimeoutExpired:
+            raise StudioError("FFmpeg timed out while decoding the soundtrack.") from None
+        if result.returncode or not output.is_file() or not output.stat().st_size:
+            raise StudioError("The soundtrack must be a decodable audio-only file in the selected format.")
+        return output
+
     def _render(self, board, options, job):
         with self.render_lock:
             out = self.exports / (job["id"] + ".mp4")
             fps = options["fps"]
             include_audio = options["include_clip_audio"]
+            soundtrack = options.get("soundtrack")
             command = [options["binary"], "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
                        "-protocol_whitelist", "file,pipe"]
+            frame_counts = [max(1, round(frame["duration"] * fps)) for frame, _, _ in options["sources"]]
             clips_with_audio = total_frames = 0
             with tempfile.TemporaryDirectory(prefix="director-render-", dir=self.root) as directory:
                 temporary = Path(directory)
-                soundtrack = temporary / "soundtrack.pcm"
+                music = None
+                if soundtrack:
+                    sample_count = round(sum(frame_counts) * AUDIO_RATE / fps)
+                    music = self._decode_soundtrack(command, soundtrack, temporary, sample_count)
+                clip_audio = temporary / "clip-audio.pcm"
                 clips = []
-                with (soundtrack.open("wb") if include_audio else nullcontext()) as pcm:
-                    for index, (frame, source, is_clip) in enumerate(options["sources"]):
-                        count = max(1, round(frame["duration"] * fps))
+                with (clip_audio.open("wb") if include_audio else nullcontext()) as pcm:
+                    for index, (_, source, is_clip) in enumerate(options["sources"]):
+                        count = frame_counts[index]
                         path = temporary / f"shot-{index:04}.mp4"
                         clip, cycle = self._render_span(command, source, is_clip, count, path, options)
                         clips.append((clip, count))
@@ -1072,10 +1137,22 @@ class Studio:
                 listing.write_text("\n".join(f"file '{clip.name}'" + (f"\nduration {count / fps:.9f}" if include_audio else "")
                                              for clip, count in clips), encoding="utf-8")
                 assembly = [*command, "-f", "concat", "-safe", "1", "-i", str(listing)]
-                if include_audio:
+                pcm_input = ["-f", "s16le", "-ar", str(AUDIO_RATE), "-ac", str(AUDIO_CHANNELS), "-i"]
+                if include_audio and (not music or clips_with_audio):
+                    assembly.extend([*pcm_input, str(clip_audio)])
+                audio_map = "1:a:0"
+                if music:
+                    assembly.extend([*pcm_input, str(music)])
+                    soundtrack_input = 2 if clips_with_audio else 1
+                    filters = f"[{soundtrack_input}:a:0]apad,atrim=end_sample={sample_count}"
+                    if clips_with_audio:
+                        filters += ("[music];[1:a:0][music]amix=inputs=2:duration=first:normalize=0,"
+                                    "alimiter=limit=0.95:level=0:latency=1")
+                    audio_map = "[audio]"
+                    assembly.extend(["-filter_complex", filters + audio_map])
+                if include_audio or soundtrack:
                     # Encode a continuous AAC track once to prevent encoder priming around each cut.
-                    assembly.extend(["-f", "s16le", "-ar", str(AUDIO_RATE), "-ac", str(AUDIO_CHANNELS), "-i", str(soundtrack),
-                                     "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k"])
+                    assembly.extend(["-map", "0:v:0", "-map", audio_map, "-c:v", "copy", "-c:a", "aac", "-b:a", "192k"])
                 else:
                     assembly.extend(["-c", "copy"])
                 staged = temporary / "finished.mp4"
@@ -1102,9 +1179,12 @@ class Studio:
             if include_audio:
                 audio_status = {"audio": "source-clips" if clips_with_audio else "silence-track",
                                 "clips_with_audio": clips_with_audio}
+            if soundtrack:
+                audio_status.update(audio="mixed" if clips_with_audio else "soundtrack",
+                                    soundtrack={"name": soundtrack["name"], "volume": soundtrack["volume"]})
             manifest = {"board": board, "credits": credits, "width": options["width"], "height": options["height"], "fps": options["fps"], "kind": "local edit of imported clips and animated stills; no AI video generation", **audio_status, "rendered_at": now(), "sha256": digest}
             (self.exports / (job["id"] + ".json")).write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-            duration = total_frames / fps if include_audio else sum(count / fps for _, count in clips)
+            duration = total_frames / fps if include_audio or soundtrack else sum(count / fps for _, count in clips)
             return {"url": "/exports/" + out.name, "manifest_url": "/exports/" + job["id"] + ".json", "duration": duration, "width": options["width"], "height": options["height"], "frames": len(options["sources"]), **audio_status, "credits": credits}
 
     def _host_run(self, board, options, job):
