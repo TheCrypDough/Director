@@ -1,5 +1,6 @@
 // Director production panel. No provider credentials enter this module.
-import { file64, toast } from './ui.js';
+import { dragShot } from './canvas-dock.js';
+import { file64, guard, toast } from './ui.js';
 
 const node = (tag, text, cls) => {
   const element = document.createElement(tag);
@@ -19,12 +20,19 @@ const field = (label, input) => {
   return wrapper;
 };
 
-function libraryClipPicker(api, isActive, updateControls) {
+function libraryClipPicker(api, pin, isActive, updateControls) {
   const element = node('div');
   const query = node('input');
   query.type = 'search';
   const choice = node('select');
   const choiceField = field('Library clip', choice);
+  const pinClip = button('Pin clip to canvas', guard(async () => {
+    if (!isActive() || !choice.value) return;
+    pinClip.disabled = true;
+    try { await pin([choice.value]); }
+    finally { updateControls(); }
+  }), 'quiet production-pin-clip');
+  pinClip.title = 'Drag to Canvas or click to pin';
   const status = node('p', '', 'production-clip-feedback muted');
   status.setAttribute('role', 'status');
   const pagination = node('div');
@@ -84,7 +92,7 @@ function libraryClipPicker(api, isActive, updateControls) {
   });
   choice.addEventListener('change', () => updateControls());
   pagination.append(previous, next);
-  element.append(field('Search library clips', query), find, status, choiceField, pagination);
+  element.append(field('Search library clips', query), find, status, choiceField, pinClip, pagination);
   element.hidden = true;
   resetResults();
   return {
@@ -101,11 +109,15 @@ function libraryClipPicker(api, isActive, updateControls) {
       query.disabled = find.disabled = choice.disabled = busy;
       previous.disabled = busy || page <= 1;
       next.disabled = busy || page >= pages;
+      pinClip.hidden = !choice.value;
+      pinClip.disabled = busy;
+      if (choice.value && !busy) dragShot(pinClip, choice.value);
+      else pinClip.draggable = false;
     },
   };
 }
 
-function completedClipForm({api, state, refreshProductionClip}, isActive) {
+function completedClipForm({api, pin, state, refreshProductionClip}, isActive) {
   const maxSize = 32 * 1024 * 1024;
   const pinHint = 'Pin a shot to your storyboard before linking a library clip.';
   const source = node('select');
@@ -118,7 +130,7 @@ function completedClipForm({api, state, refreshProductionClip}, isActive) {
   const isLibraryActive = () => isActive() && fromLibrary();
   let saving = false;
   let loadLibraryOnShow = false;
-  const library = libraryClipPicker(api, isLibraryActive, () => {
+  const library = libraryClipPicker(api, pin, isLibraryActive, () => {
     if (!saving) report('');
     updateControls();
   });
@@ -220,7 +232,7 @@ function completedClipForm({api, state, refreshProductionClip}, isActive) {
   };
   const updateBoard = () => {
     updateDestinations();
-    library.element.hidden = !fromLibrary() || destination.length === 1;
+    library.element.hidden = !fromLibrary();
     if (!feedback.textContent || feedback.textContent === pinHint) report('');
     updateControls();
     if (!saving && !library.element.hidden && loadLibraryOnShow) {
@@ -334,7 +346,7 @@ function completedClipForm({api, state, refreshProductionClip}, isActive) {
   };
 }
 
-export function mountProduction(container, board, {api, state, rememberBoard, refreshProductionClip}) {
+export function mountProduction(container, board, {api, pin, state, rememberBoard, refreshProductionClip}) {
   container.replaceChildren();
   container.classList.add('production-panel');
   let alive = true;
@@ -442,7 +454,7 @@ export function mountProduction(container, board, {api, state, rememberBoard, re
   setup.append(node('pre', 'Codex:\ncodex mcp add higgsfield --url https://mcp.higgsfield.ai/mcp\ncodex mcp login higgsfield\n\nClaude Code:\nclaude mcp add --transport http higgsfield https://mcp.higgsfield.ai/mcp\nThen open Claude Code and use /mcp to sign in.', 'production-plan'));
   const docs = node('a', 'Official Higgsfield connection guide');
   docs.href = 'https://higgsfield.ai/enterprise-help-center/platform/integrations'; docs.target = '_blank'; docs.rel = 'noreferrer'; setup.append(docs);
-  const clipForm = completedClipForm({api, state, refreshProductionClip}, isActive);
+  const clipForm = completedClipForm({api, pin, state, refreshProductionClip}, isActive);
   remote.append(copy, clipForm.details, setup);
 
   const advanced = node('details', undefined, 'production-setup');

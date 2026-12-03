@@ -705,8 +705,18 @@ function writeDeck(file, images, stem) {
   assert.equal(await draft.inputValue(), `Compare this framing\n${modalPin.title}`);
   assert.deepEqual((await api(chatRoute)).turns, turns);
   assert.deepEqual((await api('/api/studio/boards/' + restored.id)).board.frames, afterDetails.frames);
-  await page.getByRole('button', {name: 'Close chat', exact: true}).click();
   check('dragging a drawer pin into the unsent AI chat draft appends its title and leaves the project and chat history intact');
+
+  await page.locator('a[href="#canvas"]').click();
+  const stageTransfer = page.locator(`[data-frame="${modalPin.id}"] [data-stage-transfer][draggable="true"]`);
+  await stageTransfer.waitFor();
+  await draft.fill('Review this shot');
+  await stageTransfer.dragTo(draft);
+  assert.equal(await draft.inputValue(), `Review this shot\n${modalPin.title}`);
+  assert.deepEqual((await api(chatRoute)).turns, turns);
+  assert.deepEqual((await api('/api/studio/boards/' + restored.id)).board.frames, afterDetails.frames);
+  check('a shot can be dragged directly from the full Canvas into the unsent chat draft without moving the frame');
+  await page.getByRole('button', {name: 'Close chat', exact: true}).click();
 
   const projectPath = '/api/studio/boards/' + restored.id;
   const savedReply = 'Let the light travel across the rectangular field before the cut.';
@@ -1746,11 +1756,21 @@ function writeDeck(file, images, stem) {
   const {turns: floatingTurns} = await api(`/api/chat/${soundBoard.id}`);
   await drawer.locator(`.mini-frame[data-edit="${relatedPin.id}"]`).dragTo(floatingDraft);
   assert.equal(await floatingDraft.inputValue(), `Review these references\n${relatedPin.title}`);
+  for (const width of [650, 390]) {
+    await page.setViewportSize({width, height: 844});
+    const chatBox = await floatingChat.boundingBox();
+    const drawerBox = await drawer.boundingBox();
+    assert(chatBox && drawerBox && drawerBox.y + drawerBox.height <= chatBox.y,
+      `Canvas stays above the floating chat at ${width}px`);
+  }
+  await floatingDraft.fill('Review the narrow layout');
+  await drawer.locator(`.mini-frame[data-edit="${relatedPin.id}"]`).dragTo(floatingDraft);
+  assert.equal(await floatingDraft.inputValue(), `Review the narrow layout\n${relatedPin.title}`);
   assert.deepEqual((await api(activeProject)).board.frames, framesBeforeDraft);
   assert.deepEqual((await api(`/api/chat/${soundBoard.id}`)).turns, floatingTurns);
   await floatingChat.getByRole('button', {name: 'Close chat', exact: true}).click();
   await page.setViewportSize({width: 1440, height: 1000});
-  check('floating chat fits beside the Canvas drawer on desktop and at 1024px and accepts a pin into its unsent draft');
+  check('floating chat stays clear of Canvas at wide and compact widths and both layouts accept a pin into its unsent draft');
 
   await drawer.getByRole('button', {name: 'Close canvas', exact: true}).click();
   await drawer.waitFor({state: 'hidden'});
@@ -1833,6 +1853,8 @@ function writeDeck(file, images, stem) {
   assert.deepEqual(await clipSource.locator('option').allTextContents(), ['Local MP4', 'Library clip']);
   await clipSource.selectOption('library');
   await page.getByText('Pin a shot to your storyboard before linking a library clip.', {exact: true}).waitFor();
+  assert(await page.getByRole('searchbox', {name: 'Search library clips', exact: true}).isVisible(),
+    'The Library picker must be available before the first shot is pinned');
   assert.equal(await page.getByRole('button', {name: 'Link take to shot', exact: true}).count(), 0);
   await clipSource.selectOption('file');
   const completedMP4 = page.getByLabel('MP4 from your computer', {exact: true});
@@ -2217,6 +2239,23 @@ function writeDeck(file, images, stem) {
   assert.equal(await productionLibrary.inputValue(), soundShot.id);
   assert(await linkLibraryTake.isDisabled());
   check('Canvas drawer edits update the open Production destinations and preserve the chosen library clip and search');
+
+  const pinLibraryClip = page.getByRole('button', {name: 'Pin clip to canvas', exact: true});
+  const {board: beforeClipPin} = await api(takeBoardPath);
+  const [pinnedLibraryClip] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === takeBoardPath &&
+      response.request().method() === 'PUT'),
+    pinLibraryClip.dragTo(productionDrawer.locator('.drawer-drop')),
+  ]);
+  assert(pinnedLibraryClip.ok());
+  const {board: afterClipPin} = await pinnedLibraryClip.json();
+  const clipPin = afterClipPin.frames.at(-1);
+  assert.equal(clipPin.shot_id, soundShot.id);
+  assert.deepEqual(afterClipPin.frames.slice(0, -1), beforeClipPin.frames);
+  await productionDrawer.locator(`.mini-frame[data-edit="${clipPin.id}"]`).waitFor();
+  assert.equal(new URL(page.url()).hash, '#film');
+  assert.equal(await productionLibrary.inputValue(), soundShot.id);
+  check('a selected Production library clip drags into Canvas as a separate pin');
 
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');

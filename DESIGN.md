@@ -6,7 +6,7 @@ The contact sheet is the entry point. Camera work depends on comparing images wi
 
 ## Panels
 
-Projects and AI chat occupy a retractable left drawer. The Canvas button in the masthead and dialog header opens the active project at the right. A shot can be dropped onto the closed button or into the drawer. Within the drawer, each pin can be moved on the spatial map, copied into a chat draft or dragged to the explicit unpin target. The same drawer follows page changes. Narrow screens use an overlay and fit the dialog and canvas to the available width.
+Projects and AI chat occupy a retractable left drawer. The Canvas button in the masthead and dialog header opens the active project at the right. Library shots and selected Production clips can be dropped onto the closed button or into the drawer. A drawer pin or a full Canvas shot’s drag handle carries the shot to a chat draft or the unpin target. The same drawer follows page changes. On narrow screens, the Canvas stays above floating chat when both are open.
 
 ## Interaction
 
