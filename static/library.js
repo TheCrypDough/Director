@@ -1094,7 +1094,7 @@ async function mountSources(el, ctx, lastRefresh) {
   });
   if (lastRefresh?.enriched) {
     const count = lastRefresh.enriched;
-    $("#sync-status", el).textContent = `Updated metadata on ${count} ${count === 1 ? "shot" : "shots"}.`;
+    $("#sync-status", el).textContent = `Applied ${count} metadata ${count === 1 ? "update" : "updates"}.`;
   }
   $$("[data-feed],[data-interval]", el).forEach(
     (b) =>
