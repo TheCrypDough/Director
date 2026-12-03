@@ -34,7 +34,7 @@ export async function movePin(ctx, transfer, position) {
   const result = await ctx.api("/api/studio/boards/" + encodeURIComponent(board.id), board, "PUT");
   ctx.rememberBoard(result.board);
   if (ctx.state.board?.id !== board.id) return;
-  if (ctx.state.page === "canvas" || ctx.state.page === "film") await ctx.route();
+  if (ctx.state.page === "canvas") await ctx.route();
   else await ctx.sidebars();
   if (!position) toast("Shot unpinned. The original is still in the library.");
 }

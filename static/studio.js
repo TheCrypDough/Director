@@ -105,16 +105,19 @@ function libraryClipPicker(api, isActive, updateControls) {
   };
 }
 
-function completedClipForm(board, {api, state, refreshProductionClip}, isMounted) {
+function completedClipForm({api, state, refreshProductionClip}, isActive) {
   const maxSize = 32 * 1024 * 1024;
+  const pinHint = 'Pin a shot to your storyboard before linking a library clip.';
   const source = node('select');
   source.add(new Option('Local MP4', 'file'));
   source.add(new Option('Library clip', 'library'));
   const sourceField = field('Clip source', source);
   const fromHiggsfield = () => source.value === 'higgsfield';
   const fromLibrary = () => source.value === 'library';
-  const isLibraryActive = () => isMounted() && state.board?.id === board.id && fromLibrary();
+  const activeBoard = () => isActive() ? state.board : null;
+  const isLibraryActive = () => isActive() && fromLibrary();
   let saving = false;
+  let loadLibraryOnShow = false;
   const library = libraryClipPicker(api, isLibraryActive, () => {
     if (!saving) report('');
     updateControls();
@@ -143,11 +146,13 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
   const preview = node('a', 'Play linked take');
   preview.target = '_blank';
   preview.rel = 'noopener';
-  const selected = () => board.frames.find(frame => frame.id === destination.value);
-  const updateDestinations = (keep = destination.value) => {
+  const canLinkTake = frame => frame.type !== 'note' && frame.shot_id;
+  const selected = (current = activeBoard()) => current?.frames.find(frame => frame.id === destination.value && canLinkTake(frame));
+  const updateDestinations = () => {
+    const keep = destination.value;
     destination.replaceChildren(new Option(fromLibrary() ? 'Choose a pinned shot' : 'Add as new shot', ''));
-    board.frames.forEach((frame, index) => {
-      if (frame.type === 'note' || !frame.shot_id) return;
+    activeBoard()?.frames.forEach((frame, index) => {
+      if (!canLinkTake(frame)) return;
       const label = `${index + 1}. ${frame.title || 'Untitled shot'}`;
       destination.add(new Option(label + (frame.production_take ? ' · Take linked' : ''), frame.id));
     });
@@ -164,32 +169,31 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
   }, 'quiet');
   const actions = node('div', undefined, 'production-clip-actions');
   const unlink = button('Unlink take', async () => {
-    const frame = selected();
+    const current = activeBoard();
+    const frame = selected(current);
     if (saving || !frame?.production_take) return;
-    const updated = structuredClone(board);
+    const updated = structuredClone(current);
     delete updated.frames.find(item => item.id === frame.id).production_take;
     saving = true;
     updateControls();
     try {
-      const result = await api(`/api/studio/boards/${encodeURIComponent(board.id)}`, {
-        board: updated, expected_revision: board.revision,
+      const result = await api(`/api/studio/boards/${encodeURIComponent(current.id)}`, {
+        board: updated, expected_revision: current.revision,
       }, 'PUT');
-      board = result.board;
-      updateDestinations(frame.id);
       report('Take unlinked. Its MP4 is still in All references.');
-      await refreshProductionClip(board);
+      await refreshProductionClip(result.board);
     } catch (error) {
       report(error.message, true);
     } finally {
       saving = false;
-      updateControls();
+      if (isActive()) updateControls();
     }
   }, 'quiet');
   actions.append(add, clear, unlink, preview);
   const feedback = node('p', '', 'production-clip-feedback muted');
   feedback.setAttribute('role', 'status');
   const report = (text, error = false) => {
-    feedback.textContent = text;
+    feedback.textContent = text || (fromLibrary() && destination.length === 1 ? pinHint : '');
     feedback.classList.toggle('error', error);
   };
   const updateControls = () => {
@@ -213,6 +217,16 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
     preview.hidden = !clipUrl;
     if (clipUrl) preview.href = clipUrl;
     else preview.removeAttribute('href');
+  };
+  const updateBoard = () => {
+    updateDestinations();
+    library.element.hidden = !fromLibrary() || destination.length === 1;
+    if (!feedback.textContent || feedback.textContent === pinHint) report('');
+    updateControls();
+    if (!saving && !library.element.hidden && loadLibraryOnShow) {
+      loadLibraryOnShow = false;
+      library.search();
+    }
   };
   const chosenFile = () => {
     const clip = file.files[0];
@@ -239,11 +253,9 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
     jobField.firstElementChild.textContent = higgsfield ? 'Higgsfield job ID' : 'Higgsfield job ID (optional)';
     jobId.required = higgsfield;
     library.reset();
-    updateDestinations();
-    library.element.hidden = !useLibrary || destination.length === 1;
-    report(useLibrary && library.element.hidden ? 'Pin a shot to your storyboard before linking a library clip.' : '');
-    updateControls();
-    if (!library.element.hidden) library.search();
+    loadLibraryOnShow = useLibrary;
+    report('');
+    updateBoard();
   });
   jobId.addEventListener('input', () => {
     if (fromHiggsfield()) updateControls();
@@ -257,41 +269,42 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
     const higgsfield = fromHiggsfield();
     const useLibrary = fromLibrary();
     const clip = file.files[0];
-    if (add.disabled || (useLibrary && !isLibraryActive())) return;
-    const frame = selected();
+    const current = activeBoard();
+    const frame = selected(current);
+    if (!current || add.disabled || (!frame && (useLibrary || destination.value))) return;
     saving = true;
     updateControls();
     report(higgsfield ? 'Retrieving the completed Higgsfield clip…'
       : frame ? 'Linking the take to your shot…' : 'Adding the clip to your project…');
-    const path = `/api/studio/boards/${encodeURIComponent(board.id)}`;
+    const path = `/api/studio/boards/${encodeURIComponent(current.id)}`;
     try {
       let result;
       if (useLibrary) {
         result = await api(`${path}/attach-library-clip`, {
-          shot_id: library.selectedId, frame_id: frame.id, expected_revision: board.revision,
+          shot_id: library.selectedId, frame_id: frame.id, expected_revision: current.revision,
         });
         library.clearSelection();
       } else {
         const payload = {
           title: title.value.trim(),
           higgsfield_job_id: jobId.value.trim(),
-          ...(frame && {frame_id: frame.id, expected_revision: board.revision}),
+          ...(frame && {frame_id: frame.id, expected_revision: current.revision}),
         };
         if (!higgsfield) {
           payload.video_base64 = await file64(clip);
           payload.title ||= clip.name.replace(/\.mp4$/i, '').slice(0, 300);
         }
         result = await api(`${path}/${higgsfield ? 'import-higgsfield-clip' : 'import-clip'}`, payload);
+        const keep = destination.value;
         form.reset();
         if (higgsfield) source.value = 'higgsfield';
+        destination.value = keep;
         chosenFile();
       }
-      board = result.board;
-      updateDestinations(frame?.id || '');
       const text = frame
         ? (result.linked ? `Take linked to ${frame.title || 'your shot'}.` : 'This take is already linked to your shot.')
-        : (result.added ? `Clip added to ${board.title}.` : `This clip is already in ${board.title}.`);
-      if (isMounted()) report(text);
+        : (result.added ? `Clip added to ${result.board.title}.` : `This clip is already in ${result.board.title}.`);
+      if (isActive()) report(text);
       else toast(text);
       await refreshProductionClip(result.board);
     } catch (error) {
@@ -300,30 +313,32 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
         : higgsfield ? 'Couldn’t confirm the clip was added. Try importing the same Higgsfield job again.'
           : useLibrary ? 'Couldn’t confirm the library clip was linked. Try linking it again.'
             : 'Couldn’t confirm the clip was added. Try adding the same MP4 again.';
-      if (isMounted()) report(text, true);
+      if (isActive()) report(text, true);
       else toast(text);
     } finally {
       saving = false;
-      updateControls();
+      if (isActive()) updateControls();
     }
   });
-  updateDestinations();
-  updateControls();
+  updateBoard();
   form.append(sourceField, fileField, fileSize, library.element, destinationField, fields, actions, feedback);
   const details = node('details', undefined, 'production-clip-return');
   details.append(node('summary', 'Add completed MP4'), form);
   return {
     details,
+    updateBoard,
+    updateControls,
     enableHiggsfieldImport() {
       source.add(new Option('Completed Higgsfield job', 'higgsfield'));
     },
   };
 }
 
-export function mountProduction(container, board, {api, state, refreshProductionClip}) {
+export function mountProduction(container, board, {api, state, rememberBoard, refreshProductionClip}) {
   container.replaceChildren();
   container.classList.add('production-panel');
   let alive = true;
+  const isActive = () => alive && state.board?.id === board.id;
   let timer;
   let quote = null;
   const output = node('div', undefined, 'production-output');
@@ -339,7 +354,7 @@ export function mountProduction(container, board, {api, state, refreshProduction
   const save = async () => {
     const current = state.board?.id === board.id ? state.board : board;
     const response = await api(`/api/studio/boards/${board.id}`, {board: current, expected_revision: current.revision}, 'PUT');
-    Object.assign(current, response.board);
+    if (state.activeBoardIds.has(board.id)) rememberBoard(response.board);
   };
   const showJob = async (id) => {
     if (!alive || !container.isConnected) return;
@@ -427,7 +442,7 @@ export function mountProduction(container, board, {api, state, refreshProduction
   setup.append(node('pre', 'Codex:\ncodex mcp add higgsfield --url https://mcp.higgsfield.ai/mcp\ncodex mcp login higgsfield\n\nClaude Code:\nclaude mcp add --transport http higgsfield https://mcp.higgsfield.ai/mcp\nThen open Claude Code and use /mcp to sign in.', 'production-plan'));
   const docs = node('a', 'Official Higgsfield connection guide');
   docs.href = 'https://higgsfield.ai/enterprise-help-center/platform/integrations'; docs.target = '_blank'; docs.rel = 'noreferrer'; setup.append(docs);
-  const clipForm = completedClipForm(board, {api, state, refreshProductionClip}, () => alive);
+  const clipForm = completedClipForm({api, state, refreshProductionClip}, isActive);
   remote.append(copy, clipForm.details, setup);
 
   const advanced = node('details', undefined, 'production-setup');
@@ -492,5 +507,9 @@ export function mountProduction(container, board, {api, state, refreshProduction
     if (installed) host.value = installed.value;
     else { plan.disabled = true; subscription.append(node('p', 'Install an official Codex or Claude Code CLI and sign in using its native login. You can still copy a film brief for your chat app.', 'muted')); }
   }).catch(error => message(error.message, true));
-  return () => { alive = false; clearTimeout(timer); };
+  return {
+    updateBoard() { if (isActive()) clipForm.updateBoard(); },
+    refreshClips() { if (isActive()) clipForm.updateControls(); },
+    dispose() { alive = false; clearTimeout(timer); },
+  };
 }
