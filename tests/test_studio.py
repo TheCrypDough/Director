@@ -1,6 +1,7 @@
 import json
 import io
 import os
+from array import array
 from pathlib import Path
 import subprocess
 import sys
@@ -241,6 +242,9 @@ class StudioTests(unittest.TestCase):
         with patch("director.studio.ffmpeg_path", return_value="ffmpeg"):
             with self.assertRaisesRegex(StudioError, "staged catalog"):
                 self.studio.handle("POST", "/api/studio/boards/" + self.board["id"] + "/render", {})
+            with self.assertRaisesRegex(StudioError, "boolean"):
+                self.studio.handle("POST", "/api/studio/boards/" + self.board["id"] + "/render",
+                                   {"include_clip_audio": "true"})
         self.assertEqual(self.catalog.requested, ["unknown"])
 
     def test_download_traversal_and_secret_extensions_rejected(self):
@@ -541,6 +545,54 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(manifest["credits"][1]["license"], "CC0")
 
     @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
+    def test_opt_in_audio_follows_looped_video_and_pads_silent_spans(self):
+        movie, silent = self.root / "tone.mp4", self.root / "silent.mp4"
+        common = [ffmpeg_path(), "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=12:duration=1"]
+        subprocess.run([*common, "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.25",
+                        "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-c:a", "aac", str(movie)],
+                       check=True, capture_output=True)
+        subprocess.run([*common, "-c:v", "libx264", str(silent)], check=True, capture_output=True)
+        self.catalog.source = self.root / "synthetic-chart.jpg"
+        self.catalog.source.write_bytes(PATTERN_JPEG)
+        self.studio.clip_path = {"tone": movie, "silent": silent}.get
+        self.save([{"id": "still", "shot_id": "known-shot", "duration": 0.5},
+                   {"id": "loop", "shot_id": "tone", "duration": 2.0},
+                   {"id": "mute", "shot_id": "silent", "duration": 0.5}])
+        settings = {"width": 160, "height": 90, "fps": 12, "include_clip_audio": True}
+        result = self.studio._render(self.board, self.studio._render_options(self.board, settings), {"id": "e" * 32})
+        self.assertEqual((result["duration"], result["audio"], result["clips_with_audio"]), (3.0, "source-clips", 1))
+        export = self.studio.file(result["url"])
+        manifest = json.loads(self.studio.file(result["manifest_url"]).read_text())
+        self.assertEqual((manifest["audio"], manifest["clips_with_audio"]), ("source-clips", 1))
+
+        def raw_audio(file):
+            output = subprocess.run([ffmpeg_path(), "-v", "error", "-i", str(file), "-map", "0:a:0", "-ac", "2",
+                                     "-ar", "48000", "-c:a", "pcm_s16le", "-f", "s16le", "-"],
+                                    capture_output=True, check=True).stdout
+            decoded = array("h")
+            decoded.frombytes(output)
+            if sys.byteorder != "little":
+                decoded.byteswap()
+            return decoded
+
+        audio = raw_audio(export)
+        self.assertLessEqual(abs(len(audio) // 2 - 144000), 1024)
+        for start, end in ((0.55, 0.68), (1.55, 1.68)):
+            self.assertGreater(max(map(abs, audio[round(start * 96000):round(end * 96000)])), 500)
+        for start, end in ((0.1, 0.35), (0.85, 1.45), (1.85, 2.4), (2.6, 2.9)):
+            self.assertLess(max(map(abs, audio[round(start * 96000):round(end * 96000)])), 30)
+        video = subprocess.run([ffmpeg_path(), "-v", "error", "-i", str(export), "-map", "0:v:0", "-f", "framemd5", "-"],
+                               text=True, capture_output=True, check=True).stdout
+        hashes = [line.rsplit(",", 1)[1].strip() for line in video.splitlines() if line and not line.startswith("#")]
+        self.assertEqual(len(hashes), 36)
+        self.assertEqual(hashes[6:18], hashes[18:30])
+
+        self.save([{"id": "mute", "shot_id": "silent", "duration": 0.5}])
+        mute = self.studio._render(self.board, self.studio._render_options(self.board, settings), {"id": "f" * 32})
+        self.assertEqual((mute["audio"], mute["clips_with_audio"]), ("silence-track", 0))
+        self.assertLess(max(map(abs, raw_audio(self.studio.file(mute["url"])))), 2)
+
+    @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
     def test_actual_mp4_has_motion_and_expected_timing(self):
         # A staged synthetic chart is encoded and independently decoded.
         self.catalog.source = self.root / "synthetic-chart.jpg"
@@ -552,6 +604,7 @@ class StudioTests(unittest.TestCase):
         self.assertGreater(movie.stat().st_size, 100)
         self.assertEqual(result["frames"], 2)
         self.assertEqual(result["duration"], 1.0)
+        self.assertEqual(result["audio"], "silent")
         decoded = subprocess.run([ffmpeg_path(), "-v", "error", "-i", str(movie), "-f", "framemd5", "-"], capture_output=True, text=True, check=True)
         frames = [line for line in decoded.stdout.splitlines() if line and not line.startswith("#")]
         self.assertEqual(len(frames), 12)
