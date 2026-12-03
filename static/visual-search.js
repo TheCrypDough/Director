@@ -1,4 +1,5 @@
 import { $, $$, h, modal, file64 } from "./ui.js";
+import { dragShot } from "./canvas-dock.js";
 
 const formats = new Set(["image/jpeg", "image/png", "image/webp"]);
 
@@ -27,12 +28,15 @@ function openVisualSearch(ctx, collection, inspect, selectedShot) {
         ? "No matching images in this collection."
         : `${shots.length < total ? `Showing ${shots.length} of ${total} matches` : `${total} ${total === 1 ? "match" : "matches"}`}${skipped ? ` · ${skipped} unreadable images skipped` : ""}`;
       results.innerHTML = shots.map((shot, index) => `<button class="study-card" type="button" data-match="${index}">
-        <img src="${h(shot.thumbnail_url)}" alt="" loading="lazy">
+        <img src="${h(shot.thumbnail_url)}" alt="" loading="lazy" draggable="false">
         <span><strong>${h(shot.subject_title ?? shot.title)}</strong>
         <small>${h(shot.shot_size || "Shot type unclassified")}</small></span>
       </button>`).join("");
       for (const button of $$("[data-match]", results)) {
-        button.onclick = () => inspect(shots[Number(button.dataset.match)], shots, Number(button.dataset.match));
+        const index = Number(button.dataset.match);
+        const shot = shots[index];
+        dragShot(button, shot.id);
+        button.onclick = () => inspect(shot, shots, index);
       }
     } catch (error) {
       status.textContent = error.message || "Could not compare these stills.";

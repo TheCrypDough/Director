@@ -1,4 +1,5 @@
 import { $, $$, h } from "./ui.js";
+import { dragShot } from "./canvas-dock.js";
 import { detail, originalsCollection } from "./library.js";
 
 const studies = [
@@ -11,7 +12,7 @@ const studies = [
 ];
 
 function thumbnail(shot, title, subtitle, index) {
-  return `<button type="button" class="study-card" data-study="${index}" draggable="true">
+  return `<button type="button" class="study-card" data-study="${index}">
     <img src="${h(shot.image_url)}" alt="" loading="lazy">
     <span><strong>${h(title)}</strong><small>${h(subtitle)}</small></span></button>`;
 }
@@ -48,10 +49,7 @@ async function mountDiscover(el, ctx) {
     for (const button of $$("[data-study]", parent)) {
       const index = Number(button.dataset.study);
       const shot = parent === recent ? latest.shots[index] : starters[index].match.shots[0];
-      button.ondragstart = event => {
-        event.dataTransfer.setData("application/x-director-shot", shot.id);
-        event.dataTransfer.effectAllowed = "copy";
-      };
+      dragShot(button, shot.id);
       button.onclick = () => action(shot, index);
     }
   }
