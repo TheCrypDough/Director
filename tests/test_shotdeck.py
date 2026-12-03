@@ -29,6 +29,16 @@ class ShotDeckImportTests(unittest.TestCase):
         self.catalog = Catalog(self.root)
 
     def test_inbox_continues_after_a_decoder_rejects_one_archive(self):
+        self.assert_inbox_continues_after_decoder_error(lzma.LZMAError)
+
+    def test_inbox_continues_after_a_zstd_decoder_error(self):
+        try:
+            from compression.zstd import ZstdError
+        except ImportError:
+            self.skipTest("This Python does not support Zstandard ZIP members.")
+        self.assert_inbox_continues_after_decoder_error(ZstdError)
+
+    def assert_inbox_continues_after_decoder_error(self, decoder_error):
         inbox = self.catalog.shotdeck_inbox_path()
         (inbox / "First.zip").write_bytes(deck(("Unreadable.jpg", JPEG)).getvalue())
         (inbox / "Second.zip").write_bytes(deck(("Readable.jpg", PATTERN_JPEG)).getvalue())
@@ -36,7 +46,7 @@ class ShotDeckImportTests(unittest.TestCase):
 
         def decode(archive, member, *args, **kwargs):
             if member.filename == "Unreadable.jpg":
-                raise lzma.LZMAError("Unreadable test member")
+                raise decoder_error("Unreadable test member")
             return read(archive, member, *args, **kwargs)
 
         with patch.object(zipfile.ZipFile, "read", decode):

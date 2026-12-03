@@ -18,7 +18,7 @@ Save subsequent exports in `shotdeck-inbox` in your Director data folder. The no
 
 To save exports directly to a different folder, create a folder dedicated to ShotDeck deck ZIPs. In the Director desktop window, select **Choose inbox folder** and choose that folder. Select it as the save destination when you download a deck in your browser. **Shot sources** shows the selected folder name and any import errors. If the folder becomes unavailable, Director retries it when it returns. **Use workspace inbox** switches back to `shotdeck-inbox`. Previously imported frames, metadata and canvas pins stay in the workspace.
 
-For a headless workspace, run the native executable with `--set-shotdeck-inbox "/absolute/path/to/ShotDeck exports" --data-dir "/absolute/path/to/workspace"`. Use `--reset-shotdeck-inbox` with the same data directory to restore the workspace inbox. The choice persists across restarts and applies to `--sync`, **Refresh now**, and scheduled refreshes.
+For a headless workspace, use the desktop command listed below with `--set-shotdeck-inbox` followed by the absolute folder path, and `--data-dir` followed by the workspace path. For example, on Windows run `Director-MCP.exe --set-shotdeck-inbox "C:\ShotDeck exports" --data-dir "C:\Director workspace"`. In a source checkout, use `python desktop_launcher.py` with those arguments. Use `--reset-shotdeck-inbox` with the same data directory to restore the workspace inbox. The choice persists across restarts and applies to `--sync`, **Refresh now**, and scheduled refreshes.
 
 ### Add exact links and framing to an inbox deck
 
@@ -98,8 +98,8 @@ Run the native executable with `--sync` for a single refresh without opening a w
 
 | Installation | Program or script | Arguments |
 | --- | --- | --- |
-| Windows Task Scheduler | `C:\Apps\Director\Director.exe` | `--sync --data-dir "C:\Director workspace"` |
-| macOS launchd | `/Applications/Director.app/Contents/MacOS/Director` | `--sync`, `--data-dir`, `/path/to/Director workspace` as separate `ProgramArguments` entries after the executable |
+| Windows Task Scheduler | `C:\Apps\Director\Director-MCP.exe` | `--sync --data-dir "C:\Director workspace"` |
+| macOS launchd | `/Applications/Director.app/Contents/MacOS/Director-MCP` | `--sync`, `--data-dir`, `/path/to/Director workspace` as separate `ProgramArguments` entries after the executable |
 | Linux cron or systemd | `/opt/director/Director/Director` | `--sync --data-dir "/path/to/Director workspace"` |
 | Python source installation | Your Python executable with the repository as its working directory | `-m director --sync --data-dir "/path/to/Director workspace"` |
 

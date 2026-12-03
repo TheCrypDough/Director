@@ -78,8 +78,8 @@ class ExportInboxFlowTests(unittest.TestCase):
                 status = self.change_inbox(workspace, "--set-shotdeck-inbox", watched)
                 self.assertTrue(status["custom_folder"])
                 exposed = request_json(origin, "/api/sources")["shotdeck_inbox"]
-                self.assertEqual(exposed["folder"], watched.name)
-                self.assertNotIn(str(watched.parent), json.dumps(exposed))
+                self.assertEqual(exposed, {"folder": watched.name, "custom_folder": True,
+                                           "imported_decks": 0, "retrying": 0, "last_error": ""})
 
             name = "Personal deck.zip"
             default_archive = workspace / default["folder"] / name

@@ -156,8 +156,15 @@ def main():
         result["inbox_fixture_import"] = "byte-identical"
         watched = Path(directory) / "Decks cinéma"
         watched.mkdir()
-        subprocess.run([executable_command[0], "--set-shotdeck-inbox", str(watched), "--data-dir", str(workspace)],
-                       check=True, timeout=45, cwd=directory)
+        headless = [str(mcp_executable.resolve()), "--data-dir", str(workspace)]
+        selection = subprocess.run([*headless, "--set-shotdeck-inbox", str(watched)], check=True,
+                                   capture_output=True, text=True, timeout=45, cwd=directory)
+        if json.loads(selection.stdout).get("folder") != watched.name:
+            raise SystemExit("Frozen inbox command did not report the selected folder")
+        refused = subprocess.run([*headless, "--set-shotdeck-inbox", str(watched / "Missing")],
+                                 capture_output=True, text=True, timeout=45, cwd=directory)
+        if refused.returncode != 1 or "existing local ShotDeck inbox folder" not in refused.stderr:
+            raise SystemExit("Frozen inbox command did not report an invalid folder")
         distinct = original[:2] + b"\xff\xfe\x00\x03A" + original[2:]
         with zipfile.ZipFile(watched / archive.name, "w") as bundle:
             bundle.writestr("watched-fixture.jpg", distinct)
@@ -166,8 +173,7 @@ def main():
         stored = {catalog.media_path(shot["id"]).read_bytes() for shot in found["shots"]}
         if found["total"] != 2 or stored != {original, distinct}:
             raise SystemExit("Frozen sync did not use the chosen inbox and preserve both original JPEGs")
-        subprocess.run([executable_command[0], "--reset-shotdeck-inbox", "--data-dir", str(workspace)],
-                       check=True, timeout=45, cwd=directory)
+        subprocess.run([*headless, "--reset-shotdeck-inbox"], check=True, timeout=45, cwd=directory)
         if catalog.shotdeck_inbox_path() != workspace / INBOX_NAME:
             raise SystemExit("Frozen sync did not restore the default inbox")
         result["chosen_inbox_fixture"] = "byte-identical with default restored"

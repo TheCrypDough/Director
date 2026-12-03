@@ -15,6 +15,14 @@ import zlib
 from . import browse_index
 from .framing import PHOTOSHOP_APP13, XMP_APP1, label, resolve_labels
 
+ZIP_READ_ERRORS = (zipfile.BadZipFile, NotImplementedError, EOFError, zlib.error, lzma.LZMAError)
+try:
+    from compression.zstd import ZstdError
+except ImportError:
+    pass
+else:
+    ZIP_READ_ERRORS += (ZstdError,)
+
 MAX_ARCHIVE = 256 * 1024 * 1024
 MAX_ENTRIES = 10000
 REFERENCE_RIGHTS = "Private visual reference only. Rights remain with the respective copyright holders."
@@ -279,7 +287,7 @@ def import_deck(catalog, archive, defaults=None, *, complete=None, deck_metadata
                     if complete:
                         complete(db)
                 rollback.pop_all()
-    except (zipfile.BadZipFile, NotImplementedError, EOFError, zlib.error, lzma.LZMAError) as error:
+    except ZIP_READ_ERRORS as error:
         raise ValueError("The file is not a complete, supported ShotDeck JPEG ZIP.") from error
     result = {"imported": imported, "total": len(images), "ids": list(ids)}
     if deck_metadata is not None:
