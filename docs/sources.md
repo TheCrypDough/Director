@@ -94,6 +94,14 @@ In **Details**, choose a release when a title has more than one edition. Use **A
 
 Choose **Organize shot** in the inspector, or select a batch and open **Organize selected**, to archive a reference or move it to Trash. Both actions remove it from active browsing, search, title counts, and the private ShotDeck feed. Existing canvas pins and local media remain available. Open **Archive & Trash** from the library to restore a reference to its original collection. A batch can contain up to 100 shots.
 
+## Image content search
+
+In the library, choose **Image content** and describe the visible subject, scene, or composition. Director ranks stills from the current collection and respects the active filters. Choose **Stills with matching clips** to narrow the results to stills that have motion counterparts. Use **Metadata** for exact titles, equipment, and other written craft details.
+
+On first use, **Download search model** installs a verified 155 MB CLIP model in the local workspace. The download uses fixed, checksum-verified model files. After installation, image decoding, indexing, and text matching run on the CPU without a connection to a provider. Director keeps the image index in the local catalog. Image queries stay in session memory. Indexing runs in batches and reports progress before showing the ranked results.
+
+The native desktop packages include the inference runtime. For a Python source install, use `python -m pip install -r requirements-image-search.txt` in the same environment used to run Director. [Model source](https://huggingface.co/Xenova/clip-vit-base-patch32/tree/6b7c523703ae26e39be4b03774966f8571c7f523) · [Third-party notices](third-party.md)
+
 ## Fresh installations and upgrades
 
 Reference collections start empty on fresh installations. **All references** contains the frames you import and any material from feeds you configure. A newer export of a personal deck adds new ShotDeck frames without replacing older pins. A publisher-authorized integration is required for live access to its complete catalog.

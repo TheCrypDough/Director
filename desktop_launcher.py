@@ -94,6 +94,25 @@ def self_test_jpeg():
     )
 
 
+def verify_image_search_runtime():
+    import numpy as np
+    import onnxruntime
+    import PIL
+    from PIL import Image
+    import tokenizers
+
+    with Image.open(io.BytesIO(self_test_jpeg())) as image:
+        pixels = np.array(image.convert("RGB"), dtype=np.uint8)
+    assert pixels.shape == (2, 2, 3) and np.allclose(pixels[0, 0], [0, 128, 127], atol=2), "Pillow could not decode the test JPEG"
+    assert "CPUExecutionProvider" in onnxruntime.get_available_providers(), "ONNX CPU execution provider is missing"
+    tensor = onnxruntime.OrtValue.ortvalue_from_numpy(pixels)
+    assert np.array_equal(tensor.numpy(), pixels), "ONNX Runtime could not read the NumPy image tensor"
+    words = tokenizers.models.WordLevel({"[UNK]": 0, "frame": 1}, unk_token="[UNK]")
+    assert tokenizers.Tokenizer(words).encode("frame").ids == [1], "Tokenizers could not encode the test text"
+    return {"onnxruntime": onnxruntime.__version__, "numpy": np.__version__,
+            "pillow": PIL.__version__, "tokenizers": tokenizers.__version__}
+
+
 def verify_workspace_reopen(directory, client):
     workspace = WorkspaceServer(schedule=False)
     sources = [directory / "Camera references", directory / "Prompt references"]
@@ -185,22 +204,31 @@ def self_test(output):
                 assert b"PolyForm Noncommercial License 1.0.0" in (ROOT / "LICENSE").read_bytes(), "Director license missing"
                 assert (ROOT / "static/fonts/OFL.txt").is_file(), "Instrument Serif font license missing"
                 assert (ROOT / "docs/third-party.md").is_file(), "Third-party notices missing"
-                if getattr(sys, "frozen", False):
+                frozen = bool(getattr(sys, "frozen", False))
+                if frozen:
                     for folder in ("director/seeds", "director/collections", "docs/screenshots"):
                         assert not (ROOT / folder).exists(), "Catalog or sample assets found in bundle: " + folder
-                    for pattern in ("third-party/python/LICENSE*", "certifi-*.dist-info/licenses/LICENSE*", "pyinstaller-*.dist-info/licenses/COPYING.txt"):
+                    for pattern in ("third-party/python/LICENSE*", "certifi-*.dist-info/licenses/LICENSE*",
+                                    "pyinstaller-*.dist-info/licenses/COPYING.txt", "numpy-*.dist-info/LICENSE.txt",
+                                    "pillow-*.dist-info/licenses/LICENSE", "tokenizers-*.dist-info/sboms/*.json"):
                         assert any(p.is_file() for p in ROOT.glob(pattern)), "Bundled license missing: " + pattern
-                    for notice in ("tcl/license.terms", "tk/license.terms", "openssl/LICENSE.txt", "libmpdec/COPYRIGHT.txt"):
+                    for notice in ("tcl/license.terms", "tk/license.terms", "openssl/LICENSE.txt", "libmpdec/COPYRIGHT.txt",
+                                   "clip/LICENSE.txt", "onnxruntime/LICENSE", "onnxruntime/ThirdPartyNotices.txt",
+                                   "tokenizers/LICENSE.txt", "tokenizers/THIRD-PARTY-NOTICES.txt"):
                         assert (ROOT / "third-party" / notice).is_file(), "Bundled license missing: " + notice
+                    for pattern in ("*.onnx", "*.ort", "tokenizer.json"):
+                        assert not any(ROOT.rglob(pattern)), "Image-search model data found in bundle: " + pattern
                     inventory = ROOT / "third-party/linux/package-versions.tsv"
                     if inventory.is_file():
                         for row in inventory.read_text(encoding="utf-8").splitlines()[1:]:
                             package = row.split("\t", 1)[0].split(":", 1)[0]
                             assert (inventory.parent / package / "copyright").is_file(), "Bundled license missing: " + package
-                result = {"status": "ok", "version": __version__, "frozen": bool(getattr(sys, "frozen", False)),
+                result = {"status": "ok", "version": __version__, "frozen": frozen,
                           "shots": shots["total"], "disabled_sources": len(sources), "static_bytes": len(page),
                           "fixture_image_bytes": len(original),
                           "private_fixture_import": "byte-identical", "shot_lifecycle": "archive-trash-restore"}
+                if frozen:
+                    result["image_search_runtime"] = verify_image_search_runtime()
             finally:
                 server.shutdown()
                 thread.join(timeout=3)

@@ -453,10 +453,22 @@ dialog.with-canvas > .drawer.right {
   min-width: 0;
   padding: 6px 0;
 }
-.searchbar button {
+.searchbar :is(button, select) {
   background: var(--raised);
   font-size: 13px;
   min-height: 34px;
+}
+.search-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.image-search-status {
+  align-items: center;
+  margin: 8px 0;
+}
+.image-search-status p {
+  margin: 0;
 }
 .filter-drawer {
   border: 1px solid var(--edge);
@@ -1615,7 +1627,7 @@ dialog.wide {
   }
   .searchbar {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr);
     padding: 6px 8px;
     gap: 7px;
   }
@@ -1629,15 +1641,12 @@ dialog.wide {
     width: 100%;
     font-size: 16px;
   }
-  .searchbar #visual-search {
-    grid-column: 2;
+  .search-actions {
+    grid-column: 1 / -1;
     grid-row: 2;
-    justify-self: start;
+    flex-wrap: wrap;
   }
-  .searchbar #filters {
-    grid-column: 3;
-    grid-row: 2;
-  }
+  .search-actions #filters { margin-inline-start: auto; }
   .results-bar select {
     max-width: 105px;
   }

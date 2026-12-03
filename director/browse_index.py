@@ -262,13 +262,13 @@ def film_edition_rows(db, provenance, film_key):
     """, (json.dumps(terms), scope))
 
 
-def filter_page(db, provenance, chosen_facets, selected_ids, offset, limit):
-    """Count and page indexed facet/ID matches while leaving shot payloads on disk."""
+def candidate_orders(db, provenance, chosen_facets, selected_ids):
+    """Build a query for active shot orders matching exact facets and IDs."""
     scope = SCOPES[provenance]
     group_terms = _selected_terms(db, scope, chosen_facets)
     if any(not terms for terms in group_terms):
-        return 0, ()
-    args = {"scope": scope, "provenance": provenance, "offset": offset, "limit": limit}
+        return "SELECT library_order FROM active_catalog_shots WHERE 0", {}
+    args = {"scope": scope, "provenance": provenance}
     if selected_ids is not None:
         args["ids"] = json.dumps(sorted(selected_ids))
         candidates = """
@@ -277,7 +277,7 @@ def filter_page(db, provenance, chosen_facets, selected_ids, offset, limit):
         """
         if provenance is not None:
             candidates += " WHERE json_extract(s.payload, '$.provenance_kind')=:provenance"
-    else:
+    elif group_terms:
         seed = group_terms.pop(0)
         if len(seed) == 1:
             args["seed"] = seed[0]
@@ -289,6 +289,10 @@ def filter_page(db, provenance, chosen_facets, selected_ids, offset, limit):
                 FROM json_each(:seed) AS seed
                 CROSS JOIN browse_members AS member ON member.scope=:scope AND member.term=seed.value
             """
+    else:
+        candidates = "SELECT library_order FROM active_catalog_shots"
+        if provenance is not None:
+            candidates += " WHERE json_extract(payload, '$.provenance_kind')=:provenance"
     matches = "SELECT c.library_order FROM candidates AS c"
     if group_terms:
         args["groups"] = json.dumps(group_terms)
@@ -302,7 +306,14 @@ def filter_page(db, provenance, chosen_facets, selected_ids, offset, limit):
                 )
             )
         """
-    query = f"WITH candidates AS ({candidates}), matches AS ({matches}) "
+    return f"WITH candidates AS ({candidates}) {matches}", args
+
+
+def filter_page(db, provenance, chosen_facets, selected_ids, offset, limit):
+    """Count and page indexed facet/ID matches while leaving shot payloads on disk."""
+    matches, args = candidate_orders(db, provenance, chosen_facets, selected_ids)
+    args.update(offset=offset, limit=limit)
+    query = f"WITH matches AS ({matches}) "
     total = db.execute(query + "SELECT count(*) FROM matches", args).fetchone()[0]
     if offset >= total:
         return total, ()

@@ -576,6 +576,7 @@ async function mountLibrary(el, ctx) {
   const collection = () => isFav ? "all" : state.libraryCollection;
   const isShotDeck = () => collection() === "shotdeck";
   const isOriginals = () => collection() === originalsCollection;
+  const imageMode = () => !isFav && state.librarySearchMode === "image";
   function referenceQuery(filters) {
     const params = libraryFilterParams(filters);
     params.delete("collection");
@@ -586,6 +587,7 @@ async function mountLibrary(el, ctx) {
   if (kind === "titles") {
     return mountTitles(el, ctx, collection(), isOriginals() ? "project" : "title", isCurrent);
   }
+  if (imageMode() && f.motion === "clip") state.librarySearchMode = "metadata";
   function currentLayout() {
     const saved = pendingShotLayout ?? state.shotLayout;
     return Object.hasOwn(shotLayouts, saved) ? saved : "contact";
@@ -606,13 +608,15 @@ async function mountLibrary(el, ctx) {
       <button type="button" id="import-deck" hidden>${icon("plus")} Import ShotDeck deck</button>
     </div>
   </div>`}
-  <form class="searchbar" role="search">${icon("search")}<input id="search" type="search" autocomplete="off" aria-label="Search shots" placeholder="Search light, subject, composition, or film…" value="${h(f.q || "")}">${isFav ? "" : '<button type="button" id="visual-search">Find by image</button>'}<button type="button" id="filters" aria-expanded="false">${icon("filter")} Filters</button></form>
+  <form class="searchbar" role="search">${icon("search")}<input id="search" type="search" autocomplete="off" aria-label="Search shots" placeholder="Search light, subject, composition, or film…" value="${h(f.q || "")}"><div class="search-actions">${isFav ? "" : `<select id="search-mode" aria-label="Search mode"><option value="metadata">Metadata</option><option value="image">Image content</option></select><button type="button" id="visual-search">Find by image</button>`}<button type="button" id="filters" aria-expanded="false">${icon("filter")} Filters</button></div></form>
+  ${isFav ? "" : '<div class="image-search-status row" hidden><p class="muted" role="status"></p><button type="button" data-download-search hidden>Download search model</button></div>'}
   <div class="quick-filters" hidden></div><div class="filter-drawer" hidden></div><div class="query-chips chips"></div><div id="library-body" aria-live="polite"></div>`;
 
   let knownSize = 0;
   let knownShotDeckRevision;
   let knownMotionRevision;
   let timer,
+    indexTimer,
     arrivalsTimer,
     checkingArrivals = false,
     loading = false,
@@ -626,6 +630,11 @@ async function mountLibrary(el, ctx) {
     quick = $(".quick-filters", el),
     shotDeckActions = $("#shotdeck-actions", el),
     importDeck = $("#import-deck", el);
+  const searchInput = $("#search", el);
+  const searchMode = $("#search-mode", el);
+  const imageStatus = $(".image-search-status", el);
+  const downloadModel = $("[data-download-search]", el);
+  let installing = false;
   const filterLabel = field => field === "motion" ? "Motion availability"
     : isOriginals() && field === "film" ? "Project" : labels[field];
   const filterValueLabel = (field, value) => field === "motion" && Object.hasOwn(motionModes, value)
@@ -633,6 +642,30 @@ async function mountLibrary(el, ctx) {
   if (!isFav) $("#visual-search", el).onclick = () => openVisualSearch(
     ctx, collection(), (match, matches, position) => detail(match, ctx, matches, position),
   );
+  function syncSearchInput() {
+    if (searchMode) searchMode.value = imageMode() ? "image" : "metadata";
+    searchInput.value = imageMode() ? state.imageQuery : f.q || "";
+    if (imageMode()) searchInput.maxLength = 512;
+    else searchInput.removeAttribute("maxlength");
+    searchInput.placeholder = imageMode()
+      ? "Describe what’s visible in the shot…"
+      : "Search light, subject, composition, or film…";
+    if (imageStatus && !imageMode()) imageStatus.hidden = true;
+  }
+  syncSearchInput();
+  if (searchMode) searchMode.onchange = guard(async () => {
+    clearTimeout(timer);
+    timer = null;
+    state.librarySearchMode = searchMode.value;
+    if (imageMode() && f.motion === "clip") {
+      delete f.motion;
+      toast("Image content searches stills. Cleared the Local clips filter.");
+    }
+    selection = false;
+    state.selected.clear();
+    syncSearchInput();
+    await applyFilters();
+  });
   $("#shot-archive-link", el).onclick = () => {
     ctx.state.shotRecoveryOrigin = location.hash;
     ctx.go("shot-archive");
@@ -655,11 +688,12 @@ async function mountLibrary(el, ctx) {
     else f[key] = [...new Set([...facetValues(f[key]), value])];
     return applyFilters();
   }
-  function resetFilters() {
+  function resetFilters({ keepImageQuery = false } = {}) {
     clearTimeout(timer);
     timer = null;
     state.filters = f = {};
-    $("#search", el).value = "";
+    if (imageMode() && !keepImageQuery) state.imageQuery = "";
+    syncSearchInput();
     page = 1;
   }
   const scopes = $$("[data-reference-scope]", el);
@@ -670,7 +704,7 @@ async function mountLibrary(el, ctx) {
       state.selected.clear();
       selection = false;
       const { motion } = f;
-      resetFilters();
+      resetFilters({ keepImageQuery: true });
       if (motion) f.motion = motion;
       await applyFilters();
     });
@@ -678,7 +712,7 @@ async function mountLibrary(el, ctx) {
   if (importDeck) importDeck.onclick = () => importShotDeck(ctx);
   function filterControls() {
     const opts = Object.keys(labels).filter(field => !Object.hasOwn(quickFilters, field) && facetRows(field).length);
-    filterBox.innerHTML = `<div class="filter-fields">${opts.map(field => `<label>${h(filterLabel(field))}<select data-filter="${field}">${facetOptions(field, "All", true)}</select></label>`).join("")}</div><div class="row"><button data-save>Save search</button><button data-reset>Reset filters</button></div>${state.desk.searches.length ? `<h3>Saved searches</h3><div class="saved-list">${state.desk.searches.map((s, i) => `<span><button data-load="${i}">${h([...new URLSearchParams(s)].map(([field, value]) => filterValueLabel(field, value)).join(" / "))}</button><button data-forget="${i}" aria-label="Remove saved search">${icon("close")}</button></span>`).join("")}</div>` : ""}`;
+    filterBox.innerHTML = `<div class="filter-fields">${opts.map(field => `<label>${h(filterLabel(field))}<select data-filter="${field}">${facetOptions(field, "All", true)}</select></label>`).join("")}</div><div class="row">${imageMode() ? "" : "<button data-save>Save search</button>"}<button data-reset>Reset filters</button></div>${state.desk.searches.length ? `<h3>Saved searches</h3><div class="saved-list">${state.desk.searches.map((s, i) => `<span><button data-load="${i}">${h([...new URLSearchParams(s)].map(([field, value]) => filterValueLabel(field, value)).join(" / "))}</button><button data-forget="${i}" aria-label="Remove saved search">${icon("close")}</button></span>`).join("")}</div>` : ""}`;
     $$("[data-filter]", filterBox).forEach(
       (s) =>
         (s.onchange = guard(() => setFilter(s.dataset.filter, s.value))),
@@ -687,7 +721,8 @@ async function mountLibrary(el, ctx) {
       resetFilters();
       await applyFilters();
     });
-    $("[data-save]", filterBox).onclick = guard(async () => {
+    const save = $("[data-save]", filterBox);
+    if (save) save.onclick = guard(async () => {
       const query = libraryFilterParams(f).toString();
       await api("/api/desk/search", { query, saved: true });
       await ctx.refreshDesk();
@@ -700,7 +735,8 @@ async function mountLibrary(el, ctx) {
           state.filters = f = readLibraryFilters(
             new URLSearchParams(state.desk.searches[+b.dataset.load]),
           );
-          $("#search", el).value = f.q || "";
+          if (!isFav) state.librarySearchMode = "metadata";
+          syncSearchInput();
           await applyFilters();
         })),
     );
@@ -720,17 +756,83 @@ async function mountLibrary(el, ctx) {
     return isCurrent() && !loading && !timer && !selection && !document.hidden && !$("#dialog").open
       && !$$(".tile-video", body).some(video => !video.paused);
   }
+  function showImageStatus(model, progress, error) {
+    if (!imageStatus) return;
+    const download = imageMode() && model && ["missing", "error"].includes(model.model_state) && !installing;
+    let message = error?.message || "";
+    if (installing) message = "Downloading and verifying the search model…";
+    else if (!message && download && model.model_state === "missing") {
+      message = `Image content needs a one-time ${Math.ceil(model.model_bytes / 1_000_000)} MB model download. Searches stay on this device.`;
+    } else if (!message && model?.model_state !== "ready") message = model?.message || "Checking the local search model…";
+    else if (!message && progress?.state === "indexing") {
+      message = `Indexing stills. ${progress.indexed + progress.skipped} of ${progress.eligible} checked.`;
+    } else if (!message && progress?.skipped) {
+      message = `${progress.skipped} ${progress.skipped === 1 ? "still could" : "stills could"} not be indexed.`;
+    }
+    imageStatus.hidden = !imageMode() || (!message && !download);
+    $("p", imageStatus).textContent = message;
+    downloadModel.hidden = !download;
+    downloadModel.disabled = installing;
+    downloadModel.textContent = model?.model_state === "error" ? "Retry model download" : "Download search model";
+  }
+  if (downloadModel) downloadModel.onclick = guard(async () => {
+    if (installing) return;
+    installing = true;
+    showImageStatus();
+    try {
+      await api("/api/semantic-model/install", { confirmed: true });
+    } catch (error) {
+      if (isCurrent() && imageMode()) {
+        installing = false;
+        showImageStatus({ model_state: "error" }, null, error);
+      }
+      return;
+    } finally {
+      installing = false;
+    }
+    if (isCurrent() && imageMode()) await load();
+  });
+  function scheduleIndexRefresh() {
+    indexTimer = setTimeout(() => {
+      if (!isCurrent() || !imageMode()) return;
+      if (!canRefresh()) return scheduleIndexRefresh();
+      load({ background: true }).catch(error => {
+        if (isCurrent() && imageMode()) showImageStatus({ model_state: "ready" }, null, error);
+      });
+    }, 550);
+  }
   async function load({ background = false } = {}) {
     if (!isCurrent()) return;
     const n = ++request;
+    clearTimeout(indexTimer);
     loading = true;
+    const visual = imageMode();
+    const imageQuery = visual ? state.imageQuery.trim() : "";
     const params = { ...f, page: String(page), page_size: "24" };
+    if (visual) delete params.q;
     if (isFav) params.ids = state.desk.favorites.join(",");
-    const r = await api("/api/shots?" + referenceQuery(params)).finally(() => {
+    let r, model, imageError;
+    try {
+      if (visual) {
+        try {
+          model = await api("/api/semantic-model");
+          if (imageQuery && model.model_state === "ready" && n === request && isCurrent()) {
+            const visualParams = { ...params, q: imageQuery, collection: collection() };
+            delete visualParams.sort;
+            r = await api("/api/semantic-search", visualParams);
+          }
+        } catch (error) {
+          imageError = error;
+        }
+      }
+      if (n !== request || !isCurrent()) return;
+      r ??= await api("/api/shots?" + referenceQuery(params));
+    } finally {
       if (n === request) loading = false;
-    });
+    }
     if (n !== request || !isCurrent() || (background && !canRefresh())) return;
-    if (f.motion && page > Math.max(1, r.pages)) {
+    const waitingForImageResults = Boolean(imageQuery && r.semantic?.state !== "ready");
+    if (!waitingForImageResults && (f.motion || imageQuery) && page > Math.max(1, r.pages)) {
       page = Math.max(1, r.pages);
       return load({ background });
     }
@@ -746,6 +848,7 @@ async function mountLibrary(el, ctx) {
     }
     searchbar.hidden = needsDeck || needsOriginals;
     quick.hidden = searchbar.hidden;
+    if (searchbar.hidden && imageStatus) imageStatus.hidden = true;
     if (shotDeckActions) {
       shotDeckActions.hidden = !isShotDeck();
       importDeck.hidden = needsDeck;
@@ -772,7 +875,7 @@ async function mountLibrary(el, ctx) {
     }).join("");
     quick.innerHTML = `${facetsMarkup}<label>${filterLabel("motion")}<select data-quick="motion">
       <option value="">All shots</option>${Object.entries(motionModes).map(([value, label]) =>
-        `<option value="${value}" ${f.motion === value ? "selected" : ""}>${label}</option>`).join("")}
+        `<option value="${value}" ${f.motion === value ? "selected" : ""} ${visual && value === "clip" ? "disabled" : ""}>${label}</option>`).join("")}
     </select></label>`;
     for (const select of $$("[data-quick]", quick)) {
       select.onchange = guard(() => setFilter(select.dataset.quick, select.value));
@@ -803,6 +906,16 @@ async function mountLibrary(el, ctx) {
           return applyFilters();
         })),
     );
+    if (visual) {
+      showImageStatus(model, r.semantic, imageError);
+      if (r.semantic?.state === "indexing" || model?.model_state === "installing" || imageError?.status === 409) {
+        scheduleIndexRefresh();
+      }
+    }
+    if (waitingForImageResults) {
+      body.replaceChildren();
+      return;
+    }
     const layout = currentLayout();
     const emptyMessage = isFav
       ? "Star a shot in the library to keep it here."
@@ -812,13 +925,13 @@ async function mountLibrary(el, ctx) {
     body.innerHTML = `<div class="results-bar shot-results-bar"><div class="result-name"><span>${r.total} ${r.total === 1 ? "shot" : "shots"}</span></div><div class="row">
       <select id="shot-layout" aria-label="Shot layout" aria-controls="shot-results">${Object.entries(shotLayouts).map(([value, label]) =>
         `<option value="${value}" ${value === layout ? "selected" : ""}>${label}</option>`).join("")}</select>
-      <select id="sort" aria-label="Sort shots">${[
+      <select id="sort" aria-label="Sort shots" ${imageQuery ? "disabled" : ""}>${(imageQuery ? [["relevance", "Image match"]] : [
       ["relevance", "Relevance"],
       ["newest", "Recently added"],
       ["title", "Shot title"],
       ["film", "Film title"],
       ["year", "Release year"],
-    ]
+    ])
       .map(
         ([v, k]) =>
           `<option value="${v}" ${(f.sort || (!f.q ? "newest" : "relevance")) === v ? "selected" : ""}>${k}</option>`,
@@ -954,8 +1067,9 @@ async function mountLibrary(el, ctx) {
   const search = guard(async () => {
     clearTimeout(timer);
     timer = null;
-    const val = $("#search", el).value.trim();
-    if (val) f.q = val;
+    const val = searchInput.value.trim();
+    if (imageMode()) state.imageQuery = val;
+    else if (val) f.q = val;
     else delete f.q;
     await applyFilters();
   });

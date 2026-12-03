@@ -42,6 +42,28 @@ class WorkspaceHTTP(unittest.TestCase):
         with urllib.request.urlopen(request, timeout=20) as result:
             return json.load(result)
 
+    def test_image_search_download_requires_local_origin_and_explicit_action(self):
+        endpoint = self.server.origin + "/api/semantic-model/install"
+        content = {"Content-Type": "application/json", "X-Director-Token": self.token}
+        with patch.object(self.server.semantic_model, "install", return_value={"model_state": "ready"}) as install:
+            for origin in (None, "https://unrelated.example"):
+                headers = dict(content, Origin=origin) if origin else content
+                request = urllib.request.Request(endpoint, data=b'{"confirmed":true}', headers=headers)
+                with self.assertRaises(urllib.error.HTTPError) as denied:
+                    urllib.request.urlopen(request, timeout=20)
+                self.assertEqual(denied.exception.code, 403)
+            self.assertEqual(install.call_count, 0)
+            headers = dict(content, Origin=self.server.origin)
+            request = urllib.request.Request(endpoint, data=b"{}", headers=headers)
+            with self.assertRaises(urllib.error.HTTPError) as malformed:
+                urllib.request.urlopen(request, timeout=20)
+            self.assertEqual(malformed.exception.code, 400)
+            self.assertEqual(install.call_count, 0)
+            request = urllib.request.Request(endpoint, data=b'{"confirmed":true}', headers=headers)
+            with urllib.request.urlopen(request, timeout=20) as result:
+                self.assertEqual(json.load(result), {"model_state": "ready"})
+            install.assert_called_once_with()
+
     def test_shot_lifecycle_keeps_pins_pixels_and_attribution_and_filters_active_views(self):
         endpoint = "/api/shot-lifecycle"
         payload = dict(image_base64=base64.b64encode(JPEG).decode(), title="Rare lantern",

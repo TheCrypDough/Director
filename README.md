@@ -32,6 +32,8 @@ Use `py -3 -m director` on Windows or `python3 -m director` on macOS and Linux i
 
 Try a craft description such as “two people talking” or “close-up at night without handheld camera” in **Search shots**. Filter the library and **Titles** by media type when that information is available. Open a shot to browse related frames, see its recorded source timecode, or choose **Calculate still palette** to sample the local image. **Find by image** and **Find visually similar stills** compare colors and light placement with local FFmpeg. [Source and matching guide](docs/sources.md#visual-matching-and-title-discovery)
 
+Choose **Image content** in the library to search for what’s visible in your stills. Use **Download search model** for the one-time 155 MB download. Director then indexes and searches your stills on this computer, inside the current collection and filters. Use **Metadata** to search for a film, lens, camera or recorded shot type. [Local image search](docs/sources.md#image-content-search)
+
 Use **Motion availability** in the library filters to find **Local clips** or **Stills with matching clips**. Combine it with the collection, text search, and craft filters. Open a matching still to switch to its clip. You can pin either reference to Canvas and keep its original media type. Drag **Pin clip to canvas** to place the selected clip from the inspector.
 
 In **Titles → Details**, choose a release to read or edit its synopsis and watch links. You can open the shots for that release directly from the details. Drag a cover from the grid, list or details into Canvas to pin its source shot. The synopsis and links are saved in the local workspace.
