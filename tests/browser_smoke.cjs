@@ -1209,7 +1209,9 @@ function writeDeck(file, images, stem) {
   await releaseDialog.getByRole('status').getByText(staleTitleError.error, {exact: true}).waitFor();
   assert.equal(await synopsis.inputValue(), 'A pending local draft.');
   assert.equal(await releaseDialog.evaluate(dialog => dialog.scrollWidth > dialog.clientWidth), false);
-  await releaseDialog.getByRole('button', {name: 'Compare saved version'}).click();
+  const compareTitle = releaseDialog.getByRole('button', {name: 'Compare saved version'});
+  assert.equal(await compareTitle.evaluate(button => button === document.activeElement), true);
+  await compareTitle.click();
   await releaseDialog.getByText('A more recent saved edit.', {exact: true}).waitFor();
   assert.equal(await synopsis.inputValue(), 'A pending local draft.');
   await releaseDialog.getByRole('textbox', {name: 'Link name'}).fill('Updated official listing');
