@@ -31,6 +31,8 @@ SOURCE_HOME = "https://shotdeck.com/"
 SOURCE_SHOT = re.compile(r"https://shotdeck\.com/shots\?shotId=([A-Za-z0-9]{8,32})")
 INBOX_NAME = "shotdeck-inbox"
 INBOX_BATCH = 2
+MANUAL_INBOX_BATCH = 32
+MANUAL_INBOX_SECONDS = 30
 INBOX_MAX_ENTRIES = 4096
 SIDECAR_SUFFIX = ".metadata.json"
 MAX_SIDECAR = 4 * 1024 * 1024
@@ -526,7 +528,9 @@ def import_inbox_clip(catalog, folder, name, signatures, checked, check_folder):
         desk.import_clip_bytes(payload, raw, check=check_sources, complete=complete, verify_full=True)
 
 
-def refresh_inbox(catalog):
+def refresh_inbox(catalog, *, manual=False):
+    batch_size = MANUAL_INBOX_BATCH if manual else INBOX_BATCH
+    deadline = time.monotonic() + MANUAL_INBOX_SECONDS if manual else None
     with catalog._db() as db:
         folder, custom = inbox_location(catalog, db)
     checked = time.time()
@@ -552,12 +556,12 @@ def refresh_inbox(catalog):
         previous, failures, retry_at = records.get(name, (None, 0, 0))
         if previous != signature or (failures and retry_at <= checked):
             candidates.append((failures if previous == signature else 0, name, signatures))
-    result["queued"] = max(0, len(candidates) - INBOX_BATCH)
-
     def check_folder():
         check_inbox_directory(folder, canonical=custom, expected=directory)
 
-    for failures, name, signatures in sorted(candidates)[:INBOX_BATCH]:
+    for failures, name, signatures in sorted(candidates)[:batch_size]:
+        if result["attempted"] and deadline is not None and time.monotonic() >= deadline:
+            break
         result["attempted"] += 1
         try:
             if name.lower().endswith(".mp4"):
@@ -570,8 +574,10 @@ def refresh_inbox(catalog):
                 result["processed"] += 1
         except (OSError, ValueError) as error:
             message = error.strerror if isinstance(error, OSError) else str(error)
-            retry_at = checked + min(3600, 60 * 2 ** min(failures, 6))
+            failed_at = time.time()
+            retry_at = failed_at + min(3600, 60 * 2 ** min(failures, 6))
             with catalog._db() as db:
                 db.execute("INSERT OR REPLACE INTO shotdeck_inbox VALUES (?,?,?,?,?,?)",
-                           (name, combined_signature(signatures), checked, failures + 1, retry_at, (message or "Inbox file unavailable")[:300]))
+                           (name, combined_signature(signatures), failed_at, failures + 1, retry_at, (message or "Inbox file unavailable")[:300]))
+    result["queued"] = len(candidates) - result["attempted"]
     return dict(result, **inbox_status(catalog))

@@ -14,7 +14,9 @@ Use **Shot classifications** in the full metadata editor for additional descript
 
 Record **Media type** and **Source timecode** in the same editor when the source supplies them. Media types include Movie, TV, Commercial and Music video. Frames without a recorded type appear as **Unclassified**. Source timecode accepts `HH:MM:SS` or non-drop-frame `HH:MM:SS:FF` with a nominal frame rate. The source position stays with editable project transfers. Clip trim fields still measure seconds from the start of the local clip.
 
-Save subsequent exports in `shotdeck-inbox` in your Director data folder. The normal scheduler checks the inbox on its 15-second cycle, alongside manual refresh and the native `--sync` command. With scheduled refresh disabled, use a manual refresh. Each pass checks up to two ZIPs. Incomplete copies stay in place and are retried. A completed replacement becomes eligible on the next pass. Director keeps the ZIPs, stores each unique frame once and retains framing edits and canvas pins. **New on ShotDeck** opens the publisher’s [Tuesday Drops](https://community.shotdeck.com/tuesday-drops/) for contemporary titles.
+Save subsequent exports in `shotdeck-inbox` in your Director data folder. The normal scheduler checks up to two exports on its 15-second cycle. **Refresh now** and the native `--sync` command also check up to two per pass. Incomplete copies stay in place and are retried. A completed replacement becomes eligible on the next pass. Director keeps the ZIPs, stores each unique frame once and retains framing edits and canvas pins. **New on ShotDeck** opens the publisher’s [Tuesday Drops](https://community.shotdeck.com/tuesday-drops/) for contemporary titles.
+
+For a batch of local exports, open **Shot sources** and select **Process inbox**. It checks up to 32 ready deck ZIPs or MP4s with their sidecars and works in offline mode. It finishes the current file if the batch exceeds 30 seconds. It skips web feeds and shows completed work, ready exports left, and files awaiting retry. Select it again if more exports are ready.
 
 To save exports directly to a different folder, create a folder dedicated to ShotDeck deck ZIPs. In the Director desktop window, select **Choose inbox folder** and choose that folder. Select it as the save destination when you download a deck in your browser. **Shot sources** shows the selected folder name and any import errors. If the folder becomes unavailable, Director retries it when it returns. **Use workspace inbox** switches back to `shotdeck-inbox`. Previously imported frames, metadata and canvas pins stay in the workspace.
 
@@ -60,7 +62,7 @@ Save the original ShotDeck MP4 and its metadata sidecar in the watched inbox. Fo
 }
 ```
 
-Use the hash of the original MP4 and the verified source link for that export. You can also provide `shotdeck_id`, `film`, and `year`. Director processes up to two export files per refresh. MP4s wait for a sidecar, and a corrected sidecar makes the pair eligible again. Director uses FFmpeg to check the video, keeps the original bytes, and applies the same private-reference controls as a manual import. Shot sources counts clips separately from deck ZIPs. A still and its clip can arrive in either order. Open the still inspector after both have arrived to see **Matching motion**.
+Use the hash of the original MP4 and the verified source link for that export. You can also provide `shotdeck_id`, `film`, and `year`. MP4s wait for a sidecar, and a corrected sidecar makes the pair eligible again. Director uses FFmpeg to check the video, keeps the original bytes, and applies the same private-reference controls as a manual import. Shot sources counts clips separately from deck ZIPs. A still and its clip can arrive in either order. Open the still inspector after both have arrived to see **Matching motion**.
 
 ## Private ShotDeck feed
 

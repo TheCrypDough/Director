@@ -817,6 +817,7 @@ function writeDeck(file, images, stem) {
   await page.reload();
   await inboxStatus.getByText(/retry-fixture\.zip/).waitFor();
   check('Shot sources shows the selected folder name, import count, and retry error after reload');
+  fs.unlinkSync(path.join(inbox, 'retry-fixture.zip'));
 
   const originalBytes = await page.evaluate(() => {
     const image = document.createElement('canvas');
@@ -1620,17 +1621,41 @@ function writeDeck(file, images, stem) {
   await page.locator('#close-dialog').click();
   check('natural-language search excludes handheld close-ups, combines with Color, and restores its results through browser history');
 
+  await page.goto(origin + '/#feeds');
+  await page.setViewportSize({width: 390, height: 844});
+  const processInbox = page.getByRole('button', {name: 'Process inbox', exact: true});
+  await processInbox.waitFor();
+  const processUrl = origin + '/api/shotdeck/inbox/process';
+  const unauthorizedProcess = await page.request.post(processUrl, {data: {}});
+  assert.equal(unauthorizedProcess.status(), 403);
+  const beforeManualInbox = (await api('/api/sources')).shotdeck_inbox;
   const watchedMotion = path.join(inbox, 'Watched motion.mp4');
   fs.copyFileSync(toneClip, watchedMotion);
   fs.writeFileSync(`${watchedMotion}.metadata.json`, JSON.stringify({
     original_sha256: createHash('sha256').update(fs.readFileSync(toneClip)).digest('hex'),
     source_url: 'https://shotdeck.com/shots?shotId=FIXCLIP8',
   }));
-  await page.goto(origin + '/#feeds');
-  await page.getByRole('button', {name: 'Refresh now', exact: true}).click();
+  for (let index = 0; index < 3; index++) {
+    fs.copyFileSync(path.join(inbox, path.basename(arrival)), path.join(inbox, `Manual deck ${index}.zip`));
+  }
+  const [processResponse] = await Promise.all([
+    page.waitForResponse(response => response.url() === processUrl),
+    processInbox.press('Enter'),
+  ]);
+  assert(processResponse.ok());
+  const manualResult = await processResponse.json();
+  assert.equal(manualResult.status, 'complete');
+  assert.deepEqual(manualResult.sources, []);
+  assert.equal(manualResult.shotdeck_inbox.queued, 0);
+  assert.equal(manualResult.shotdeck_inbox.imported_decks, beforeManualInbox.imported_decks + 3);
   await page.getByText('1 clip processed', {exact: true}).waitFor();
   assert((await api('/api/desk/state')).clips[soundShot.id]);
-  check('a hash-bound motion export syncs through Shot sources and preserves the existing clip identity');
+  assert.equal(await processInbox.evaluate(button => document.activeElement === button), true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await processInbox.press('Enter');
+  await page.getByText('No new inbox exports.', {exact: true}).waitFor();
+  await page.setViewportSize({width: 1440, height: 1000});
+  check('one local inbox action on mobile handles a batch of decks and hash-bound motion and repeats without changes');
 
   await page.goto(origin + '/#library?collection=all&q=Synthetic+sound+reference');
   const motionAvailability = page.getByRole('combobox', {name: 'Motion availability', exact: true});

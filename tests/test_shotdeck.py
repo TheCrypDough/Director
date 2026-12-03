@@ -542,3 +542,50 @@ class ShotDeckImportTests(unittest.TestCase):
         (folder/"deck-0.zip").unlink()
         self.assertEqual(refresh_inbox(self.catalog)["imported_decks"], INBOX_BATCH)
         self.assertEqual(self.catalog.search({"collection":"shotdeck"})["total"], 1)
+
+    def test_manual_inbox_process_is_local_bounded_and_repeat_safe(self):
+        from director.shotdeck import MANUAL_INBOX_BATCH
+
+        initialize_private_feed(self.catalog)
+        self.catalog.configure_sources({"sources": [{
+            "name": "Synthetic due feed", "url": "https://feed.example.invalid/index.json", "enabled": True,
+        }]})
+        folder = self.root / "shotdeck-inbox"
+        archive = deck(("frame.jpg", JPEG)).getvalue()
+        for index in range(MANUAL_INBOX_BATCH + 1):
+            (folder / f"deck-{index:02}.zip").write_bytes(archive)
+        digest = hashlib.sha256(JPEG).hexdigest()
+        source = "https://shotdeck.com/shots?shotId=EXACT123"
+        (folder / "deck-00.zip.metadata.json").write_text(json.dumps({digest: {"source_url": source}}))
+
+        with patch.object(self.catalog, "_refresh_source", side_effect=AssertionError("Unexpected feed access")) as feed:
+            result = self.catalog.sync(inbox_only=True)
+            self.assertEqual(result["sources"], [])
+            self.assertEqual(result["shotdeck_inbox"]["processed"], MANUAL_INBOX_BATCH)
+            self.assertEqual(result["shotdeck_inbox"]["queued"], 1)
+            second = self.catalog.sync(inbox_only=True)["shotdeck_inbox"]
+            repeat = self.catalog.sync(inbox_only=True)["shotdeck_inbox"]
+            feed.assert_not_called()
+
+        self.assertEqual((second["processed"], second["queued"], second["imported"]), (1, 0, 0))
+        self.assertEqual((repeat["attempted"], repeat["queued"]), (0, 0))
+        shots = private_feed(self.catalog, {})["shots"]
+        self.assertEqual(len(shots), 1)
+        self.assertEqual(shots[0]["source_url"], source)
+        self.assertEqual(self.catalog.get(shots[0]["id"])["original_sha256"], digest)
+
+    def test_manual_inbox_yields_after_slow_failure_and_preserves_backoff(self):
+        folder = self.root / "shotdeck-inbox"
+        for name in ("first.zip", "second.zip"):
+            (folder / name).write_bytes(deck(("frame.jpg", JPEG)).getvalue())
+
+        with patch("director.shotdeck.time.monotonic", side_effect=(0, 120)), \
+                patch("director.shotdeck.time.time", side_effect=(1000, 1120)), \
+                patch("director.shotdeck.import_inbox_file", side_effect=ValueError("Slow failure")):
+            result = self.catalog.sync(inbox_only=True)
+        self.assertEqual(result["status"], "partial")
+        inbox = result["shotdeck_inbox"]
+        self.assertEqual((inbox["attempted"], inbox["queued"], inbox["retrying"]), (1, 1, 1))
+        with self.catalog._db() as db:
+            record = db.execute("SELECT name, checked, retry_at FROM shotdeck_inbox").fetchone()
+        self.assertEqual(record, ("first.zip", 1120, 1180))
