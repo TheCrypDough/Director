@@ -25,6 +25,7 @@ class Desk:
                 CREATE TABLE IF NOT EXISTS favorites (shot TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS searches (query TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS clips (shot TEXT PRIMARY KEY, asset TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS preferences (name TEXT PRIMARY KEY, value TEXT NOT NULL);
             """)
 
     def file(self, path):
@@ -45,11 +46,20 @@ class Desk:
             return self.trim(payload)
         with closing(sqlite3.connect(self.db, timeout=15)) as db, db:
             if path == "/api/desk/state" and method == "GET":
+                layout = db.execute("SELECT value FROM preferences WHERE name='shot_layout'").fetchone()
                 return {
                     "favorites": [r[0] for r in db.execute("SELECT shot FROM favorites ORDER BY rowid DESC")],
                     "searches": [r[0] for r in db.execute("SELECT query FROM searches ORDER BY rowid DESC")],
                     "clips": dict(db.execute("SELECT shot, '/clips/' || asset FROM clips")),
+                    "shot_layout": layout[0] if layout else "contact",
                 }
+            if path == "/api/desk/shot-layout" and method == "POST":
+                layout = payload.get("layout")
+                if layout not in ("contact", "large", "list"):
+                    raise ValueError("Choose Contact sheet, Large frames or List.")
+                db.execute("INSERT INTO preferences VALUES ('shot_layout', ?) "
+                           "ON CONFLICT(name) DO UPDATE SET value=excluded.value", (layout,))
+                return {"shot_layout": layout}
             if path == "/api/desk/favorite" and method == "POST":
                 shot = str(payload.get("id", ""))
                 if not self.catalog.get(shot):

@@ -141,6 +141,94 @@ function writeDeck(file, images, stem) {
   assert.deepEqual(visibleIds.sort(), personalShots.map(shot => shot.id).sort());
   check('only the two explicitly imported synthetic JPEGs appear in All references');
 
+  const shotLayout = page.getByRole('combobox', {name: 'Shot layout', exact: true});
+  const shotResults = page.locator('#shot-results');
+  assert.equal(await shotLayout.inputValue(), 'contact');
+  await page.getByRole('button', {name: 'Select', exact: true}).click();
+  const selectedShot = shotResults.locator('.shot-card').first().getByRole('checkbox', {name: /^Select /});
+  await selectedShot.check();
+  await shotLayout.selectOption('large');
+  await shotResults.and(page.locator('[data-layout="large"]')).waitFor();
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/desk/shot-layout') &&
+      response.request().postDataJSON().layout === 'list' && response.ok()),
+    shotLayout.selectOption('list'),
+  ]);
+  await shotResults.and(page.locator('[data-layout="list"]')).waitFor();
+  assert(await selectedShot.isChecked());
+  assert.equal(await shotResults.getAttribute('data-layout'), 'list');
+  assert(await shotResults.locator('.shot-card').first().evaluate(card => {
+    const frame = card.querySelector('.still').getBoundingClientRect();
+    const label = card.querySelector('.shot-type').getBoundingClientRect();
+    return label.top >= frame.bottom && Math.abs(label.left - frame.left) < 1;
+  }));
+  await page.getByRole('button', {name: 'Done', exact: true}).click();
+  await page.getByRole('button', {name: 'Select', exact: true}).waitFor();
+  await page.reload();
+  await shotResults.waitFor();
+  assert.equal(await shotLayout.inputValue(), 'list');
+  const fullScreen = page.getByRole('button', {name: 'Full screen', exact: true});
+  await fullScreen.click();
+  const exitFullScreen = page.getByRole('button', {name: 'Exit full screen', exact: true});
+  await exitFullScreen.waitFor();
+  assert(await page.evaluate(() => document.fullscreenElement === document.documentElement));
+  await page.locator('#open-board').click();
+  await page.locator('#right-panel').waitFor();
+  assert.equal(await shotResults.evaluate(grid => getComputedStyle(grid).gridTemplateColumns.trim().split(' ').length), 1);
+  await page.locator('#open-board').click();
+  await page.getByRole('link', {name: 'Production', exact: true}).click();
+  await page.getByRole('heading', {name: 'Make the cut', exact: true}).waitFor();
+  await exitFullScreen.waitFor();
+  await exitFullScreen.click();
+  await exitFullScreen.waitFor({state: 'hidden'});
+  await page.getByRole('link', {name: 'Shot library', exact: true}).click();
+  await chooseCollection('All references', null);
+  await fullScreen.waitFor();
+  await page.setViewportSize({width: 1024, height: 800});
+  await page.locator('#open-board').click();
+  await page.locator('#right-panel').waitFor();
+  await shotLayout.selectOption('contact');
+  const frameWidth = () => shotResults.locator('.still').first().evaluate(frame => frame.getBoundingClientRect().width);
+  const contactWidth = await frameWidth();
+  let allowLayoutSave;
+  const layoutSaveMayFinish = new Promise(resolve => {allowLayoutSave = resolve;});
+  const layoutPath = '**/api/desk/shot-layout';
+  const delayLayout = async route => {
+    if (route.request().postDataJSON().layout === 'large') await layoutSaveMayFinish;
+    await route.continue();
+  };
+  await page.route(layoutPath, delayLayout);
+  try {
+    await shotLayout.focus();
+    const [layoutRequest] = await Promise.all([
+      page.waitForRequest(request => request.url().endsWith('/api/desk/shot-layout') &&
+        request.postDataJSON().layout === 'large'),
+      shotLayout.selectOption('large'),
+    ]);
+    assert(await shotLayout.evaluate(control => control === document.activeElement));
+    assert((await frameWidth()) > contactWidth * 1.3);
+    await page.getByRole('link', {name: 'Favorites', exact: true}).click();
+    await shotResults.and(page.locator('[data-layout="large"]')).waitFor();
+    allowLayoutSave();
+    assert((await layoutRequest.response()).ok());
+    assert.equal(await shotLayout.inputValue(), 'large');
+  } finally {
+    allowLayoutSave();
+    await page.unroute(layoutPath, delayLayout);
+  }
+  await page.locator('#open-board').click();
+  await page.getByRole('link', {name: 'Shot library', exact: true}).click();
+  await chooseCollection('All references', null);
+  await page.setViewportSize({width: 390, height: 844});
+  await shotLayout.selectOption('large');
+  await shotResults.and(page.locator('[data-layout="large"]')).waitFor();
+  assert.equal(await shotResults.evaluate(grid => getComputedStyle(grid).gridTemplateColumns.trim().split(' ').length), 1);
+  assert(await shotLayout.evaluate(control => control.getBoundingClientRect().right <= innerWidth));
+  await page.setViewportSize({width: 1440, height: 1000});
+  await shotLayout.selectOption('contact');
+  await shotResults.and(page.locator('[data-layout="contact"]')).waitFor();
+  check('shot layouts keep framing, selection and focus, persist across navigation and keep Canvas and the full-screen exit available');
+
   const originalBoard = (await api('/api/studio/boards')).boards[0];
   const firstShot = await page.locator('.shot-card').first().getAttribute('data-shot');
   const detail = await api('/api/shots/' + firstShot);
@@ -174,7 +262,34 @@ function writeDeck(file, images, stem) {
   } else await page.getByRole('button', {name: 'Close', exact: true}).click();
   const favoriteCard = page.locator('.shot-card').first();
   const favoriteShot = await favoriteCard.getAttribute('data-shot');
-  await favoriteCard.locator('[data-fave]').click();
+  let releaseDeskSnapshot, recordDeskSnapshot;
+  const deskMayRefresh = new Promise(resolve => { releaseDeskSnapshot = resolve; });
+  const deskSnapshotReady = new Promise(resolve => { recordDeskSnapshot = resolve; });
+  const deskStatePath = '**/api/desk/state';
+  const holdDeskSnapshot = async route => {
+    const oldDesk = await route.fetch();
+    recordDeskSnapshot((await oldDesk.json()).shot_layout);
+    await deskMayRefresh;
+    await route.fulfill({response: oldDesk});
+  };
+  await page.route(deskStatePath, holdDeskSnapshot, {times: 1});
+  try {
+    await favoriteCard.locator('[data-fave]').click();
+    assert.equal(await deskSnapshotReady, 'contact');
+    await Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/api/desk/shot-layout') && response.ok()),
+      shotLayout.selectOption('large'),
+    ]);
+    const rebuiltGallery = page.waitForResponse(response => new URL(response.url()).pathname === '/api/shots');
+    releaseDeskSnapshot();
+    await rebuiltGallery;
+    await favoriteCard.locator('[data-fave][aria-pressed="true"]').waitFor();
+    assert.equal(await shotLayout.inputValue(), 'large');
+    await shotLayout.selectOption('contact');
+  } finally {
+    releaseDeskSnapshot();
+    await page.unroute(deskStatePath, holdDeskSnapshot);
+  }
   await favoriteCard.locator('[data-fave][aria-pressed="true"]').waitFor();
   await page.locator('a[href="#favorites"]').click();
   await page.getByRole('heading', {name: 'Favorites', exact: true}).waitFor();
@@ -1002,17 +1117,22 @@ function writeDeck(file, images, stem) {
   await page.getByRole('combobox', {name: 'Release year'}).selectOption('');
   await page.getByRole('combobox', {name: 'Genre', exact: true}).selectOption('mystery');
   await page.getByRole('checkbox', {name: 'Select Synthetic lighting study', exact: true}).check();
+  const titleLayout = page.getByRole('group', {name: 'Title layout', exact: true});
+  await titleLayout.getByRole('button', {name: 'Text', exact: true}).click();
+  assert.equal(await page.locator('#title-results').getAttribute('data-title-view'), 'text');
+  assert.equal(await page.locator('#title-results img:visible').count(), 0);
+  assert(await page.getByRole('checkbox', {name: 'Select Synthetic lighting study', exact: true}).isChecked());
   const [titlesSelection] = await Promise.all([
     libraryResponse(null, {film: ['Synthetic rehearsal', 'Synthetic lighting study']}),
     page.getByRole('button', {name: 'Browse selected', exact: true}).click(),
   ]);
   assert.equal((await titlesSelection.json()).total, 2);
   await page.goBack();
-  await page.getByRole('button', {name: 'List', exact: true, pressed: true}).waitFor();
+  await titleLayout.getByRole('button', {name: 'Text', exact: true, pressed: true}).waitFor();
   assert.equal(await page.getByRole('combobox', {name: 'Genre', exact: true}).inputValue(), 'mystery');
   await page.getByRole('checkbox', {name: 'Select Synthetic lighting study', exact: true}).waitFor();
   assert.equal(await page.getByRole('checkbox', {name: 'Select Synthetic lighting study', exact: true}).isChecked(), true);
-  check('title facets and list view preserve multi-title selections across visits and open the combined shot library');
+  check('title facets and text layout preserve multi-title selections across visits and open the combined shot library');
 
   const mediaType = page.locator('#title-media-type');
   await mediaType.selectOption('Commercial');

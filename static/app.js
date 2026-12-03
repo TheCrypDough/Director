@@ -28,6 +28,7 @@ const state = {
   folders: [],
   projectView: "active",
   desk: null,
+  shotLayout: null,
   libraryCollection: "shotdeck",
   filters: {},
   selected: new Set(),
@@ -74,6 +75,7 @@ function syncLibraryHistory() {
 }
 async function refreshDesk() {
   state.desk = await api("/api/desk/state");
+  state.shotLayout ??= state.desk.shot_layout;
 }
 async function updateBoards() {
   const data = await api("/api/studio/boards");
@@ -273,6 +275,19 @@ async function route() {
   }
 }
 $("#import-button").onclick = () => importShot(ctx);
+const fullscreenExit = $("#exit-fullscreen");
+fullscreenExit.innerHTML = icon("shrink");
+fullscreenExit.onclick = guard(() => document.exitFullscreen());
+document.addEventListener("fullscreenchange", () => {
+  const active = document.fullscreenElement === document.documentElement;
+  const restoreFocus = !active && document.activeElement === fullscreenExit;
+  const enter = $("#shot-fullscreen");
+  const focusExit = active && document.activeElement === enter;
+  fullscreenExit.hidden = !active;
+  if (enter) enter.hidden = Boolean(document.fullscreenElement);
+  if (focusExit) fullscreenExit.focus();
+  if (restoreFocus) (enter || root).focus({preventScroll: true});
+});
 $(".skip").onclick = (event) => {
   event.preventDefault();
   root.focus();
