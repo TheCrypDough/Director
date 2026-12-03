@@ -270,9 +270,12 @@ def main():
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--offline", action="store_true", help="Disable the background feed scheduler")
     parser.add_argument("--sync", action="store_true", help="Check the private deck inbox and configured feeds once and exit")
+    parser.add_argument("--due-only", action="store_true", help="With --sync, refresh remote feeds only when due")
     options = parser.parse_args()
+    if options.due_only and not options.sync:
+        parser.error("--due-only requires --sync")
     if options.sync:
-        result = Catalog(options.data_dir.resolve()).sync()
+        result = Catalog(options.data_dir.resolve()).sync(due_only=options.due_only)
         print(json.dumps(result, indent=2))
         if result["status"] not in {"complete", "already_running"}:
             parser.exit(1)

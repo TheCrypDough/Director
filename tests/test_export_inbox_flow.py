@@ -1,5 +1,6 @@
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from hashlib import sha256
+from io import StringIO
 import json
 from pathlib import Path
 import shutil
@@ -7,10 +8,14 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
+import time
 import unittest
+from unittest.mock import patch
 import urllib.request
 
-from director.server import LocalServer
+from desktop_launcher import main as desktop_main
+from director.catalog import Catalog
+from director.server import LocalServer, main as source_main
 from media_fixtures import JPEG, PATTERN_JPEG, deck
 
 
@@ -47,6 +52,46 @@ def request_json(origin, route, payload=None, method="GET"):
 
 
 class ExportInboxFlowTests(unittest.TestCase):
+    def test_scheduled_cli_imports_inbox_independently_of_feed_interval(self):
+        feed_url = "https://example.invalid/feed.json"
+        for launch in (desktop_main, source_main):
+            with self.subTest(launcher=launch.__module__), TemporaryDirectory() as directory:
+                catalog = Catalog(Path(directory))
+                catalog.configure_sources({"sources": [{"id": "fixture", "url": feed_url}]})
+                source, = catalog.source_status()["sources"]
+                catalog._save_progress(source, next_run=time.time() + 3600)
+                inbox = catalog.shotdeck_inbox_path()
+                (inbox / "Scheduled deck.zip").write_bytes(deck(("Scheduled reference.jpg", JPEG)).getvalue())
+                command = ["Director", "--sync", "--data-dir", directory]
+                with (patch.object(Catalog, "_json", return_value={"shots": []}) as feed,
+                      patch.object(sys, "argv", command + ["--due-only"])):
+                    output = StringIO()
+                    with redirect_stderr(output), redirect_stdout(output):
+                        launch()
+                    self.assertEqual(json.loads(output.getvalue())["imported"], 1)
+                    feed.assert_not_called()
+                    shot, = catalog.search({"collection": "shotdeck"})["shots"]
+                    self.assertEqual(catalog.media_path(shot["id"]).read_bytes(), JPEG)
+
+                    with patch.object(sys, "argv", command), redirect_stdout(StringIO()):
+                        launch()
+                    feed.assert_called_once_with(feed_url)
+                    feed.reset_mock()
+
+                    catalog._save_progress(source, next_run=0)
+                    with redirect_stdout(StringIO()):
+                        launch()
+                    feed.assert_called_once_with(feed_url)
+
+    def test_due_only_requires_sync(self):
+        for launch in (desktop_main, source_main):
+            with self.subTest(launcher=launch.__module__), patch.object(sys, "argv", ["Director", "--due-only"]):
+                error = StringIO()
+                with redirect_stderr(error), self.assertRaises(SystemExit) as raised:
+                    launch()
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn("--due-only requires --sync", error.getvalue())
+
     def refresh_closed_workspace(self, workspace, status="complete"):
         result = subprocess.run(
             [sys.executable, str(ROOT / "desktop_launcher.py"), "--sync", "--data-dir", str(workspace)],

@@ -397,8 +397,11 @@ def main():
     mode.add_argument("--set-shotdeck-inbox", type=Path, metavar="FOLDER", help="Watch an existing folder for ShotDeck deck ZIPs")
     mode.add_argument("--reset-shotdeck-inbox", action="store_true", help="Watch the workspace's default ShotDeck inbox")
     mode.add_argument("--mcp", action="store_true", help="Serve a workspace over read-only MCP stdio")
+    parser.add_argument("--due-only", action="store_true", help="With --sync, refresh remote feeds only when due")
     parser.add_argument("--data-dir", type=Path, help="Workspace for a headless command (required for --mcp)")
     options = parser.parse_args()
+    if options.due_only and not options.sync:
+        parser.error("--due-only requires --sync")
     if options.mcp:
         if options.data_dir is None or not options.data_dir.is_dir():
             parser.error("--mcp requires --data-dir pointing to an existing Director workspace.")
@@ -423,7 +426,7 @@ def main():
                 if sys.stdout is not None:
                     print(json.dumps(catalog.source_status()["shotdeck_inbox"], indent=2))
                 return 0
-            result = catalog.sync()
+            result = catalog.sync(due_only=options.due_only)
             if sys.stdout is not None:
                 print(json.dumps(result, indent=2))
             return 0 if result["status"] in {"complete", "already_running"} else 1

@@ -187,7 +187,7 @@ def main():
         (watched / (clip.name + ".metadata.json")).write_text(json.dumps({
             "source_url": source, "original_sha256": sha256(raw).hexdigest(),
         }), encoding="utf-8")
-        subprocess.run([*headless, "--sync"], check=True, timeout=45, cwd=directory)
+        subprocess.run([*headless, "--sync", "--due-only"], check=True, timeout=45, cwd=directory)
         attached = catalog.search({"collection": "shotdeck"})["shots"]
         still = next((shot for shot in attached if shot.get("shotdeck_id") == "CLIP4321"), None)
         desk = Desk(workspace, catalog)
