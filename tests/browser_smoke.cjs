@@ -125,6 +125,8 @@ function writeDeck(file, images, stem) {
   ]) {
     personalShots.push(await api('/api/shots', {
       image_base64: image, title, film, shot_size: shotSize, tags: ['Generated chart'],
+      year: image === firstPersonal ? '2026' : '2025',
+      genre: image === firstPersonal ? 'Documentary' : 'Drama, Mystery',
       attribution: 'Generated browser fixture', license: 'CC0',
     }));
   }
@@ -620,12 +622,14 @@ function writeDeck(file, images, stem) {
   const directorOriginal = await api('/api/shots', {
     image_base64: originalBytes, provenance_kind: 'director_original', title: 'Lantern in the corridor',
     film: 'The Lantern Room', shot_size: 'Wide shot', lighting: 'Practical light', colors: ['Amber'],
+    shot_type: ['Establishing shot'],
     director: 'Dana Fuji', genre: 'Drama',
   });
   await Promise.all([libraryResponse('director_originals'), page.goto(origin + '/?originals-check#library')]);
   await page.locator('[data-reference-scope="director_originals"][aria-pressed="true"]').waitFor();
   const originalCard = page.locator(`.shot-card[data-shot="${directorOriginal.id}"]`);
   await originalCard.getByText('The Lantern Room · Director originals', {exact: true}).waitFor();
+  await originalCard.getByText('Establishing shot', {exact: true}).waitFor();
   assert.equal(await page.locator('.shot-card').count(), 1);
   await Promise.all([libraryResponse('director_originals', {q: 'lantern'}), page.getByLabel('Search shots').fill('lantern')]);
   await originalCard.getByRole('button', {name: 'Inspect Lantern in the corridor', exact: true}).click();
@@ -641,6 +645,7 @@ function writeDeck(file, images, stem) {
   const originalsPacket = JSON.parse(await readDownload('Editable Director project'));
   const exportedOriginal = originalsPacket.shots.find(shot => shot.id === directorOriginal.id);
   assert.equal(exportedOriginal.provenance_kind, 'director_original');
+  assert.deepEqual(exportedOriginal.shot_type, ['Establishing shot']);
   assert.equal(exportedOriginal.source_name, 'Director originals');
   assert.equal(exportedOriginal.data_url, `data:image/png;base64,${originalBytes}`);
   originalsPacket.board.title = 'Restored originals smoke test';
@@ -800,6 +805,128 @@ function writeDeck(file, images, stem) {
   assert.equal(reordered.parent_id, restoredOriginals.id);
   assert.deepEqual(reordered.frames, lateLight.frames);
   check('folders and sub-decks keep stable canvases through moves, and single or bulk shots can be added without changing the active project');
+
+  await page.goto(origin + '/#library?collection=shotdeck');
+  await page.getByRole('button', {name: 'Import ShotDeck deck', exact: true}).click();
+  const batchImages = await page.evaluate(() => ['#123456', '#56789a'].map(color => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 100;
+    canvas.height = 52;
+    const drawing = canvas.getContext('2d');
+    drawing.fillStyle = color;
+    drawing.fillRect(0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg').split(',')[1];
+  }));
+  const batchFirst = path.join(fixture, 'first-valid.zip');
+  const batchBad = path.join(fixture, 'corrupt-deck.zip');
+  const batchLast = path.join(fixture, 'last-valid.zip');
+  writeDeck(batchFirst, batchImages.slice(0, 1), 'Batch first');
+  fs.writeFileSync(batchBad, 'incomplete ZIP');
+  writeDeck(batchLast, batchImages, 'Batch last');
+  const statuses = [];
+  const isDeckRequest = request => new URL(request.url()).pathname === '/api/shotdeck/import';
+  let active = 0, peak = 0;
+  function started(request) { if (isDeckRequest(request)) peak = Math.max(peak, ++active); }
+  function responded(response) {
+    if (!isDeckRequest(response.request())) return;
+    active--;
+    statuses.push(response.status());
+  }
+  page.on('request', started);
+  page.on('response', responded);
+  const batch = page.getByRole('dialog', {name: 'Import a ShotDeck deck'});
+  await batch.getByLabel('ShotDeck deck ZIP').setInputFiles([batchFirst, batchBad, batchLast]);
+  await batch.getByRole('button', {name: 'Import 3 decks', exact: true}).click();
+  await batch.getByText('2 frames added. 1 deck needs attention.', {exact: true}).waitFor();
+  await batch.getByText(/corrupt-deck\.zip/).waitFor();
+  assert.deepEqual(statuses, [201, 400, 201]);
+  assert.equal(peak, 1);
+  const [retry] = await Promise.all([
+    page.waitForResponse(response => isDeckRequest(response.request())),
+    batch.getByRole('button', {name: 'Retry failed deck', exact: true}).click(),
+  ]);
+  assert.equal(retry.status(), 400);
+  await batch.getByRole('button', {name: 'View ShotDeck library', exact: true}).click();
+  assert.deepEqual(statuses, [201, 400, 201, 400]);
+  page.off('request', started);
+  page.off('response', responded);
+  const batchShots = await api('/api/shots?collection=shotdeck&q=Batch');
+  assert.equal(batchShots.total, 2);
+  for (const shot of batchShots.shots) {
+    const index = shot.original_filename.startsWith('Batch first') ? 0 : 1;
+    const image = await page.request.get(origin + shot.image_url);
+    assert.deepEqual(await image.body(), Buffer.from(batchImages[index], 'base64'));
+  }
+  check('multiple ShotDeck ZIPs import sequentially, preserve successful originals, and retry only the failed deck');
+
+  await page.locator('a[href="#canvas"]').click();
+  await page.getByRole('heading', {name: restoredOriginals.title, level: 1, exact: true}).waitFor();
+  if (!(await projects.isVisible())) await page.getByRole('button', {name: 'Projects', exact: true}).click();
+  await page.getByRole('button', {name: 'Project settings', exact: true}).click();
+  const lifecycleDialog = page.getByRole('dialog', {name: 'Project settings', exact: true});
+  await lifecycleDialog.getByRole('button', {name: 'Archive project', exact: true}).click();
+  await lifecycleDialog.waitFor({state: 'hidden'});
+  await targetRow.waitFor({state: 'detached'});
+  await childRow.waitFor({state: 'detached'});
+  let lifecycleListing = await api('/api/studio/boards');
+  assert(!lifecycleListing.active_board_ids.includes(restoredOriginals.id));
+  assert(!lifecycleListing.active_board_ids.includes(lateLight.id));
+  assert.equal(lifecycleListing.boards.find(item => item.id === restoredOriginals.id).lifecycle, 'archived');
+  assert.deepEqual(lifecycleListing.boards.find(item => item.id === lateLight.id).frames, lateLight.frames);
+  await projects.getByRole('button', {name: 'Archive', exact: true}).click();
+  await projects.getByRole('button', {name: `Restore ${restoredOriginals.title}`, exact: true}).click();
+  await projects.getByText('No archived projects.', {exact: true}).waitFor();
+  await projects.getByRole('button', {name: 'Active', exact: true}).click();
+  await targetRow.locator('..').getByRole('button', {name: 'Late light', exact: true}).waitFor();
+  await targetRow.getByRole('button', {name: restoredOriginals.title, exact: true}).click();
+  await page.getByRole('heading', {name: restoredOriginals.title, level: 1, exact: true}).waitFor();
+  await page.getByRole('button', {name: 'Project settings', exact: true}).click();
+  await lifecycleDialog.getByRole('button', {name: 'Move to Trash', exact: true}).click();
+  await lifecycleDialog.waitFor({state: 'hidden'});
+
+  lifecycleListing = await api('/api/studio/boards');
+  const remainingIds = new Set(lifecycleListing.active_board_ids);
+  for (const board of lifecycleListing.boards.filter(item => remainingIds.has(item.id))) {
+    await api(`/api/studio/boards/${board.id}/lifecycle`, {status: 'archived', expected_revision: board.revision});
+  }
+  await page.reload();
+  await page.getByRole('heading', {name: 'Canvas', level: 1, exact: true}).waitFor();
+  await page.locator('#main').getByRole('button', {name: 'New project', exact: true}).waitFor();
+  assert.deepEqual((await api('/api/studio/boards')).active_board_ids, []);
+  await page.setViewportSize({width: 390, height: 844});
+  await page.getByRole('button', {name: 'Projects', exact: true}).click();
+  await projects.getByRole('button', {name: 'Trash', exact: true}).click();
+  const restoreProject = projects.getByRole('button', {name: `Restore ${restoredOriginals.title}`, exact: true});
+  assert(await restoreProject.evaluate(button => {
+    const bounds = button.getBoundingClientRect();
+    return bounds.left >= 0 && bounds.right <= innerWidth;
+  }));
+  await restoreProject.click();
+  await projects.getByText('No projects in Trash.', {exact: true}).waitFor();
+  await projects.getByRole('button', {name: 'Close projects', exact: true}).click();
+  await page.getByRole('heading', {name: restoredOriginals.title, level: 1, exact: true}).waitFor();
+  await page.setViewportSize({width: 1440, height: 1000});
+  assert.deepEqual((await api('/api/studio/boards/' + lateLight.id)).board.frames, lateLight.frames);
+  check('archive and trash protect nested canvases, restore their locations, and recover the last active project on mobile');
+
+  await page.goto(origin + '/#titles?collection=all');
+  await page.getByRole('button', {name: 'List', exact: true}).click();
+  await page.getByRole('combobox', {name: 'Release year'}).selectOption('2026');
+  await page.getByRole('checkbox', {name: 'Select Synthetic rehearsal', exact: true}).check();
+  await page.getByRole('combobox', {name: 'Release year'}).selectOption('');
+  await page.getByRole('combobox', {name: 'Genre', exact: true}).selectOption('mystery');
+  await page.getByRole('checkbox', {name: 'Select Synthetic lighting study', exact: true}).check();
+  const [titlesSelection] = await Promise.all([
+    libraryResponse(null, {film: ['Synthetic rehearsal', 'Synthetic lighting study']}),
+    page.getByRole('button', {name: 'Browse selected', exact: true}).click(),
+  ]);
+  assert.equal((await titlesSelection.json()).total, 2);
+  await page.goBack();
+  await page.getByRole('button', {name: 'List', exact: true, pressed: true}).waitFor();
+  assert.equal(await page.getByRole('combobox', {name: 'Genre', exact: true}).inputValue(), 'mystery');
+  await page.getByRole('checkbox', {name: 'Select Synthetic lighting study', exact: true}).waitFor();
+  assert.equal(await page.getByRole('checkbox', {name: 'Select Synthetic lighting study', exact: true}).isChecked(), true);
+  check('title facets and list view preserve multi-title selections across visits and open the combined shot library');
 
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');

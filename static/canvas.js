@@ -1,6 +1,6 @@
 import {mountSharing} from "./sharing.js";
 import { dragPin, movePin, pinDrag, shotDrag } from "./canvas-dock.js";
-import { projectOptions } from "./project-folders.js";
+import { changeProjectLifecycle, projectOptions } from "./project-folders.js";
 import { mountContactSheet } from "./contact-sheet.js";
 import {
   $,
@@ -25,7 +25,7 @@ async function save(ctx, board, redraw = true) {
     board,
     "PUT",
   );
-  if (ctx.state.board.id === board.id) ctx.state.board = updated;
+  if (ctx.state.board?.id === board.id) ctx.state.board = updated;
   const i = ctx.state.boards.findIndex((b) => b.id === board.id);
   if (i >= 0) ctx.state.boards[i] = updated;
   if (redraw) {
@@ -35,9 +35,11 @@ async function save(ctx, board, redraw = true) {
   return updated;
 }
 function newProject(ctx, edit = false, board = ctx.state.board) {
+  const hasChildren = edit && [...ctx.state.folders, ...ctx.state.boards].some(item => item.parent_id === board.id);
   const b = modal(
     edit ? "Project settings" : "New project",
-    `<form class="stack"><label>Project title<input name="title" maxlength="200" required value="${edit ? h(board.title) : ""}" placeholder="Untitled film"></label><label><span id="project-location-label">Location</span><select name="parent_id" aria-labelledby="project-location-label">${projectOptions(ctx.state, { selected: edit ? board.parent_id : null, exclude: edit ? board.id : null })}</select></label><label>Director’s brief<textarea name="notes" rows="3">${edit ? h(board.notes || "") : ""}</textarea></label><button class="primary">${edit ? "Save project" : "Create project"}</button></form>`,
+    `<form class="stack"><label>Project title<input name="title" maxlength="200" required value="${edit ? h(board.title) : ""}" placeholder="Untitled film"></label><label><span id="project-location-label">Location</span><select name="parent_id" aria-labelledby="project-location-label">${projectOptions(ctx.state, { selected: edit ? board.parent_id : null, exclude: edit ? board.id : null })}</select></label><label>Director’s brief<textarea name="notes" rows="3">${edit ? h(board.notes || "") : ""}</textarea></label><button class="primary">${edit ? "Save project" : "Create project"}</button></form>
+    ${edit ? `<div class="project-lifecycle-actions stack">${hasChildren ? '<p class="muted">Nested projects and folders follow this project.</p>' : ""}<div class="row"><button type="button" data-project-lifecycle="archived">Archive project</button><button type="button" data-project-lifecycle="trashed">Move to Trash</button></div></div>` : ""}`,
   );
   $("form", b).onsubmit = guard(async (e) => {
     e.preventDefault();
@@ -55,6 +57,18 @@ function newProject(ctx, edit = false, board = ctx.state.board) {
     closeModal();
     toast(edit ? "Project updated" : "Project created");
   });
+  const lifecycleButtons = $$('button[data-project-lifecycle]', b);
+  for (const button of lifecycleButtons) {
+    button.onclick = guard(async () => {
+      for (const control of lifecycleButtons) control.disabled = true;
+      try {
+        await changeProjectLifecycle(ctx, board, button.dataset.projectLifecycle);
+        if (b.isConnected) closeModal();
+      } finally {
+        for (const control of lifecycleButtons) control.disabled = false;
+      }
+    });
+  }
 }
 function frameEditor(ctx, id) {
   const board = structuredClone(ctx.state.board);
@@ -126,6 +140,15 @@ function miniFrames(frames) {
 function mountCanvasDrawer(el, ctx) {
   el.classList.remove("drop-active");
   const b = ctx.state.board;
+  if (!b) {
+    el.innerHTML = `<header class="panel-head"><h2>Canvas</h2><button class="icon-btn" data-close aria-label="Close canvas">${icon("close")}</button></header><p>Create a project or restore one from Archive or Trash.</p><button type="button" class="primary" data-new-project>New project</button>`;
+    $("[data-close]", el).onclick = () => {
+      ctx.state.canvasOpen = false;
+      ctx.sidebars();
+    };
+    $("[data-new-project]", el).onclick = () => newProject(ctx);
+    return;
+  }
   el.innerHTML = `<header class="panel-head"><h2>Canvas</h2><button class="icon-btn" data-close aria-label="Close canvas">${icon("close")}</button></header><h3 class="drawer-title">${h(b.title)}</h3><p class="muted">${b.frames.length} pinned / ${b.frames
     .filter((f) => f.type !== "note")
     .reduce((n, f) => n + Number(f.duration), 0)
@@ -293,13 +316,20 @@ function importProject(ctx) {
     const r = await ctx.api("/api/studio/import", { board, parent_path, ancestry, project_id });
     await ctx.refreshDesk();
     await ctx.updateBoards();
-    await ctx.selectBoard(r.board.id);
+    const opened = await ctx.selectBoard(r.board.id);
     closeModal();
-    ctx.go("canvas");
+    if (opened) ctx.go("canvas");
+    else toast("Project imported inside its inactive parent project.");
   });
 }
 async function mountCanvas(el, ctx) {
   const b = ctx.state.board;
+  if (!b) {
+    el.innerHTML = '<header class="page-head"><h1>Canvas</h1></header><div class="stack canvas-empty"><p>Create a project or restore one from Archive or Trash.</p><div class="row"><button type="button" class="primary" data-new-project>New project</button><button type="button" data-import>Import project</button></div></div>';
+    $("[data-new-project]", el).onclick = () => newProject(ctx);
+    $("[data-import]", el).onclick = () => importProject(ctx);
+    return;
+  }
   el.innerHTML = `<header class="page-head"><div><h1>${h(b.title)}</h1><p class="subhead">${b.frames.length} items on canvas</p></div><button data-settings>Project settings</button></header><div class="canvas-tools row"><button data-note>${icon("plus")} Note</button><button data-share>Export</button><button data-import>Import project</button><button data-sheet>Sequence</button><label>Zoom <select data-zoom><option value=".5">50%</option><option value=".75" selected>75%</option><option value="1">100%</option></select></label><button class="primary" data-film>${icon("film")} Produce film</button></div><div class="stage-view"><div class="stage-inner"><div class="stage"></div></div></div><div class="sequence" hidden><h2>Sequence</h2><div class="mini-list">${miniFrames(b.frames)}</div></div>`;
   const viewport = $(".stage-view", el),
     inner = $(".stage-inner", el),

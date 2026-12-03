@@ -20,6 +20,7 @@ const labels = {
   director: "Director",
   cinematographer: "Cinematographer",
   shot_size: "Shot type",
+  shot_type: "Shot classification",
   composition: "Composition",
   lighting: "Lighting",
   time_of_day: "Time of day",
@@ -106,7 +107,8 @@ function card(shot, ctx) {
     selected = ctx.state.selected.has(shot.id);
   const subject = shot.subject_title ?? shot.title;
   const showSource = shot.film && collectionForShot(shot) === originalsCollection;
-  return `<article class="shot-card${selected ? " selected" : ""}" draggable="true" data-shot="${h(shot.id)}"><div class="still"><button data-inspect aria-label="Inspect ${h(shot.title)}"><img src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}" loading="lazy"></button><label class="select-shot"><input type="checkbox" aria-label="Select ${h(shot.title)}" ${selected ? "checked" : ""}></label><button class="pin" data-pin title="Pin to canvas" aria-label="Pin ${h(shot.title)} to canvas">${icon("plus")}</button></div><div class="caption"><div><button class="bare shot-type${shot.shot_size ? "" : " missing-type"}" data-edit-type>${h(shot.shot_size || "Set shot type")}</button>${subject ? `<button class="bare shot-title" data-inspect>${h(subject)}</button>` : ""}<p>${h(shot.film || shot.source_name)}${shot.year ? ` <span>(${h(shot.year)})</span>` : ""}${showSource ? ` · ${h(shot.source_name)}` : ""}</p></div><button class="icon-btn favorite ${saved ? "active" : ""}" aria-pressed="${saved}" data-fave aria-label="Favorite ${h(shot.title)}">${icon("star")}</button></div></article>`;
+  const classifications = shot.shot_type?.length ? `<p>${h(shot.shot_type.join(" · "))}</p>` : "";
+  return `<article class="shot-card${selected ? " selected" : ""}" draggable="true" data-shot="${h(shot.id)}"><div class="still"><button data-inspect aria-label="Inspect ${h(shot.title)}"><img src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}" loading="lazy"></button><label class="select-shot"><input type="checkbox" aria-label="Select ${h(shot.title)}" ${selected ? "checked" : ""}></label><button class="pin" data-pin title="Pin to canvas" aria-label="Pin ${h(shot.title)} to canvas">${icon("plus")}</button></div><div class="caption"><div><button class="bare shot-type${shot.shot_size ? "" : " missing-type"}" data-edit-type>${h(shot.shot_size || "Set shot type")}</button>${classifications}${subject ? `<button class="bare shot-title" data-inspect>${h(subject)}</button>` : ""}<p>${h(shot.film || shot.source_name)}${shot.year ? ` <span>(${h(shot.year)})</span>` : ""}${showSource ? ` · ${h(shot.source_name)}` : ""}</p></div><button class="icon-btn favorite ${saved ? "active" : ""}" aria-pressed="${saved}" data-fave aria-label="Favorite ${h(shot.title)}">${icon("star")}</button></div></article>`;
 }
 function detail(shot, ctx, sequence = [], index = -1) {
   const clip = ctx.state.desk.clips[shot.id];
@@ -117,8 +119,8 @@ function detail(shot, ctx, sequence = [], index = -1) {
     `<div class="detail-view">${clip ? `<video controls preload="metadata" src="${h(clip)}"></video>` : `<img class="detail-image" src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}">`}<div class="detail-info"><div class="row spread"><h3>${h(shot.film || (original ? shot.source_name : "Personal shot"))} ${h(shot.year || "")}</h3><button class="primary" data-add>${icon("plus")} Pin to canvas</button></div><p>${h(shot.description)}</p>${original ? `<p class="muted">${h(shot.metadata_origin)}</p>` : ""}<dl class="specs">${Object.entries(
       labels,
     )
-      .filter(([k]) => shot[k] && k !== "film")
-      .map(([k, n]) => `<div><dt>${h(n)}</dt><dd>${h(shot[k])}</dd></div>`)
+      .filter(([k]) => k !== "film" && facetValues(shot[k]).length)
+      .map(([k, n]) => `<div><dt>${h(n)}</dt><dd>${h(facetValues(shot[k]).join(" · "))}</dd></div>`)
       .join(
         "",
       )}</dl><div class="chips">${(shot.tags || []).map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p><a download="${h(slug(shot.title))}" href="${h(shot.thumbnail_url)}">Download still</a>${clip ? `<form id="trim"><h3>Export clip</h3><div class="form-grid"><label>Start (seconds)<input type="number" name="start" min="0" value="0" step=".1"></label><label>Duration (seconds)<input type="number" name="duration" min=".1" max="30" value="3" step=".1"></label><label>Format<select name="format"><option>mp4</option><option>gif</option></select></label></div><button>Trim & export</button><output></output></form>` : ""}</div></div>`,
@@ -233,6 +235,7 @@ function editMetadata(shot, ctx, framingOnly = false) {
       ),
     ),
     tags: "Subjects (comma-separated)",
+    shot_type: "Shot classifications (comma-separated)",
     colors: "Colors (comma-separated)",
     ...(shot.provenance_kind === "personal_import" ? {
       attribution: "Credit", license: "Usage license", license_url: "License URL",
@@ -258,7 +261,7 @@ function editMetadata(shot, ctx, framingOnly = false) {
     e.preventDefault();
     const values = formValues(e.target);
     if (!framingOnly) {
-      for (const k of ["tags", "colors"])
+      for (const k of ["tags", "colors", "shot_type"])
         values[k] = values[k].split(",").map((x) => x.trim()).filter(Boolean);
     }
     const edited = await ctx.api(
@@ -620,35 +623,72 @@ function importShotDeck(ctx) {
   const box = modal(
     "Import a ShotDeck deck",
     `<form class="stack">
-      <label>ShotDeck deck ZIP<input name="deck" type="file" accept=".zip,application/zip,application/x-zip-compressed" required></label>
+      <label>ShotDeck deck ZIP<input name="deck" type="file" accept=".zip,application/zip,application/x-zip-compressed" multiple required></label>
       <label>Shot type for all frames<select name="framing"><option value="">Use each frame’s label</option>${shotTypes.map(type => `<option>${h(type)}</option>`).join("")}</select></label>
       <p class="muted">For automatic import, place exported deck ZIPs in <code>shotdeck-inbox</code> inside your Director data folder.</p>
       <div class="row"><button type="submit" class="primary">Import deck</button><a href="${shotDeckExportHelp}" target="_blank" rel="noopener noreferrer">How to export a deck</a></div>
       <output role="status"></output>
+      <ul class="stack" data-deck-errors hidden></ul>
+      <button type="button" data-view-decks hidden>View ShotDeck library</button>
     </form>`,
   );
   const form = $("form", box);
+  const {deck, framing} = form.elements;
+  const out = $("output", form), button = $("button[type=submit]", form);
+  const errors = $("[data-deck-errors]", form), view = $("[data-view-decks]", form);
+  let pending = [], imported = 0, complete = 0;
+  const frameCount = count => `${count} ${count === 1 ? "frame" : "frames"}`;
+  function openCollection() {
+    ctx.state.libraryCollection = "shotdeck";
+    ctx.state.filters = {};
+    ctx.state.selected.clear();
+    closeModal();
+    ctx.go("library");
+  }
+  view.onclick = openCollection;
+  deck.onchange = () => {
+    pending = Array.from(deck.files);
+    imported = complete = 0;
+    out.textContent = "";
+    errors.replaceChildren();
+    errors.hidden = view.hidden = true;
+    button.textContent = pending.length > 1 ? `Import ${pending.length} decks` : "Import deck";
+  };
   form.onsubmit = async (event) => {
     event.preventDefault();
-    const file = form.elements.deck.files[0];
-    if (!file) return;
-    const out = $("output", form), button = $("button", form);
-    button.disabled = true;
-    out.textContent = "Importing deck…";
+    if (!pending.length || button.disabled) return;
+    const endpoint = "/api/shotdeck/import" + (framing.value ? "?" + new URLSearchParams({shot_size: framing.value}) : "");
+    const failed = [];
+    button.disabled = deck.disabled = framing.disabled = true;
+    errors.replaceChildren();
+    errors.hidden = view.hidden = true;
     try {
-      const framing = form.elements.framing.value;
-      const endpoint = "/api/shotdeck/import" + (framing ? "?" + new URLSearchParams({shot_size: framing}) : "");
-      const result = await ctx.api(endpoint, file.slice(0, file.size, "application/zip"));
-      ctx.state.libraryCollection = "shotdeck";
-      ctx.state.filters = {};
-      ctx.state.selected.clear();
-      closeModal();
-      toast(result.imported ? `${result.imported} ShotDeck ${result.imported === 1 ? "frame" : "frames"} imported` : "This deck’s frames are already in the library.");
-      ctx.go("library");
-    } catch (err) {
-      out.textContent = err.message;
+      for (const [index, file] of pending.entries()) {
+        out.textContent = `Importing deck ${index + 1} of ${pending.length}…`;
+        try {
+          const result = await ctx.api(endpoint, file.slice(0, file.size, "application/zip"));
+          imported += result.imported;
+          complete += 1;
+        } catch (error) {
+          failed.push(file);
+          const item = document.createElement("li");
+          item.textContent = `${file.name} · ${error.message}`;
+          errors.append(item);
+        }
+      }
+      pending = failed;
+      if (!box.isConnected || !box.closest("dialog").open) return;
+      if (!failed.length) {
+        openCollection();
+        toast(imported ? `${frameCount(imported)} imported from ShotDeck` : "These frames are already in the library.");
+        return;
+      }
+      errors.hidden = false;
+      view.hidden = complete === 0;
+      out.textContent = `${frameCount(imported)} added. ${failed.length} ${failed.length === 1 ? "deck needs" : "decks need"} attention.`;
+      button.textContent = failed.length === 1 ? "Retry failed deck" : "Retry failed decks";
     } finally {
-      button.disabled = false;
+      button.disabled = deck.disabled = framing.disabled = false;
     }
   };
 }

@@ -123,6 +123,36 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(titles("directly overhead"), [])
         self.assertEqual(titles("Low Angle"), ["High Street"])  # Search by film name still works.
 
+    def test_shot_classifications_round_trip_independently_of_framing_and_title(self):
+        reference = self.catalog.import_shot(dict(title="Arrival", film="Journey", shot_size="Extreme wide shot",
+                              provenance_kind="shotdeck_reference", shot_type=["Establishing shot", "Clean single"],
+                              image_base64=base64.b64encode(self.image).decode()))
+        second, _ = self.catalog._store(dict(title="Door", shot_type="Over the shoulder, Clean single"),
+                                        self.image + b"door")
+        legacy, _ = self.catalog._store(dict(title="Old frame", shot_size="Establishing shot"), self.image + b"old")
+        with self.catalog._db() as db:
+            db.execute("UPDATE shots SET payload=json_remove(payload, '$.shot_type') WHERE id=?", (legacy["id"],))
+        self.assertEqual(self.catalog.get(legacy["id"])["shot_type"], [])
+        query = self.catalog.search({"shot_type": ["establishing shot", "over the shoulder"]})
+        self.assertEqual({shot["id"] for shot in query["shots"]}, {reference["id"], second["id"]})
+        self.assertIn({"value": "Clean single", "count": 2}, query["facets"]["shot_type"])
+        self.assertEqual(self.catalog.search({"shot_type": "establishing"})["total"], 0)
+        self.assertEqual(self.catalog.search({"shot_type": "Clean single", "shot_size": "Extreme wide shot"})["total"], 1)
+        self.assertEqual(self.catalog.search({"q": "over one shoulder"})["shots"][0]["id"], second["id"])
+
+        edited = self.catalog.update_shot(reference["id"], {"shot_type": "Point of view, Cutaway, Cutaway"})
+        self.assertEqual(edited["shot_type"], ["Point of view", "Cutaway"])
+        self.assertEqual(edited["title"], "Extreme wide shot · Arrival")
+        self.assertEqual(edited["subject_title"], "Arrival")
+        restored_catalog = Catalog(Path(self.tmp.name) / "restored")
+        portable = json.loads(json.dumps(self.catalog.get(reference["id"])))
+        portable["data_url"] = "data:image/jpeg;base64," + base64.b64encode(self.image).decode()
+        restored = restored_catalog.import_shot(portable)
+        for key in ("subject_title", "title", "shot_type", "shot_size", "provenance_kind"):
+            self.assertEqual(restored[key], edited[key])
+        self.assertEqual(self.catalog.update_shot(reference["id"], {"shot_type": []})["title"], edited["title"])
+        self.assertEqual(self.catalog.search({"shot_type": "Cutaway"})["total"], 0)
+
     def test_wide_lens_search_requires_lens_specific_evidence(self):
         fixtures = [
             dict(title="Recorded", lens="Wide"),

@@ -98,8 +98,6 @@ class StudioTests(unittest.TestCase):
             self.studio.handle("PUT", parent_path, {**self.board, "parent_id": child["id"]})
         with self.assertRaisesRegex(StudioError, "Move its projects and folders"):
             self.studio.handle("DELETE", "/api/studio/folders/" + folder["id"])
-        with self.assertRaisesRegex(StudioError, "Move its projects and folders"):
-            self.studio.handle("DELETE", parent_path)
         self.assertEqual(self.studio.handle("GET", "/api/studio/boards"), saved)
 
         moved = self.studio.handle("PUT", "/api/studio/folders/" + folder["id"], {"title": "Scouting", "parent_id": None})["folder"]
@@ -177,6 +175,65 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(len(other.handle("GET", "/api/studio/boards")["folders"]), 201)
         self.assertEqual(imported_child["parent_id"], copy_project(parent)["id"])
         self.assertEqual(len(other.handle("GET", "/api/studio/boards")["folders"]), 200)
+
+    def test_archive_and_trash_preserve_branch_and_independent_child_status(self):
+        parent = self.save([{"id": "wide", "shot_id": "known-shot", "notes": "Blue hour"}])
+        folder = self.studio.handle("POST", "/api/studio/folders", {"title": "Scouting", "parent_id": parent["id"]})["folder"]
+        child = self.studio.handle("POST", "/api/studio/boards", {"title": "Exterior", "parent_id": folder["id"]})["board"]
+        separate = self.studio.handle("POST", "/api/studio/boards", {"title": "Second unit"})["board"]
+        parent_path = "/api/studio/boards/" + parent["id"]
+        child_path = "/api/studio/boards/" + child["id"]
+        self.studio.handle("POST", child_path + "/lifecycle", {"status": "trashed", "expected_revision": child["revision"]})
+        archived = self.studio.handle("POST", parent_path + "/lifecycle", {"status": "archived", "expected_revision": parent["revision"]})["board"]
+        self.assertEqual(archived["frames"], parent["frames"])
+        self.assertEqual(archived["parent_id"], parent["parent_id"])
+        with self.assertRaisesRegex(StudioError, "changed in another window"):
+            self.studio.handle("POST", parent_path + "/lifecycle", {"status": "trashed", "expected_revision": parent["revision"]})
+
+        reopened = Studio(self.root, self.catalog)
+        listing = reopened.handle("GET", "/api/studio/boards")
+        self.assertEqual(listing["active_board_id"], separate["id"])
+        self.assertEqual(listing["active_board_ids"], [separate["id"]])
+        self.assertEqual(listing["folders"], [folder])
+        self.assertEqual({board["id"]: board.get("lifecycle") for board in listing["boards"]}, {
+            parent["id"]: "archived", child["id"]: "trashed", separate["id"]: None,
+        })
+        reopened.handle("POST", parent_path + "/lifecycle", {"status": "active"})
+        self.assertEqual(reopened.handle("GET", "/api/studio/boards")["active_board_ids"], [parent["id"], separate["id"]])
+        restored = reopened.handle("POST", child_path + "/lifecycle", {"status": "active"})["board"]
+        self.assertEqual(restored["parent_id"], folder["id"])
+        self.assertEqual(reopened.handle("GET", "/api/studio/boards")["active_board_ids"], [parent["id"], child["id"], separate["id"]])
+
+    def test_trashing_last_active_branch_keeps_contents_and_has_no_active_board(self):
+        path = "/api/studio/boards/" + self.board["id"]
+        child = self.studio.handle("POST", "/api/studio/boards", {"title": "Nested deck", "parent_id": self.board["id"]})["board"]
+        self.studio.handle("DELETE", path)
+        reopened = Studio(self.root, self.catalog)
+        listing = reopened.handle("GET", "/api/studio/boards")
+        self.assertIsNone(listing["active_board_id"])
+        self.assertEqual(listing["active_board_ids"], [])
+        self.assertEqual(listing["boards"][0]["lifecycle"], "trashed")
+        self.assertEqual(listing["boards"][1], child)
+        with self.assertRaisesRegex(StudioError, "Restore the project"):
+            reopened.handle("PUT", "/api/studio/boards/" + child["id"], child)
+        reopened.handle("POST", path + "/lifecycle", {"status": "active"})
+        self.assertEqual(reopened.handle("GET", "/api/studio/boards")["active_board_ids"], [self.board["id"], child["id"]])
+
+    def test_archive_frees_active_capacity_without_purging_the_saved_project(self):
+        endpoint = "/api/studio/boards"
+        first = f"{endpoint}/{self.board['id']}/lifecycle"
+        with patch("director.studio.MAX_BOARDS", 2):
+            second = self.studio.handle("POST", endpoint, {"title": "Second"})["board"]
+            with self.assertRaisesRegex(StudioError, "Active project limit reached"):
+                self.studio.handle("POST", endpoint, {"title": "Third"})
+            self.studio.handle("POST", first, {"status": "archived"})
+            third = self.studio.handle("POST", endpoint, {"title": "Third"})["board"]
+            with self.assertRaisesRegex(StudioError, "Active project limit reached"):
+                self.studio.handle("POST", first, {"status": "active"})
+            listing = self.studio.handle("GET", endpoint)
+            self.assertEqual(listing["active_board_ids"], [second["id"], third["id"]])
+            self.assertEqual(len(listing["boards"]), 3)
+            self.assertEqual(listing["boards"][0]["lifecycle"], "archived")
 
     def test_no_arbitrary_local_or_remote_render_sources(self):
         self.save([{"id": "a", "image_url": "file:///secret.txt", "file": "C:/secret.txt", "shot_id": "unknown"}])

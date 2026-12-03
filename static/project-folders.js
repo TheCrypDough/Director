@@ -1,6 +1,7 @@
 import { $, $$, closeModal, formValues, guard, h, icon, modal, toast } from "./ui.js";
 
 const projectDrag = "application/x-director-project";
+const projectViews = { active: "Active", archived: "Archive", trashed: "Trash" };
 
 function projectTree(state) {
   const children = new Map();
@@ -19,7 +20,7 @@ function projectOptions(state, { selected = null, exclude = null, destinations =
   const { children } = projectTree(state);
   function options(parent, path) {
     return (children.get(parent) || []).map(item => {
-      if (item.id === exclude) return "";
+      if (item.id === exclude || item.lifecycle) return "";
       const title = item.title || "Untitled film";
       const nextPath = [...path, title];
       const option = destinations && item.kind === "folder" ? "" :
@@ -31,8 +32,19 @@ function projectOptions(state, { selected = null, exclude = null, destinations =
 }
 
 async function refreshProjects(ctx) {
+  const previous = ctx.state.board?.id;
   await ctx.updateBoards();
-  await ctx.sidebars();
+  if (previous !== ctx.state.board?.id && ["canvas", "film"].includes(ctx.state.page)) await ctx.route();
+  else await ctx.sidebars();
+}
+
+async function changeProjectLifecycle(ctx, board, status) {
+  await ctx.api(`/api/studio/boards/${board.id}/lifecycle`, { status, expected_revision: board.revision });
+  await refreshProjects(ctx);
+  if (status === "active" && !ctx.state.activeBoardIds.has(board.id)) {
+    toast(`${board.title} restored inside its inactive parent project`);
+  } else if (status === "active") toast(`${board.title} restored`);
+  else toast(`${board.title} moved to ${projectViews[status]}`);
 }
 
 function folderSettings(ctx, folder = null) {
@@ -61,10 +73,12 @@ function folderSettings(ctx, folder = null) {
 
 function mountProjectSidebar(el, ctx, newProject) {
   const { children, projects } = projectTree(ctx.state);
+  const view = ctx.state.projectView;
   function rows(parent) {
     return (children.get(parent) || []).map(item => {
+      if (item.lifecycle) return "";
       const nested = rows(item.id);
-      const active = item.id === ctx.state.board.id;
+      const active = item.id === ctx.state.board?.id;
       const title = h(item.title || "Untitled film");
       return `<li><div class="project-item" draggable="true" data-project-item="${h(item.id)}">
         ${item.kind === "folder" ? `<span class="project-folder-label">${icon("titles")}${title}</span>` : `<button type="button" data-project="${h(item.id)}" class="${active ? "chosen" : ""}" ${active ? 'aria-current="true"' : ""}>${icon("canvas")}${title}</button>`}
@@ -72,13 +86,60 @@ function mountProjectSidebar(el, ctx, newProject) {
       </div>${nested ? `<ul class="project-children">${nested}</ul>` : ""}</li>`;
     }).join("");
   }
+  function inactiveRows() {
+    return ctx.state.boards.filter(board => board.lifecycle === view).map(board => {
+      const location = [];
+      let inactiveParent = false;
+      for (let parent = projects.get(board.parent_id); parent; parent = projects.get(parent.parent_id)) {
+        location.unshift(parent.title);
+        inactiveParent ||= Boolean(parent.lifecycle);
+      }
+      return `<li class="project-item project-recovery-item"><div><strong>${h(board.title)}</strong>
+        <small>${h(location.join(" › ") || "Top level")}</small>
+        ${inactiveParent ? '<small>Its parent must be restored before this project can reopen.</small>' : ""}</div>
+        <button type="button" data-restore-project="${h(board.id)}" aria-label="Restore ${h(board.title)}">Restore</button></li>`;
+    }).join("");
+  }
+  const hasActive = ctx.state.activeBoardIds.size > 0;
+  const projectRows = view === "active" ? rows(null) : inactiveRows();
   el.innerHTML = `<header class="panel-head"><h2>Projects</h2><button class="icon-btn shut" aria-label="Close projects">${icon("close")}</button></header>
-    <div class="project-actions row"><button type="button" id="new-project">${icon("plus")} New project</button><button type="button" data-new-folder>New folder</button></div>
-    <div class="project-tree"><div class="project-location-root" data-project-item="">Top level</div><ul class="project-list">${rows(null)}</ul></div>`;
+    <div class="project-views" role="group" aria-label="Project views">${Object.entries(projectViews).map(([key, label]) =>
+      `<button type="button" data-project-view="${key}" aria-pressed="${key === view}">${label}</button>`).join("")}</div>
+    ${view === "active" ? `<div class="project-actions row"><button type="button" id="new-project">${icon("plus")} New project</button><button type="button" data-new-folder>New folder</button></div>
+    <div class="project-tree">${!hasActive ? '<p class="muted">Create a project or restore one from Archive or Trash.</p>' : ""}
+      ${projectRows ? `<div class="project-location-root" data-project-item="">Top level</div><ul class="project-list">${projectRows}</ul>` : ""}</div>` :
+    `<div class="project-tree">${projectRows ? `<ul class="project-list">${projectRows}</ul>` :
+      `<p class="muted">${view === "archived" ? "No archived projects." : "No projects in Trash."}</p>`}</div>`}`;
+  for (const button of $$("[data-project-view]", el)) {
+    button.onclick = guard(async () => {
+      if (view === button.dataset.projectView) return;
+      ctx.state.projectView = button.dataset.projectView;
+      await ctx.sidebars();
+      $(`[data-project-view="${ctx.state.projectView}"]`, el)?.focus();
+    });
+  }
+  if (view !== "active") {
+    for (const button of $$("[data-restore-project]", el)) {
+      button.onclick = guard(async () => {
+        button.disabled = true;
+        try {
+          await changeProjectLifecycle(ctx, projects.get(button.dataset.restoreProject), "active");
+          $(`[data-project-view="${view}"]`, el)?.focus();
+        } finally {
+          button.disabled = false;
+        }
+      });
+    }
+    return;
+  }
   $("#new-project", el).onclick = () => newProject(ctx);
   $("[data-new-folder]", el).onclick = () => folderSettings(ctx);
   for (const button of $$("[data-project]", el)) {
-    button.onclick = guard(() => ctx.selectBoard(button.dataset.project));
+    button.onclick = guard(async () => {
+      if (await ctx.selectBoard(button.dataset.project)) return;
+      await refreshProjects(ctx);
+      toast("Restore the project from Archive or Trash before opening it.");
+    });
   }
   for (const button of $$("[data-project-options]", el)) {
     const item = projects.get(button.dataset.projectOptions);
@@ -149,20 +210,23 @@ function mountProjectSidebar(el, ctx, newProject) {
 }
 
 function addToProject(ctx, ids, onAdded) {
+  const active = ctx.state.board?.id;
   const box = modal("Add to project or deck", `<form class="stack">
-    <label><span id="project-destination-label">Project or deck</span><select name="destination" aria-labelledby="project-destination-label">${projectOptions(ctx.state, { selected: ctx.state.board.id, destinations: true })}<option value="new">Create a new deck…</option></select></label>
+    <label><span id="project-destination-label">Project or deck</span><select name="destination" aria-labelledby="project-destination-label">${projectOptions(ctx.state, { selected: active, destinations: true })}<option value="new">Create a new deck…</option></select></label>
     <div class="stack" data-new-deck hidden><label>Deck title<input name="title" maxlength="200"></label>
     <label><span id="project-location-label">Location</span><select name="parent_id" aria-labelledby="project-location-label">${projectOptions(ctx.state)}</select></label></div>
     <button type="submit" class="primary">${ids.length === 1 ? "Add shot" : `Add ${ids.length} shots`}</button>
   </form>`);
   const form = $("form", box);
   const fields = $("[data-new-deck]", form);
-  form.elements.destination.onchange = () => {
+  function updateDestination(focus = false) {
     const creating = form.elements.destination.value === "new";
     fields.hidden = !creating;
     form.elements.title.required = creating;
-    if (creating) form.elements.title.focus();
-  };
+    if (creating && focus) form.elements.title.focus();
+  }
+  form.elements.destination.onchange = () => updateDestination(true);
+  updateDestination();
   form.onsubmit = guard(async event => {
     event.preventDefault();
     const data = formValues(form);
@@ -184,4 +248,4 @@ function addToProject(ctx, ids, onAdded) {
   });
 }
 
-export { addToProject, mountProjectSidebar, projectOptions };
+export { addToProject, changeProjectLifecycle, mountProjectSidebar, projectOptions };

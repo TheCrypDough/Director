@@ -31,6 +31,7 @@ MCP_URL = "https://mcp.higgsfield.ai/mcp"
 MAX_DECK_MEDIA = 210 * 1024 * 1024
 MAX_BOARDS = 100
 MAX_FOLDERS = 200
+INACTIVE_PROJECT_STATES = ("archived", "trashed")
 
 
 def now():
@@ -244,6 +245,8 @@ class Studio:
         os.replace(temporary, self.path)
 
     def _save_projects(self, boards, folders):
+        if len(boards) > MAX_BOARDS and len(self._active_board_ids(boards, folders)) > MAX_BOARDS:
+            raise StudioError(f"Active project limit reached ({MAX_BOARDS}). Archive a project to make room.", 409)
         previous = self.state["boards"], self.state["folders"]
         self.state["boards"], self.state["folders"] = boards, folders
         try:
@@ -252,15 +255,33 @@ class Studio:
             self.state["boards"], self.state["folders"] = previous
             raise
 
-    def _projects(self):
-        return {item["id"]: item for item in (*self.state["folders"], *self.state["boards"])}
+    def _projects(self, boards=None, folders=None):
+        boards = self.state["boards"] if boards is None else boards
+        folders = self.state["folders"] if folders is None else folders
+        return {item["id"]: item for item in (*folders, *boards)}
 
-    def _validate_parent(self, parent_id, moving_id=None):
+    def _inactive_project(self, project, projects):
+        visited = set()
+        while project and project["id"] not in visited:
+            if project.get("lifecycle") in INACTIVE_PROJECT_STATES:
+                return project
+            visited.add(project["id"])
+            project = projects.get(project.get("parent_id"))
+        return None
+
+    def _active_board_ids(self, boards=None, folders=None):
+        boards = self.state["boards"] if boards is None else boards
+        projects = self._projects(boards, folders)
+        return [board["id"] for board in boards if self._inactive_project(board, projects) is None]
+
+    def _validate_parent(self, parent_id, moving_id=None, *, require_active=True):
         if parent_id is None:
             return None
         projects = self._projects()
         if not isinstance(parent_id, str) or parent_id not in projects:
             raise StudioError("Choose an existing project or folder.")
+        if require_active and self._inactive_project(projects[parent_id], projects):
+            raise StudioError("Restore the destination project before moving anything into it.", 409)
         ancestor = parent_id
         visited = set()
         while ancestor in projects:
@@ -364,8 +385,6 @@ class Studio:
 
     def _create_board(self, data, import_packet=None):
         boards = self.state["boards"]
-        if len(boards) >= MAX_BOARDS:
-            raise StudioError(f"Board limit reached ({MAX_BOARDS}). Export and archive a board before adding more.")
         folders = self.state["folders"].copy()
         if import_packet is not None and ("ancestry" in import_packet or "project_id" in import_packet):
             board = self._restore_typed_board(data, import_packet.get("ancestry"), import_packet.get("project_id"), folders)
@@ -378,7 +397,7 @@ class Studio:
         importing = import_packet is not None
         parent_path = import_packet.get("parent_path") if importing else None
         if importing and isinstance(source_parent, str) and source_parent in self._projects():
-            board["parent_id"] = self._validate_parent(source_parent)
+            board["parent_id"] = self._validate_parent(source_parent, require_active=False)
         elif parent_path is not None:
             board["parent_id"] = self._restore_parent_path(parent_path, folders, include_boards=True)
         elif label and (importing or "parent_id" not in board):
@@ -426,6 +445,7 @@ class Studio:
         board = copy.deepcopy(data)
         board.pop("origin_id", None)
         board.pop("origin_kind", None)
+        board.pop("lifecycle", None)
         if existing and "origin_id" in existing:
             board["origin_id"] = existing["origin_id"]
         frames = board.setdefault("frames", [])
@@ -453,6 +473,23 @@ class Studio:
 
     def _find(self, board_id):
         return next((board for board in self.state["boards"] if board["id"] == board_id), None)
+
+    def _set_lifecycle(self, board, status, expected_revision=None):
+        if status not in (*INACTIVE_PROJECT_STATES, "active"):
+            raise StudioError("Choose Active, Archive or Trash.")
+        if expected_revision is not None and expected_revision != board["revision"]:
+            raise StudioError("This board changed in another window. Reload before saving.", 409)
+        if board.get("lifecycle", "active") == status:
+            return board
+        replacement = {**board, "revision": board["revision"] + 1, "updated_at": now()}
+        if status == "active":
+            replacement.pop("lifecycle", None)
+        else:
+            replacement["lifecycle"] = status
+        boards = self.state["boards"].copy()
+        boards[boards.index(board)] = replacement
+        self._save_projects(boards, self.state["folders"])
+        return replacement
 
     def _job(self, kind, work, board_id=None):
         active = sum(job.get("status") in {"queued", "running"} for job in self.state["jobs"])
@@ -488,7 +525,9 @@ class Studio:
                 raise StudioError("This Director workspace has closed.", 409)
             if parts == ["boards"]:
                 if method == "GET":
-                    return {"boards": copy.deepcopy(self.state["boards"]), "folders": copy.deepcopy(self.state["folders"]), "active_board_id": self.state["boards"][0]["id"] if self.state["boards"] else None}
+                    active_ids = self._active_board_ids()
+                    return {"boards": copy.deepcopy(self.state["boards"]), "folders": copy.deepcopy(self.state["folders"]),
+                            "active_board_id": next(iter(active_ids), None), "active_board_ids": active_ids}
                 if method == "POST":
                     return self._create_board(payload.get("board", payload))
             if parts and parts[0] == "folders":
@@ -514,8 +553,10 @@ class Studio:
                     raise StudioError("Board not found", 404)
                 if len(parts) == 2:
                     if method == "GET":
-                        return {"board": copy.deepcopy(board)}
+                        return {"board": copy.deepcopy(board), "active": self._inactive_project(board, self._projects()) is None}
                     if method == "PUT":
+                        if self._inactive_project(board, self._projects()):
+                            raise StudioError("Restore the project from Archive or Trash before editing.", 409)
                         data = payload.get("board", payload)
                         if not isinstance(data, dict):
                             raise StudioError("A board must be an object")
@@ -534,11 +575,11 @@ class Studio:
                         self._save_projects(boards, folders)
                         return {"board": copy.deepcopy(replacement)}
                     if method == "DELETE":
-                        self._require_no_children(board["id"])
-                        boards = self.state["boards"].copy()
-                        boards.remove(board)
-                        self._save_projects(boards, self.state["folders"])
+                        self._set_lifecycle(board, "trashed", payload.get("expected_revision"))
                         return {"deleted": board["id"]}
+                if len(parts) == 3 and parts[2] == "lifecycle" and method == "POST":
+                    updated = self._set_lifecycle(board, payload.get("status"), payload.get("expected_revision"))
+                    return {"board": copy.deepcopy(updated)}
                 if len(parts) == 3 and parts[2] == "export" and method == "GET":
                     ancestry = self._project_ancestry(board)
                     return {"format": "director-board", "version": 1, "board": copy.deepcopy(board),

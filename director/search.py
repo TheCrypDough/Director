@@ -51,12 +51,16 @@ def craft_phrases():
     for label in dict.fromkeys(SIZES.values()):
         synonyms = [alias for alias, size in SIZES.items() if size == label]
         synonyms.extend(code for code, size in CODES.items() if size == label)
-        fields = "shot_size composition" if label in {"Two-shot", "Three-shot", "Over-the-shoulder shot", "Point-of-view shot"} else "shot_size"
+        fields = "shot_size"
+        if label in {"Two-shot", "Three-shot", "Over-the-shoulder shot", "Point-of-view shot"}:
+            fields = "shot_size shot_type composition"
+        elif label in {"Insert shot", "Establishing shot"}:
+            fields = "shot_size shot_type"
         register(fields, "|".join(dict.fromkeys([label, *synonyms])))
 
-    register("shot_size composition", "two shot", "two people|two people in the frame|two people in frame|two people framed together")
-    register("shot_size composition", "over the shoulder|over the shoulder shot|ots", "over someone's shoulder|over one shoulder")
-    register("shot_size composition camera_angle", "point of view|point of view shot|pov", "through their eyes|through the character's eyes")
+    register("shot_size shot_type composition", "two shot", "two people|two people in the frame|two people in frame|two people framed together")
+    register("shot_size shot_type composition", "over the shoulder|over the shoulder shot|ots", "over someone's shoulder|over one shoulder")
+    register("shot_size shot_type composition camera_angle", "point of view|point of view shot|pov", "through their eyes|through the character's eyes")
     register("camera_angle", "low angle", "looking up at|from below|shot from below|camera looks up at")
     register("camera_angle", "high angle|overhead|top down", "looking down on|looking down at|shot from above|from above")
     register("camera_angle", "overhead|top down|bird's eye|birds eye", "directly overhead|directly above|straight down|looking straight down")

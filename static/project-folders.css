@@ -2,6 +2,49 @@
   flex-wrap: wrap;
 }
 
+.project-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.project-views button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.project-lifecycle-actions {
+  border-top: 1px solid var(--edge);
+  margin-top: 18px;
+  padding-top: 13px;
+}
+
+.project-lifecycle-actions p {
+  margin: 0;
+}
+
+.project-lifecycle-actions .row,
+.canvas-empty .row {
+  flex-wrap: wrap;
+}
+
+.project-recovery-item {
+  border-bottom: 1px solid var(--edge);
+  gap: 10px;
+  padding: 4px 0 9px;
+}
+
+.project-recovery-item strong,
+.project-recovery-item small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.project-recovery-item small {
+  margin-top: 2px;
+}
+
 .project-tree {
   margin-top: 14px;
 }
