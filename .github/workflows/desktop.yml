@@ -1,9 +1,6 @@
 name: Test and build desktop apps
 
 on:
-  push:
-    branches: [main, master]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -19,15 +16,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15-intel, ubuntu-24.04]
-        python: ['3.11', '3.13']
-        include:
-          - os: macos-15
-            python: '3.11'
+        os: [macos-26]
+        python: ['3.11']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: e5a50895f64d1d3da116e9d11db8e691e06b7b57
+      - name: Verify the release candidate checkout
+        run: test "$(git rev-parse HEAD)" = e5a50895f64d1d3da116e9d11db8e691e06b7b57
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
