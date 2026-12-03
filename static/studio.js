@@ -19,13 +19,106 @@ const field = (label, input) => {
   return wrapper;
 };
 
+function libraryClipPicker(api, isActive, updateControls) {
+  const element = node('div');
+  const query = node('input');
+  query.type = 'search';
+  const choice = node('select');
+  const choiceField = field('Library clip', choice);
+  const status = node('p', '', 'production-clip-feedback muted');
+  status.setAttribute('role', 'status');
+  const pagination = node('div');
+  let request = 0;
+  let page = 1;
+  let pages = 0;
+
+  const resetResults = () => {
+    request += 1;
+    choice.replaceChildren(new Option('Choose a clip', ''));
+    choiceField.hidden = pagination.hidden = true;
+    status.textContent = '';
+    status.classList.remove('error');
+  };
+  const search = async (requestedPage = 1) => {
+    if (!isActive()) return;
+    resetResults();
+    const current = request;
+    const params = new URLSearchParams({
+      collection: 'all', motion: 'clip', q: query.value.trim(), page: requestedPage, page_size: 20,
+    });
+    status.textContent = 'Searching library clips…';
+    updateControls();
+    try {
+      const result = await api('/api/shots?' + params);
+      if (request !== current || !isActive()) return;
+      page = result.page;
+      pages = result.pages;
+      for (const shot of result.shots) {
+        const title = shot.title || 'Untitled clip';
+        choice.add(new Option(shot.film ? `${title} · ${shot.film}` : title, shot.id));
+      }
+      choiceField.hidden = result.shots.length === 0;
+      pagination.hidden = pages < 2;
+      const count = `${result.total.toLocaleString()} ${result.total === 1 ? 'clip' : 'clips'}`;
+      status.textContent = choiceField.hidden ? 'No matching library clips.'
+        : pages > 1 ? `Page ${page} of ${pages} · ${count}` : count;
+    } catch {
+      if (request !== current || !isActive()) return;
+      status.textContent = 'Couldn’t load library clips. Try searching again.';
+      status.classList.add('error');
+    }
+    updateControls();
+  };
+
+  const find = button('Search clips', () => search(), 'quiet');
+  const previous = button('Previous clips', () => search(page - 1), 'quiet');
+  const next = button('Next clips', () => search(page + 1), 'quiet');
+  query.addEventListener('input', () => {
+    resetResults();
+    updateControls();
+  });
+  query.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    search();
+  });
+  choice.addEventListener('change', () => updateControls());
+  pagination.append(previous, next);
+  element.append(field('Search library clips', query), find, status, choiceField, pagination);
+  element.hidden = true;
+  resetResults();
+  return {
+    element,
+    search,
+    get selectedId() { return choice.value; },
+    get hasChoices() { return !choiceField.hidden; },
+    clearSelection() { choice.value = ''; },
+    reset() {
+      query.value = '';
+      resetResults();
+    },
+    setBusy(busy) {
+      query.disabled = find.disabled = choice.disabled = busy;
+      previous.disabled = busy || page <= 1;
+      next.disabled = busy || page >= pages;
+    },
+  };
+}
+
 function completedClipForm(board, {api, state, refreshProductionClip}, isMounted) {
   const maxSize = 32 * 1024 * 1024;
   const source = node('select');
   source.add(new Option('Local MP4', 'file'));
+  source.add(new Option('Library clip', 'library'));
   const sourceField = field('Clip source', source);
-  sourceField.hidden = true;
   const fromHiggsfield = () => source.value === 'higgsfield';
+  const fromLibrary = () => source.value === 'library';
+  const isLibraryActive = () => isMounted() && state.board?.id === board.id && fromLibrary();
+  let saving = false;
+  const library = libraryClipPicker(api, isLibraryActive, () => {
+    if (!saving) report('');
+    updateControls();
+  });
   const file = node('input');
   file.type = 'file';
   file.accept = '.mp4,video/mp4';
@@ -52,14 +145,13 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
   preview.rel = 'noopener';
   const selected = () => board.frames.find(frame => frame.id === destination.value);
   const updateDestinations = (keep = destination.value) => {
-    destination.replaceChildren(new Option('Add as new shot', ''));
+    destination.replaceChildren(new Option(fromLibrary() ? 'Choose a pinned shot' : 'Add as new shot', ''));
     board.frames.forEach((frame, index) => {
       if (frame.type === 'note' || !frame.shot_id) return;
       const label = `${index + 1}. ${frame.title || 'Untitled shot'}`;
       destination.add(new Option(label + (frame.production_take ? ' · Take linked' : ''), frame.id));
     });
     if ([...destination.options].some(option => option.value === keep)) destination.value = keep;
-    destinationField.hidden = destination.length === 1;
   };
 
   const form = node('form');
@@ -73,10 +165,11 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
   const actions = node('div', undefined, 'production-clip-actions');
   const unlink = button('Unlink take', async () => {
     const frame = selected();
-    if (!frame?.production_take) return;
+    if (saving || !frame?.production_take) return;
     const updated = structuredClone(board);
     delete updated.frames.find(item => item.id === frame.id).production_take;
-    updateControls(true);
+    saving = true;
+    updateControls();
     try {
       const result = await api(`/api/studio/boards/${encodeURIComponent(board.id)}`, {
         board: updated, expected_revision: board.revision,
@@ -88,6 +181,7 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
     } catch (error) {
       report(error.message, true);
     } finally {
+      saving = false;
       updateControls();
     }
   }, 'quiet');
@@ -98,16 +192,22 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
     feedback.textContent = text;
     feedback.classList.toggle('error', error);
   };
-  const updateControls = (busy = false) => {
+  const updateControls = () => {
     const frame = selected();
     const higgsfield = fromHiggsfield();
-    source.disabled = title.disabled = jobId.disabled = destination.disabled = unlink.disabled = busy;
-    file.disabled = busy || higgsfield;
-    clear.disabled = busy || !file.files.length;
-    add.disabled = busy || (higgsfield ? !jobId.value.trim() : !file.files.length);
+    const useLibrary = fromLibrary();
+    source.disabled = title.disabled = jobId.disabled = destination.disabled = unlink.disabled = saving;
+    library.setBusy(saving);
+    file.disabled = saving || higgsfield || useLibrary;
+    clear.disabled = saving || !file.files.length;
+    const ready = useLibrary ? isLibraryActive() && frame && library.selectedId
+      : higgsfield ? jobId.value.trim() : file.files.length;
+    destinationField.hidden = destination.length === 1 || (useLibrary && !library.hasChoices);
+    add.hidden = useLibrary && destinationField.hidden;
+    add.disabled = saving || !ready;
     add.textContent = higgsfield
-      ? (busy ? 'Importing completed clip…' : frame ? 'Link completed Higgsfield take' : 'Import completed Higgsfield clip')
-      : (busy ? 'Saving clip…' : frame ? 'Link take to shot' : 'Add clip to project');
+      ? (saving ? 'Importing completed clip…' : frame ? 'Link completed Higgsfield take' : 'Import completed Higgsfield clip')
+      : (saving ? 'Saving clip…' : useLibrary || frame ? 'Link take to shot' : 'Add clip to project');
     unlink.hidden = !frame?.production_take;
     const clipUrl = state.desk.clips[frame?.production_take?.shot_id];
     preview.hidden = !clipUrl;
@@ -132,12 +232,18 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
   file.addEventListener('change', chosenFile);
   source.addEventListener('change', () => {
     const higgsfield = fromHiggsfield();
-    fileField.hidden = fileSize.hidden = clear.hidden = higgsfield;
+    const useLibrary = fromLibrary();
+    fileField.hidden = fileSize.hidden = clear.hidden = higgsfield || useLibrary;
+    fields.hidden = useLibrary;
     title.placeholder = higgsfield ? 'Use the default clip title' : 'Use the file name';
     jobField.firstElementChild.textContent = higgsfield ? 'Higgsfield job ID' : 'Higgsfield job ID (optional)';
     jobId.required = higgsfield;
-    report('');
+    library.reset();
+    updateDestinations();
+    library.element.hidden = !useLibrary || destination.length === 1;
+    report(useLibrary && library.element.hidden ? 'Pin a shot to your storyboard before linking a library clip.' : '');
     updateControls();
+    if (!library.element.hidden) library.search();
   });
   jobId.addEventListener('input', () => {
     if (fromHiggsfield()) updateControls();
@@ -149,29 +255,39 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const higgsfield = fromHiggsfield();
+    const useLibrary = fromLibrary();
     const clip = file.files[0];
-    if (add.disabled) return;
+    if (add.disabled || (useLibrary && !isLibraryActive())) return;
     const frame = selected();
-    updateControls(true);
+    saving = true;
+    updateControls();
     report(higgsfield ? 'Retrieving the completed Higgsfield clip…'
       : frame ? 'Linking the take to your shot…' : 'Adding the clip to your project…');
     const path = `/api/studio/boards/${encodeURIComponent(board.id)}`;
     try {
-      const payload = {
-        title: title.value.trim(),
-        higgsfield_job_id: jobId.value.trim(),
-        ...(frame && {frame_id: frame.id, expected_revision: board.revision}),
-      };
-      if (!higgsfield) {
-        payload.video_base64 = await file64(clip);
-        payload.title ||= clip.name.replace(/\.mp4$/i, '').slice(0, 300);
+      let result;
+      if (useLibrary) {
+        result = await api(`${path}/attach-library-clip`, {
+          shot_id: library.selectedId, frame_id: frame.id, expected_revision: board.revision,
+        });
+        library.clearSelection();
+      } else {
+        const payload = {
+          title: title.value.trim(),
+          higgsfield_job_id: jobId.value.trim(),
+          ...(frame && {frame_id: frame.id, expected_revision: board.revision}),
+        };
+        if (!higgsfield) {
+          payload.video_base64 = await file64(clip);
+          payload.title ||= clip.name.replace(/\.mp4$/i, '').slice(0, 300);
+        }
+        result = await api(`${path}/${higgsfield ? 'import-higgsfield-clip' : 'import-clip'}`, payload);
+        form.reset();
+        if (higgsfield) source.value = 'higgsfield';
+        chosenFile();
       }
-      const result = await api(`${path}/${higgsfield ? 'import-higgsfield-clip' : 'import-clip'}`, payload);
       board = result.board;
-      form.reset();
-      if (higgsfield) source.value = 'higgsfield';
       updateDestinations(frame?.id || '');
-      chosenFile();
       const text = frame
         ? (result.linked ? `Take linked to ${frame.title || 'your shot'}.` : 'This take is already linked to your shot.')
         : (result.added ? `Clip added to ${board.title}.` : `This clip is already in ${board.title}.`);
@@ -182,23 +298,24 @@ function completedClipForm(board, {api, state, refreshProductionClip}, isMounted
       const text = error.status || error.message === 'Couldn’t read file.'
         ? error.message
         : higgsfield ? 'Couldn’t confirm the clip was added. Try importing the same Higgsfield job again.'
-          : 'Couldn’t confirm the clip was added. Try adding the same MP4 again.';
+          : useLibrary ? 'Couldn’t confirm the library clip was linked. Try linking it again.'
+            : 'Couldn’t confirm the clip was added. Try adding the same MP4 again.';
       if (isMounted()) report(text, true);
       else toast(text);
     } finally {
+      saving = false;
       updateControls();
     }
   });
   updateDestinations();
   updateControls();
-  form.append(sourceField, fileField, fileSize, destinationField, fields, actions, feedback);
+  form.append(sourceField, fileField, fileSize, library.element, destinationField, fields, actions, feedback);
   const details = node('details', undefined, 'production-clip-return');
   details.append(node('summary', 'Add completed MP4'), form);
   return {
     details,
     enableHiggsfieldImport() {
       source.add(new Option('Completed Higgsfield job', 'higgsfield'));
-      sourceField.hidden = false;
     },
   };
 }

@@ -1828,7 +1828,13 @@ function writeDeck(file, images, stem) {
   await clipProject.click();
   await page.locator(`[data-project="${clipBoard.id}"].chosen`).waitFor();
   await page.getByText('Add completed MP4', {exact: true}).click();
-  assert.equal(await page.getByRole('combobox', {name: 'Clip source', exact: true}).count(), 0);
+  const clipSource = page.getByRole('combobox', {name: 'Clip source', exact: true});
+  assert.equal(await clipSource.inputValue(), 'file');
+  assert.deepEqual(await clipSource.locator('option').allTextContents(), ['Local MP4', 'Library clip']);
+  await clipSource.selectOption('library');
+  await page.getByText('Pin a shot to your storyboard before linking a library clip.', {exact: true}).waitFor();
+  assert.equal(await page.getByRole('button', {name: 'Link take to shot', exact: true}).count(), 0);
+  await clipSource.selectOption('file');
   const completedMP4 = page.getByLabel('MP4 from your computer', {exact: true});
   const addClip = page.getByRole('button', {name: 'Add clip to project', exact: true});
   await completedMP4.setInputFiles(toneClip);
@@ -1992,7 +1998,6 @@ function writeDeck(file, images, stem) {
     await takeProject.click();
     await page.locator(`[data-project="${takeBoard.id}"].chosen`).waitFor();
     await page.getByText('Add completed MP4', {exact: true}).click();
-    const clipSource = page.getByRole('combobox', {name: 'Clip source', exact: true});
     await clipSource.waitFor();
     assert.equal(await clipSource.inputValue(), 'file');
     assert(await completedMP4.isVisible());
@@ -2021,6 +2026,135 @@ function writeDeck(file, images, stem) {
     await page.unroute(providerStatusRoute);
   }
   check('Completed Higgsfield import sends only the chosen job ID and clip destination, handles a pending job, and keeps local MP4 import available');
+
+  const allLibraryClips = url => url.pathname === '/api/shots' && url.searchParams.get('collection') === 'all' &&
+    url.searchParams.get('motion') === 'clip' && url.searchParams.get('q') === '';
+  // Exercise paging over the existing real fixture clips with a smaller server page size.
+  await page.route(allLibraryClips, async route => {
+    const url = new URL(route.request().url());
+    assert(Number(url.searchParams.get('page_size')) > 0);
+    url.searchParams.set('page_size', '1');
+    await route.fulfill({response: await route.fetch({url: url.href})});
+  });
+  try {
+    await page.setViewportSize({width: 390, height: 844});
+    await page.reload();
+    await page.getByRole('heading', {name: 'Make the cut', exact: true}).waitFor();
+    await page.getByText('Add completed MP4', {exact: true}).click();
+    assert.equal(await clipSource.inputValue(), 'file');
+    const openLibrary = async () => {
+      await Promise.all([
+        libraryResponse('all', {motion: 'clip', q: '', page: '1'}),
+        clipSource.selectOption({label: 'Library clip'}),
+      ]);
+    };
+    await openLibrary();
+    const libraryClip = page.getByRole('combobox', {name: 'Library clip', exact: true});
+    const librarySearch = page.getByRole('searchbox', {name: 'Search library clips', exact: true});
+    const findClips = page.getByRole('button', {name: 'Search clips', exact: true});
+    const attachTake = page.getByRole('button', {name: 'Link take to shot', exact: true});
+    const previousClips = page.getByRole('button', {name: 'Previous clips', exact: true});
+    const nextClips = page.getByRole('button', {name: 'Next clips', exact: true});
+    await libraryClip.waitFor();
+    assert.equal(await completedMP4.isVisible(), false);
+    assert.equal(await page.getByLabel('Clip title (optional)', {exact: true}).isVisible(), false);
+    assert.equal(await chosenTarget.textContent(), 'Choose a pinned shot');
+    assert.equal(await takeTarget.locator('option').filter({hasText: 'Add as new shot'}).count(), 0);
+    assert.equal(await takeTarget.locator('option').filter({hasText: 'Continuity'}).count(), 0);
+    assert(await previousClips.isDisabled());
+    await Promise.all([
+      libraryResponse('all', {motion: 'clip', q: '', page: '2'}),
+      nextClips.click(),
+    ]);
+    await page.getByText(/^Page 2 of \d+ · \d+ clips$/).waitFor();
+    assert.equal(await previousClips.isEnabled(), true);
+    assert.equal(await libraryClip.inputValue(), '');
+    await Promise.all([
+      libraryResponse('all', {motion: 'clip', q: '', page: '1'}),
+      previousClips.click(),
+    ]);
+    await page.getByText(/^Page 1 of \d+ · \d+ clips$/).waitFor();
+
+    const noMatch = 'missing-library-clip-fixture';
+    await librarySearch.fill(noMatch);
+    await Promise.all([
+      libraryResponse('all', {motion: 'clip', q: noMatch, page: '1'}),
+      findClips.click(),
+    ]);
+    await page.getByText('No matching library clips.', {exact: true}).waitFor();
+    assert.equal(await libraryClip.isVisible(), false);
+    assert.equal(await takeTarget.isVisible(), false);
+    assert.equal(await attachTake.isVisible(), false);
+    assert.equal(await nextClips.isVisible(), false);
+
+    const catalogClips = (await api('/api/desk/state')).clips;
+    await librarySearch.fill(soundShot.title);
+    const [matchedClips] = await Promise.all([
+      libraryResponse('all', {motion: 'clip', q: soundShot.title, page: '1'}),
+      librarySearch.press('Enter'),
+    ]);
+    assert.deepEqual((await matchedClips.json()).shots.map(shot => shot.id), [soundShot.id]);
+    await page.getByText('1 clip', {exact: true}).waitFor();
+    await libraryClip.selectOption(soundShot.id);
+    assert(await attachTake.isDisabled(), 'A Library clip requires an explicit pinned destination');
+    await takeTarget.selectOption(plannedFrameId);
+    const [attached] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === `${takeBoardPath}/attach-library-clip`),
+      attachTake.click(),
+    ]);
+    const libraryTake = await attached.json();
+    assert(attached.ok(), libraryTake.error);
+    assert.deepEqual(attached.request().postDataJSON(), {
+      shot_id: soundShot.id, frame_id: plannedFrameId, expected_revision: unlinkedTakeBoard.revision,
+    });
+    assert.equal(libraryTake.shot.id, soundShot.id);
+    assert.equal(libraryTake.added, 0);
+    assert.equal(libraryTake.linked, true);
+    assert.deepEqual(libraryTake.board.frames, [
+      {...unlinkedTakeBoard.frames[0], production_take: {shot_id: soundShot.id}}, ...unlinkedTakeBoard.frames.slice(1),
+    ]);
+    await page.getByText('Take linked to Planned courtyard shot.', {exact: true}).waitFor();
+    await clipSource.and(page.locator('select:enabled')).waitFor();
+    assert.equal(await libraryClip.inputValue(), '');
+    assert.equal(await takeTarget.inputValue(), plannedFrameId);
+    assert.equal(await page.getByRole('link', {name: 'Play linked take', exact: true}).getAttribute('href'), catalogClips[soundShot.id]);
+    assert.deepEqual((await api('/api/desk/state')).clips, catalogClips);
+    assert.deepEqual((await api(takeBoardPath)).board, libraryTake.board);
+
+    const staleSearch = url => url.pathname === '/api/shots' && url.searchParams.get('q') === noMatch;
+    let releaseSearch;
+    const holdSearch = new Promise(resolve => { releaseSearch = resolve; });
+    await page.route(staleSearch, async route => {
+      await holdSearch;
+      await route.continue();
+    });
+    try {
+      await librarySearch.fill(noMatch);
+      const [pending] = await Promise.all([
+        page.waitForRequest(request => staleSearch(new URL(request.url()))),
+        findClips.click(),
+      ]);
+      await clipSource.selectOption('file');
+      assert(await completedMP4.isVisible());
+      assert.equal(await librarySearch.isVisible(), false);
+      await openLibrary();
+      await libraryClip.waitFor();
+      const received = page.waitForResponse(response => response.request() === pending);
+      releaseSearch();
+      await (await received).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert(await libraryClip.isVisible(), 'A late search must not replace the reopened picker');
+      assert.equal(await librarySearch.inputValue(), '');
+      assert.equal(await libraryClip.inputValue(), '');
+    } finally {
+      releaseSearch();
+      await page.unroute(staleSearch);
+    }
+  } finally {
+    await page.unroute(allLibraryClips);
+    await page.setViewportSize({width: 1440, height: 1000});
+  }
+  check('Production searches and pages Library clips, links the original clip ID to one planned shot, and clears the selection across sources');
 
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');
