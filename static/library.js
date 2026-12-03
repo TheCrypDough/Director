@@ -49,14 +49,9 @@ const originalsCollection = "director_originals";
 const quickFilters = { film: "All films", media_type: "All media types", shot_size: "All shot types" };
 const shotLayouts = { contact: "Contact sheet", large: "Large frames", list: "List" };
 const facetValues = value => Array.isArray(value) ? value : value ? [value] : [];
-
-function syncFullscreenButton() {
-  const button = $("#shot-fullscreen");
-  if (!button) return;
-  const active = document.fullscreenElement === document.documentElement;
-  button.textContent = active ? "Exit full screen" : "Full screen";
-}
-document.addEventListener("fullscreenchange", syncFullscreenButton);
+// A preference write may finish after the user navigates to another gallery.
+let pendingShotLayout = null;
+let lastLayoutWrite = Promise.resolve();
 function mediaTypeSelect(current = "") {
   return `<select name="media_type"><option value="">Unclassified</option>${mediaTypes.map(type =>
     `<option ${current === type ? "selected" : ""}>${h(type)}</option>`).join("")}</select>`;
@@ -503,9 +498,17 @@ async function mountLibrary(el, ctx) {
   if (kind === "titles") {
     return mountTitles(el, ctx, collection(), isOriginals() ? "project" : "title", isCurrent);
   }
-  const savedLayout = state.desk.shot_layout;
-  let layout = Object.hasOwn(shotLayouts, savedLayout) ? savedLayout : "contact";
-  let savingLayout = false;
+  function currentLayout() {
+    const saved = pendingShotLayout ?? state.desk.shot_layout;
+    return Object.hasOwn(shotLayouts, saved) ? saved : "contact";
+  }
+  function showLayout() {
+    const control = $("#shot-layout");
+    if (!control) return;
+    const layout = currentLayout();
+    control.value = layout;
+    $("#shot-results").dataset.layout = layout;
+  }
   const canFullscreen = document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === "function";
   el.innerHTML = `<header class="page-head"><div><h1>${isFav ? "Favorites" : "Shot library"}</h1>${isFav ? '<p class="subhead">References you’ve marked for another look.</p>' : ""}</div></header>
   ${isFav ? "" : `<div class="reference-toolbar">
@@ -689,8 +692,9 @@ async function mountLibrary(el, ctx) {
           return applyFilters();
         })),
     );
+    const layout = currentLayout();
     body.innerHTML = `<div class="results-bar shot-results-bar"><div class="result-name"><span>${r.total} ${r.total === 1 ? "shot" : "shots"}</span></div><div class="row">
-      <select id="shot-layout" aria-label="Shot layout" aria-controls="shot-results" ${savingLayout ? "disabled" : ""}>${Object.entries(shotLayouts).map(([value, label]) =>
+      <select id="shot-layout" aria-label="Shot layout" aria-controls="shot-results">${Object.entries(shotLayouts).map(([value, label]) =>
         `<option value="${value}" ${value === layout ? "selected" : ""}>${label}</option>`).join("")}</select>
       <select id="sort" aria-label="Sort shots">${[
       ["relevance", "Relevance"],
@@ -706,31 +710,31 @@ async function mountLibrary(el, ctx) {
       .join(
         "",
       )}</select>
-      ${canFullscreen ? '<button type="button" class="quiet" id="shot-fullscreen">Full screen</button>' : ""}
+      ${canFullscreen ? `<button type="button" class="quiet" id="shot-fullscreen" ${document.fullscreenElement ? "hidden" : ""}>Full screen</button>` : ""}
       <button class="quiet" id="multi">${selection ? "Done" : "Select"}</button>
     </div></div><div class="multi-actions row" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button><button id="add-many">Add selected to project…</button></div><div id="shot-results" class="shot-grid ${selection ? "selecting" : ""}" data-layout="${layout}">${r.shots.map((s) => card(s, ctx)).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : "No matching shots"}</h2><p>${isFav ? "Star a shot in the library to keep it here." : "Try a broader search, clear a filter, or import a reference."}</p></div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
     $("#shot-layout", body).onchange = guard(async (event) => {
-      const control = event.target;
-      savingLayout = control.disabled = true;
+      const layout = event.target.value;
+      pendingShotLayout = layout;
+      showLayout();
+      const write = lastLayoutWrite.then(async () => {
+        const saved = await api("/api/desk/shot-layout", {layout});
+        state.desk.shot_layout = saved.shot_layout;
+      });
+      const settled = lastLayoutWrite = write.catch(() => {});
       try {
-        const saved = await api("/api/desk/shot-layout", {layout: control.value});
-        layout = state.desk.shot_layout = saved.shot_layout;
+        await write;
       } finally {
-        savingLayout = false;
-        const current = $("#shot-layout", body);
-        if (current) {
-          current.disabled = false;
-          current.value = layout;
-          $("#shot-results", body).dataset.layout = layout;
+        if (lastLayoutWrite === settled) {
+          pendingShotLayout = null;
+          showLayout();
         }
       }
     });
     if (canFullscreen) {
-      syncFullscreenButton();
       $("#shot-fullscreen", body).onclick = async () => {
         try {
-          if (document.fullscreenElement) await document.exitFullscreen();
-          else await document.documentElement.requestFullscreen();
+          await document.documentElement.requestFullscreen();
         } catch {
           toast("Full screen is unavailable in this window.");
         }

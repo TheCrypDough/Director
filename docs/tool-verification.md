@@ -29,7 +29,7 @@ The paid walkthrough followed the main navigation and opened title, shot, deck, 
 
 REA 7.0.0 observed the 0.3.2 inspector and destination picker on a clean loopback fixture. The inspector showed its same-title comparison, return control, library link, the source timecode 00:01:04 and the swatch #554E76 calculated from a synthetic still. In Chromium, the comparison included another frame from the matching release year and omitted a different-year film with the same name. The picker exposed its search control, both selected projects and the two-destination status. The [browser regression](../tests/browser_smoke.cjs) also checks media-type selection, visual search across filtered views and opening the full canvas while a pin request completes.
 
-In 0.3.3, REA also observed the accessible shot layout selector, all three layout options, full-screen action, framing labels and Canvas control. Chromium verified that a change of layout keeps selected shots, persists in the workspace, and leaves Canvas usable in full screen. The large-frame layout uses a single column at 390 pixels.
+In 0.3.3, REA also observed the accessible shot layout selector, all three layout options, full-screen action, framing labels and Canvas control. Chromium verified that layout changes keep keyboard focus and selected shots, persist across a delayed save and navigation, and leave Canvas usable in full screen. The masthead keeps the exit action available when leaving the gallery. Large frames use a single column on narrow screens and when a drawer would otherwise make the two layouts the same size.
 
 ### Paid deck import
 

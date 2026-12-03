@@ -1386,6 +1386,10 @@ dialog.wide {
   .left-open .shot-grid:where([data-layout="contact"]) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .right-open .shot-grid[data-layout="large"],
+  .left-open .shot-grid[data-layout="large"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .left-open.right-open #main {
     margin-left: var(--rail);
   }
@@ -1408,6 +1412,9 @@ dialog.wide {
   .title-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 14px 10px;
+  }
+  .shot-grid[data-layout="large"] {
+    grid-template-columns: minmax(0, 1fr);
   }
   .left-open #main,
   .left-open.right-open #main {
@@ -1456,9 +1463,6 @@ dialog.wide {
   }
 }
 @media (max-width: 560px) {
-  .shot-grid[data-layout="large"] {
-    grid-template-columns: minmax(0, 1fr);
-  }
   :root {
     --rail: 0px;
     --top: 52px;
@@ -1593,6 +1597,12 @@ dialog.wide {
   }
   .knowledge-main {
     min-width: 0;
+  }
+}
+@media (max-width: 360px) {
+  :fullscreen .mast .brand {
+    font-size: 0;
+    gap: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {

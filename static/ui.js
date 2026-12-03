@@ -28,6 +28,7 @@ const paths = {
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
   arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
   grid: '<path d="M3 4h7v6H3zm11 0h7v6h-7zM3 14h7v6H3zm11 0h7v6h-7z"/>',
+  shrink: '<path d="M8 3v5H3m13-5v5h5M8 21v-5H3m13 5v-5h5"/>',
   titles: '<path d="m2 7 10-4 10 4-10 4zM3 12l9 4 9-4M3 17l9 4 9-4"/>',
   monitor:
     '<rect x="3" y="4" width="18" height="13" rx="1"/><path d="M8 21h8m-4-4v4"/>',

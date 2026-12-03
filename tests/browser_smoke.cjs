@@ -149,7 +149,11 @@ function writeDeck(file, images, stem) {
   await selectedShot.check();
   await shotLayout.selectOption('large');
   await shotResults.and(page.locator('[data-layout="large"]')).waitFor();
-  await shotLayout.selectOption('list');
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/desk/shot-layout') &&
+      response.request().postDataJSON().layout === 'list' && response.ok()),
+    shotLayout.selectOption('list'),
+  ]);
   await shotResults.and(page.locator('[data-layout="list"]')).waitFor();
   assert(await selectedShot.isChecked());
   assert.equal(await shotResults.getAttribute('data-layout'), 'list');
@@ -172,8 +176,49 @@ function writeDeck(file, images, stem) {
   await page.locator('#right-panel').waitFor();
   assert.equal(await shotResults.evaluate(grid => getComputedStyle(grid).gridTemplateColumns.trim().split(' ').length), 1);
   await page.locator('#open-board').click();
+  await page.getByRole('link', {name: 'Production', exact: true}).click();
+  await page.getByRole('heading', {name: 'Make the cut', exact: true}).waitFor();
+  await exitFullScreen.waitFor();
   await exitFullScreen.click();
+  await exitFullScreen.waitFor({state: 'hidden'});
+  await page.getByRole('link', {name: 'Shot library', exact: true}).click();
+  await chooseCollection('All references', null);
   await fullScreen.waitFor();
+  await page.setViewportSize({width: 1024, height: 800});
+  await page.locator('#open-board').click();
+  await page.locator('#right-panel').waitFor();
+  await shotLayout.selectOption('contact');
+  const frameWidth = () => shotResults.locator('.still').first().evaluate(frame => frame.getBoundingClientRect().width);
+  const contactWidth = await frameWidth();
+  let allowLayoutSave;
+  const layoutSaveMayFinish = new Promise(resolve => {allowLayoutSave = resolve;});
+  const layoutPath = '**/api/desk/shot-layout';
+  const delayLayout = async route => {
+    if (route.request().postDataJSON().layout === 'large') await layoutSaveMayFinish;
+    await route.continue();
+  };
+  await page.route(layoutPath, delayLayout);
+  try {
+    await shotLayout.focus();
+    const [layoutRequest] = await Promise.all([
+      page.waitForRequest(request => request.url().endsWith('/api/desk/shot-layout') &&
+        request.postDataJSON().layout === 'large'),
+      shotLayout.selectOption('large'),
+    ]);
+    assert(await shotLayout.evaluate(control => control === document.activeElement));
+    assert((await frameWidth()) > contactWidth * 1.3);
+    await page.getByRole('link', {name: 'Favorites', exact: true}).click();
+    await shotResults.and(page.locator('[data-layout="large"]')).waitFor();
+    allowLayoutSave();
+    assert((await layoutRequest.response()).ok());
+    assert.equal(await shotLayout.inputValue(), 'large');
+  } finally {
+    allowLayoutSave();
+    await page.unroute(layoutPath, delayLayout);
+  }
+  await page.locator('#open-board').click();
+  await page.getByRole('link', {name: 'Shot library', exact: true}).click();
+  await chooseCollection('All references', null);
   await page.setViewportSize({width: 390, height: 844});
   await shotLayout.selectOption('large');
   await shotResults.and(page.locator('[data-layout="large"]')).waitFor();
@@ -182,7 +227,7 @@ function writeDeck(file, images, stem) {
   await page.setViewportSize({width: 1440, height: 1000});
   await shotLayout.selectOption('contact');
   await shotResults.and(page.locator('[data-layout="contact"]')).waitFor();
-  check('shot layouts keep framing and selection, persist across reload and keep Canvas available at full screen');
+  check('shot layouts keep framing, selection and focus, persist across navigation and keep Canvas and the full-screen exit available');
 
   const originalBoard = (await api('/api/studio/boards')).boards[0];
   const firstShot = await page.locator('.shot-card').first().getAttribute('data-shot');
