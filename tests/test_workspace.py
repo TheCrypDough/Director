@@ -300,12 +300,33 @@ class WorkspaceHTTP(unittest.TestCase):
         subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=size=128x96:rate=12",
                         "-t","1","-pix_fmt","yuv420p",str(path)],check=True)
         video = base64.b64encode(path.read_bytes()).decode()
-        shot = self.fetch("/api/desk/import-clip", {"video_base64": video, "title": "Camera test"})
+        shot = self.fetch("/api/desk/import-clip", {
+            "video_base64": video, "title": "Camera test",
+            "source_name": "ShotDeck official motion export",
+            "source_url": "https://shotdeck.com/shots?shotId=TESTCLIP",
+        })
+        self.assertEqual(self.fetch("/api/shots?collection=shotdeck")["total"], 0)
+        with self.assertRaises(urllib.error.HTTPError) as changed_source:
+            self.fetch("/api/shots/" + shot["id"], {"source_name": "Personal import"}, method="PUT")
+        self.assertEqual(changed_source.exception.code, 400)
         self.assertNotIn("source_timecode", shot)
         edited = self.fetch("/api/shots/" + shot["id"], {"source_timecode": "00:01:04"}, method="PUT")
         portable = Path(self.temp.name) / "portable"
         copy = Desk(portable, Catalog(portable)).import_clip(dict(edited, video_base64=video))
         self.assertEqual(copy.get("source_timecode"), "00:01:04")
+        self.assertEqual(copy["source_url"], shot["source_url"])
+        legacy_destination = Path(self.temp.name) / "legacy-portable"
+        legacy_catalog = Catalog(legacy_destination)
+        legacy_desk = Desk(legacy_destination, legacy_catalog)
+        duplicate = legacy_desk.import_clip({"title": "Existing poster", "video_base64": video})
+        legacy_catalog.update_shot(duplicate["id"], {"title": "My caption"})
+        legacy = legacy_desk.import_clip(dict(
+            edited, source_name="Personal import", source_url="", video_base64=video,
+        ))
+        self.assertEqual(legacy["id"], duplicate["id"])
+        self.assertEqual(legacy["title"], "My caption")
+        with self.assertRaisesRegex(ValueError, "read-only"):
+            legacy_catalog.update_shot(legacy["id"], {"license": "CC0 1.0"})
         url = self.fetch("/api/desk/state")["clips"][shot["id"]]
         request = urllib.request.Request(self.server.origin+url, headers={"Range":"bytes=0-11"})
         with urllib.request.urlopen(request) as response:

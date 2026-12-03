@@ -3,6 +3,7 @@ import io
 import os
 from pathlib import Path
 import subprocess
+import sys
 import sqlite3
 import base64
 from contextlib import closing
@@ -430,7 +431,10 @@ class StudioTests(unittest.TestCase):
         return request, raw
 
     def test_mcp_frame_image_is_pinned_catalog_media_only(self):
-        request, raw = self.pinned_bridge_image({"provenance_kind": "personal_import"})
+        request, raw = self.pinned_bridge_image({
+            "provenance_kind": "personal_import", "source_name": "ShotDeck-inspired owner work",
+            "source_url": "https://shotdeck.com.example.invalid/source",
+        })
         result = dispatch(request, self.root)
         self.assertEqual(result["content"][1]["mimeType"], "image/jpeg")
         self.assertEqual(base64.b64decode(result["content"][1]["data"]), raw)
@@ -462,6 +466,26 @@ class StudioTests(unittest.TestCase):
         self.assertNotIn("private.example", serialized)
         self.assertNotIn("/media/", serialized)
         self.assertNotIn(base64.b64encode(raw).decode("ascii"), serialized)
+
+    def test_standalone_mcp_hides_an_official_clip_poster(self):
+        request, raw = self.pinned_bridge_image({
+            "provenance_kind": "personal_import",
+            "source_url": "https://shotdeck.com/shots?shotId=TESTCLIP",
+            "source_name": "Custom clip label",
+            "film": "Fixture film", "shot_size": "Wide shot", "movement": "/clips/private.mp4",
+        })
+        script = Path(__file__).resolve().parents[1] / "director/studio_mcp.py"
+        completed = subprocess.run(
+            [sys.executable, str(script), "--data-dir", str(self.root)],
+            input=json.dumps({**request, "id": 1, "jsonrpc": "2.0"}) + "\n",
+            capture_output=True, text=True, check=True, timeout=15,
+        )
+        result = json.loads(completed.stdout)["result"]
+        self.assertEqual([block["type"] for block in result["content"]], ["text"])
+        self.assertTrue(result["structuredContent"]["reference_only"])
+        self.assertEqual(result["structuredContent"]["visual_metadata"]["shot_size"], "Wide shot")
+        for secret in ("shotdeck.com", "/clips/private.mp4", base64.b64encode(raw).decode("ascii")):
+            self.assertNotIn(secret, completed.stdout)
 
     def test_remote_mcp_sse_stops_at_matching_response(self):
         class Response(io.BytesIO):

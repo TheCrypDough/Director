@@ -1,6 +1,6 @@
 # Director shot sources
 
-Current version: 2026-12-02 UTC. This is the canonical source, attribution, and refresh reference for the shot library.
+Current version: 2026-12-03 UTC. This is the canonical source, attribution, and refresh reference for the shot library.
 
 ## ShotDeck references
 
@@ -17,6 +17,8 @@ Record **Media type** and **Source timecode** in the same editor when the source
 Save subsequent exports in `shotdeck-inbox` in your Director data folder. The normal scheduler checks the inbox on its 15-second cycle, alongside manual refresh and the native `--sync` command. With scheduled refresh disabled, use a manual refresh. Each pass checks up to two ZIPs. Incomplete copies stay in place and are retried. A completed replacement becomes eligible on the next pass. Director keeps the ZIPs, stores each unique frame once and retains framing edits and canvas pins. **New on ShotDeck** opens the publisher’s [Tuesday Drops](https://community.shotdeck.com/tuesday-drops/) for contemporary titles.
 
 For a selected JPEG whose exact ShotDeck link you already have, the authenticated local `POST /api/shots` accepts the original `image_base64`, `provenance_kind` set to `shotdeck_reference`, the JPEG's `original_sha256`, and a `source_url` of the form `https://shotdeck.com/shots?shotId=AbCd1234`. Director checks the checksum and records `shotdeck_id` from the URL. An explicitly supplied `shotdeck_id` must match the link. This attaches the link you provide without contacting ShotDeck. Importing the same bytes enriches the existing record while retaining its ID and local annotations. Use this route only for authorized images you can match to their ShotDeck page.
+
+Import an MP4 exported from ShotDeck to play and trim it locally. Director keeps the clip's poster private when the import or its saved catalog record identifies ShotDeck. Remove protected references from the selection before publishing a public snapshot. The canvas bridge gives the AI host framing text for those references. The editable project format retains the source restriction for local transfers. The ShotDeck collection and feed count the original JPEGs.
 
 ## Private ShotDeck feed
 

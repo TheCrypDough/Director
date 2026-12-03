@@ -21,6 +21,7 @@ import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from .reference_privacy import PRIVATE_SHOTDECK_FIELD, is_private_shotdeck_reference
 from .search import CatalogQuery
 from .shotdeck import INBOX_NAME, RIGHTS_FIELDS, SOURCE_HOME, check_jpeg, exact_source, inbox_status, reference_metadata, refresh_inbox
 
@@ -368,7 +369,9 @@ class Catalog:
             raise ValueError("Images must be 16 MB or smaller.")
         extension = image_extension(data)
         digest = hashlib.sha256(data).hexdigest()
-        original = user_import and not source and payload.get("provenance_kind") == DIRECTOR_ORIGINAL
+        private_shotdeck = user_import and not shotdeck and is_private_shotdeck_reference(payload)
+        original = (user_import and not source and not private_shotdeck
+                    and payload.get("provenance_kind") == DIRECTOR_ORIGINAL)
         if original:
             payload = dict(payload, source_name=ORIGINALS_SOURCE, metadata_origin=ORIGINALS_METADATA)
         shotdeck_source = {}
@@ -408,13 +411,15 @@ class Catalog:
                     if retired:
                         shot["owner_retained"] = True
                     restored_metadata = {}
+                    if private_shotdeck and not is_private_shotdeck_reference(shot):
+                        restored_metadata[PRIVATE_SHOTDECK_FIELD] = True
                     if user_import and not shot.get("metadata_edited_at"):
                         if media_type and not shot.get("media_type"):
                             restored_metadata["media_type"] = media_type
                         if not shot.get("source_timecode"):
                             restored_metadata.update(timecode)
-                        shot.update(restored_metadata)
                     if retired or restored_metadata:
+                        shot.update(restored_metadata)
                         db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
                 if shotdeck and shot.get("provenance_kind") != "shotdeck_reference":
                     # Keep existing board pins, descriptive edits and the earlier credit record.
@@ -443,7 +448,8 @@ class Catalog:
                         shot.update(shotdeck_source)
                         shot["original_provenance"] = {key: shot[key] for key in RIGHTS_FIELDS}
                         db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
-                if original and existing[1] == digest and shot.get("provenance_kind") == "personal_import":
+                if (original and existing[1] == digest and shot.get("provenance_kind") == "personal_import"
+                        and not is_private_shotdeck_reference(shot)):
                     shot["prior_provenance"] = dict(shot.get("original_provenance", {}), provenance_kind="personal_import")
                     shot.update(provenance_kind=DIRECTOR_ORIGINAL, source_name=ORIGINALS_SOURCE,
                                 metadata_origin=ORIGINALS_METADATA)
@@ -472,6 +478,8 @@ class Catalog:
             if shotdeck:
                 shot.update(provenance_kind="shotdeck_reference", original_sha256=digest,
                             original_filename=payload["original_filename"], **shotdeck_source)
+            if private_shotdeck:
+                shot[PRIVATE_SHOTDECK_FIELD] = True
             shot.update(timecode)
             shot["original_provenance"] = {key: shot[key] for key in RIGHTS_FIELDS}
             media = sid + extension
@@ -531,20 +539,20 @@ class Catalog:
             shot = json.loads(row[0])
             # Older saved libraries predate provenance_kind. A retained source
             # identity makes those rows conservatively immutable as well.
-            restricted = shot.get("provenance_kind") == "shotdeck_reference"
             sourced = (shot.get("provenance_kind") in {"shotdeck_reference", "licensed_source", DIRECTOR_ORIGINAL}
                        or ("provenance_kind" not in shot and bool(row[1])))
+            rights_locked = sourced or is_private_shotdeck_reference(shot)
             immutable = ("id", "image_url", "thumbnail_url", "added_at", "provenance_kind", "original_provenance",
-                         "original_sha256", "original_filename", "prior_provenance", "shotdeck_id")
-            for key in immutable + (rights_fields if sourced else ()):
+                         "original_sha256", "original_filename", "prior_provenance", "shotdeck_id", PRIVATE_SHOTDECK_FIELD)
+            for key in immutable + (rights_fields if rights_locked else ()):
                 if key in payload and payload[key] != shot.get(key):
                     raise ValueError("Original source licensing, credit, provenance and image identity are read-only.")
-            if restricted and ("title" in payload or "subject_title" in payload):
+            if shot.get("provenance_kind") == "shotdeck_reference" and ("title" in payload or "subject_title" in payload):
                 subject = clean(payload.get("subject_title", payload.get("title")), 300)
                 if "subject_title" not in payload and shot["shot_size"]:
                     subject = subject.removeprefix(shot["shot_size"] + " · ")
                 payload = dict(payload, title=subject)
-            for key in FIELDS + ("title", "description") + (() if sourced else rights_fields):
+            for key in FIELDS + ("title", "description") + (() if rights_locked else rights_fields):
                 if key in payload:
                     shot[key] = (media_type_metadata(payload[key], strict=True) if key == "media_type" else
                                  clean(payload[key], 4000 if key == "description" else 2000 if key in rights_fields else 300))

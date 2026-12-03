@@ -12,6 +12,11 @@ import re
 import sqlite3
 import sys
 
+if __package__:
+    from .reference_privacy import is_private_shotdeck_reference
+else:
+    from reference_privacy import is_private_shotdeck_reference
+
 
 TOOLS = [
     {"name": "director_list_boards", "description": "List saved Director film canvases; no media generation or spending.", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
@@ -21,7 +26,7 @@ TOOLS = [
 
 
 def reference_text(value):
-    if not isinstance(value, str) or re.search(r"://|data:|/media/", value, re.IGNORECASE):
+    if not isinstance(value, str) or re.search(r"://|data:|/(?:media|clips)/", value, re.IGNORECASE):
         return ""
     return value.strip()[:300]
 
@@ -80,7 +85,7 @@ def dispatch(request, data_dir):
             shot = json.loads(payload)
             if not isinstance(shot, dict):
                 raise ValueError("Pinned shot has invalid catalog metadata")
-            if shot.get("provenance_kind") == "shotdeck_reference":
+            if is_private_shotdeck_reference(shot):
                 return describe_shotdeck_reference(board_id, frame, shot)
             if isinstance(name_on_disk, str) and name_on_disk.startswith("seed:"):
                 filename = name_on_disk[5:]
