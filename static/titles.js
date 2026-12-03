@@ -25,6 +25,180 @@ function withGenres(item) {
   return {...item, genres: uniqueFacetValues(item.genres.flatMap(value => value.split(",").map(genre => genre.trim())))};
 }
 
+function releaseLabel(edition) {
+  return `${edition.year || "Year unlisted"} (${edition.media_type})`;
+}
+
+function savedLinks(links) {
+  return links.map(({label, url}) => {
+    try {
+      const address = new URL(url);
+      if (address.protocol !== "https:" || address.username || address.password) return "";
+      return `<li><a href="${h(address.href)}" target="_blank" rel="noopener noreferrer">${h(label)}</a><span>${h(address.hostname)}</span></li>`;
+    } catch {
+      return "";
+    }
+  }).join("");
+}
+
+function mountReleaseDetails(panel, api, scope, {preferred, cover, browse, isCurrent}) {
+  let editions;
+  let selected = 0;
+  const active = () => isCurrent() && panel.isConnected && panel.closest("dialog")?.open;
+  const detailsPath = "/api/title-details?" + new URLSearchParams(scope);
+
+  function renderReadingState(focusEdit = false) {
+    const edition = editions[selected];
+    const links = savedLinks(edition.links);
+    const alternateCover = edition.cover !== cover && /^\/media\/shot-[0-9a-f]{20}$/.test(edition.cover);
+    panel.innerHTML = `${editions.length > 1 ? `<label class="title-release-choice">Release<select data-release-choice>
+      ${editions.map((record, index) => `<option value="${index}"${index === selected ? " selected" : ""}>${h(releaseLabel(record))}</option>`).join("")}
+      </select></label>` : ""}
+      ${alternateCover ? `<img class="title-release-cover" src="${h(edition.cover)}" alt="">` : ""}
+      ${edition.synopsis ? `<section><h3>Synopsis</h3><p class="title-synopsis">${h(edition.synopsis)}</p></section>` : ""}
+      ${links ? `<section><h3>Watch and source links</h3><ul class="title-links">${links}</ul></section>` : ""}
+      <div class="row">
+        ${editions.length > 1 && edition.year ? '<button type="button" data-browse-release>Browse this release</button>' : ""}
+        <button type="button" data-edit-release>${edition.synopsis || links ? "Edit release details" : "Add synopsis or links"}</button>
+      </div>`;
+    const choice = $("[data-release-choice]", panel);
+    if (choice) choice.onchange = () => {
+      selected = Number(choice.value);
+      renderReadingState();
+      $("[data-release-choice]", panel).focus();
+    };
+    const edit = $("[data-edit-release]", panel);
+    edit.onclick = () => editRelease(edition);
+    const browseRelease = $("[data-browse-release]", panel);
+    if (browseRelease) browseRelease.onclick = () => browse(edition);
+    if (focusEdit) edit.focus();
+  }
+
+  function editRelease(edition) {
+    panel.innerHTML = `<form class="title-release-form" aria-label="Edit release for ${h(releaseLabel(edition))}">
+      <h3>${h(releaseLabel(edition))}</h3>
+      <label>Synopsis<textarea name="synopsis" rows="4" maxlength="2000"></textarea></label>
+      <div class="title-link-editor" data-link-editor></div>
+      <div><button type="button" data-add-release-link>Add link</button></div>
+      <p class="title-release-status" role="status"></p>
+      <section class="title-saved-version" data-saved-version hidden></section>
+      <div class="row"><button class="primary" type="submit">Save changes</button><button type="button" data-compare-release hidden>Compare saved version</button><button type="button" data-cancel-release>Cancel</button></div>
+      </form>`;
+    const form = $("form", panel);
+    const synopsis = form.elements.synopsis;
+    const editor = $("[data-link-editor]", form);
+    const add = $("[data-add-release-link]", form);
+    const status = $("[role=status]", form);
+    const save = $("[type=submit]", form);
+    const compare = $("[data-compare-release]", form);
+    const savedVersion = $("[data-saved-version]", form);
+    let revision = edition.revision;
+    synopsis.value = edition.synopsis;
+
+    function addLink({label = "", url = ""} = {}, focus = false) {
+      const row = document.createElement("div");
+      row.className = "title-link-row";
+      row.innerHTML = `<label>Link name<input name="link-label" maxlength="100" required></label>
+        <label>HTTPS address<input type="url" name="link-url" maxlength="2048" required></label>
+        <button type="button">Remove link</button>`;
+      const labelField = $("[name=link-label]", row);
+      labelField.value = label;
+      $("[name=link-url]", row).value = url;
+      $("button", row).onclick = () => {
+        const following = row.nextElementSibling;
+        row.remove();
+        add.hidden = false;
+        (following?.querySelector("input") || add).focus();
+      };
+      editor.append(row);
+      add.hidden = editor.childElementCount >= 6;
+      if (focus) labelField.focus();
+    }
+
+    for (const link of edition.links) addLink(link);
+    add.onclick = () => addLink({}, true);
+    $("[data-cancel-release]", form).onclick = () => renderReadingState(true);
+    compare.onclick = async () => {
+      compare.disabled = true;
+      status.textContent = "Loading the saved version…";
+      try {
+        const {editions: latest} = await api(detailsPath);
+        if (!active()) return;
+        const current = latest.find(item => item.year === edition.year && item.media_type === edition.media_type);
+        if (!current) throw Error("This release is no longer in this collection.");
+        revision = current.revision;
+        editions[selected] = current;
+        const links = savedLinks(current.links);
+        savedVersion.innerHTML = `<h3>Saved version</h3><p class="title-synopsis">${h(current.synopsis || "No synopsis saved.")}</p>
+          ${links ? `<ul class="title-links">${links}</ul>` : ""}`;
+        savedVersion.hidden = false;
+        compare.hidden = true;
+        save.disabled = false;
+        save.textContent = "Replace saved details";
+        status.textContent = "Your draft is still in the form.";
+        save.focus();
+      } catch (error) {
+        if (!active()) return;
+        status.textContent = error.message;
+        compare.disabled = false;
+        compare.focus();
+      }
+    };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (!active() || save.disabled) return;
+      const fields = new FormData(form);
+      const urls = fields.getAll("link-url");
+      const links = fields.getAll("link-label").map((label, index) => ({label, url: urls[index]}));
+      const controls = $$("input, textarea, button", form);
+      for (const control of controls) control.disabled = true;
+      status.textContent = "Saving…";
+      try {
+        const saved = await api("/api/title-details", {...scope, year: edition.year, media_type: edition.media_type,
+          revision, synopsis: fields.get("synopsis"), links});
+        if (!active()) return;
+        editions[selected] = saved;
+        renderReadingState(true);
+      } catch (error) {
+        if (!active()) return;
+        status.textContent = error.message;
+        for (const control of controls) control.disabled = false;
+        if (error.status === 409) {
+          save.disabled = true;
+          compare.hidden = false;
+          savedVersion.hidden = true;
+          compare.focus();
+        } else {
+          save.focus();
+        }
+      }
+    };
+    synopsis.focus();
+  }
+
+  async function load() {
+    panel.innerHTML = `<p class="muted title-release-status" role="status">Loading release details…</p>`;
+    try {
+      const response = await api(detailsPath);
+      if (!active()) return;
+      editions = response.editions;
+      if (!editions.length) {
+        panel.replaceChildren();
+        return;
+      }
+      const match = editions.findIndex(edition => (!preferred.year || fold(edition.year) === preferred.year)
+        && (!preferred.mediaType || edition.media_type === preferred.mediaType));
+      selected = Math.max(0, match);
+      renderReadingState();
+    } catch (error) {
+      if (!active()) return;
+      panel.innerHTML = `<p class="title-release-status" role="status">${h(error.message)}</p><button type="button">Retry release details</button>`;
+      $("button", panel).onclick = load;
+    }
+  }
+  load();
+}
+
 async function mountTitles(el, ctx, collection, noun, isCurrent) {
   if (!$("#title-browse-styles")) {
     const stylesheet = document.createElement("link");
@@ -115,9 +289,12 @@ async function mountTitles(el, ctx, collection, noun, isCurrent) {
     render();
   }
 
-  function openShots(films) {
+  function openShots(films, edition) {
     ctx.state.libraryCollection = collection;
-    ctx.state.filters = view.mediaType ? {film: films, media_type: view.mediaType} : {film: films};
+    ctx.state.filters = {film: films};
+    const media = edition?.media_type || view.mediaType;
+    if (media) ctx.state.filters.media_type = media;
+    if (edition?.year) ctx.state.filters.year = edition.year;
     closeModal();
     ctx.go("library");
   }
@@ -126,11 +303,19 @@ async function mountTitles(el, ctx, collection, noun, isCurrent) {
     const specs = [["Media type", types], ["Release year", item.year], ["Director", item.directors.join(", ")],
       ["Cinematographer", item.cinematographers.join(", ")], ["Genre", item.genres.join(", ")]];
     const body = modal(item.title, `<div class="stack">
-      <img class="detail-image" src="${h(item.cover)}" alt="">
-      <dl class="specs">${specs.filter(([, value]) => value)
-        .map(([label, value]) => `<div><dt>${h(label)}</dt><dd>${h(value)}</dd></div>`).join("")}</dl>
-      <button type="button" class="primary" data-browse-title>Browse ${item.count} ${item.count === 1 ? "shot" : "shots"}</button></div>`, true);
+      <div class="title-overview">
+        <img class="detail-image" src="${h(item.cover)}" alt="">
+        <div class="title-overview-info">
+          <dl class="specs">${specs.filter(([, value]) => value)
+            .map(([label, value]) => `<div><dt>${h(label)}</dt><dd>${h(value)}</dd></div>`).join("")}</dl>
+          <button type="button" class="primary" data-browse-title>Browse ${item.count} ${item.count === 1 ? "shot" : "shots"}</button>
+        </div>
+      </div>
+      <section class="title-release-details" aria-label="Release details"></section></div>`, true);
     $("[data-browse-title]", body).onclick = () => openShots([item.title]);
+    mountReleaseDetails($(".title-release-details", body), ctx.api, {collection, film: item.title}, {
+      preferred: view, cover: item.cover, isCurrent, browse: edition => openShots([item.title], edition),
+    });
   }
 
   function renderSelection() {

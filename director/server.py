@@ -23,6 +23,7 @@ from .desk import Desk
 from .knowledge import Knowledge
 from .studio import Studio
 from .sharing import Sharing
+from .title_details import TitleDetails
 from .visual_search import VisualSearch
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,6 +44,7 @@ class LocalServer(ThreadingHTTPServer):
             self.origin = f"http://127.0.0.1:{self.server_port}"
             self.catalog = Catalog(data_dir)
             initialize_private_feed(self.catalog)
+            self.title_details = TitleDetails(self.catalog)
             self.studio = Studio(data_dir, self.catalog)
             self.knowledge = Knowledge(data_dir)
             self.chats = Conversations(data_dir, self.studio, self.knowledge)
@@ -187,6 +189,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"count": server.catalog.count(params.get("collection"))})
         if path == "/api/titles" and method == "GET":
             return self.reply(server.catalog.titles(params.get("collection")))
+        if path == "/api/title-details" and method == "GET":
+            return self.reply(server.title_details.list(params))
+        if path == "/api/title-details" and method == "POST":
+            return self.reply(server.title_details.save(params))
         if path == "/api/shots" and method == "POST":
             return self.reply(server.catalog.import_shot(params), 201)
         if path.startswith("/api/shots/") and method == "GET":

@@ -55,7 +55,7 @@ async function api(path, payload, method) {
   const response = await fetch(path, options);
   const body = await response.json();
   if (!response.ok)
-    throw Error(body.error || `Request failed (${response.status})`);
+    throw Object.assign(Error(body.error || `Request failed (${response.status})`), {status: response.status});
   return body;
 }
 let timer;

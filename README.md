@@ -31,6 +31,8 @@ Use `py -3 -m director` on Windows or `python3 -m director` on macOS and Linux i
 
 Try a craft description such as “two people talking” or “from above outside after dark” in **Search shots**. Filter the library and **Titles** by media type when that information is available. Open a shot to browse related frames, see its recorded source timecode, or choose **Calculate still palette** to sample the local image. **Find by image** and **Find visually similar stills** compare colors and light placement with local FFmpeg. [Source and matching guide](docs/sources.md#visual-matching-and-title-discovery)
 
+In **Titles → Details**, choose a release to read or edit its synopsis and watch links. You can open the shots for that release directly from the details. The synopsis and links are saved in the local workspace.
+
 Use **Projects → New folder** to organize projects and sub-decks. From a still or a selection, **Add to project** can add those references to several decks in one action or create a new deck. Search by title or folder path inside the picker. The same canvas remains active after adding to other projects. Canvas contact sheets support portrait or landscape layouts, one to four columns, optional notes, and PDF through browser printing.
 
 ## What updates

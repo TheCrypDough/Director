@@ -44,6 +44,8 @@ Choose **Calculate still palette** in the inspector to sample the saved image wi
 
 **Discover** shows recently added frames in the active collection and craft studies built from matching metadata. **Titles** uses available title, media type, year, director, cinematographer, and genre annotations. Select **Details** to see those fields and open that title's shots. A media-type selection scopes the frames, cover, and credits to the matching entries.
 
+In **Details**, choose a release when a title has more than one edition. Use **Add synopsis or links** to write a synopsis and save up to six named HTTPS links to a distributor, streaming service, or other source. The details stay in your local workspace and follow the release across collection views. Director opens a link only when you select it. Check availability on the linked site.
+
 ## Fresh installations and upgrades
 
 Reference collections start empty on fresh installations. **All references** contains the frames you import and any material from feeds you configure. A newer export of a personal deck adds new ShotDeck frames without replacing older pins. A publisher-authorized integration is required for live access to its complete catalog.

@@ -1152,6 +1152,83 @@ function writeDeck(file, images, stem) {
   assert.equal(await commercialTitle.isChecked(), true);
   check('a media type scopes title counts and selections and survives the trip to the shot library and back');
 
+  const secondReleaseImage = await page.evaluate(() => {
+    const image = document.createElement('canvas');
+    image.width = 96;
+    image.height = 72;
+    const drawing = image.getContext('2d');
+    drawing.fillStyle = '#46534c';
+    drawing.fillRect(0, 0, 96, 72);
+    drawing.fillStyle = '#eddc9d';
+    drawing.fillRect(58, 13, 18, 35);
+    return image.toDataURL('image/jpeg', 0.9).split(',')[1];
+  });
+  const alternateRelease = await api('/api/shots', {image_base64: secondReleaseImage, title: 'A lamp by the window',
+    film: 'Synthetic lighting study', year: '2026', media_type: 'Movie', shot_size: 'Medium shot', genre: 'Mystery'});
+  await page.reload();
+  await mediaType.selectOption('');
+  const releaseButton = page.getByRole('button', {name: 'Details for Synthetic lighting study', exact: true});
+  await releaseButton.click();
+  const releaseDialog = page.locator('#dialog[open]');
+  const release = releaseDialog.getByRole('combobox', {name: 'Release', exact: true});
+  await release.selectOption({label: '2025 (Commercial)'});
+  await releaseDialog.getByRole('button', {name: 'Add synopsis or links'}).click();
+  const synopsis = releaseDialog.getByRole('textbox', {name: 'Synopsis'});
+  await synopsis.fill('A 2025 lens study. <b>Focus holds</b>.');
+  await releaseDialog.getByRole('button', {name: 'Add link', exact: true}).click();
+  await releaseDialog.getByRole('textbox', {name: 'Link name'}).fill('Official listing');
+  await releaseDialog.getByRole('textbox', {name: 'HTTPS address'}).fill('https://example.com/listing');
+  await releaseDialog.getByRole('button', {name: 'Save changes'}).click();
+  const official = releaseDialog.getByRole('link', {name: 'Official listing', exact: true});
+  await official.waitFor();
+  assert.equal(await official.getAttribute('href'), 'https://example.com/listing');
+  assert.equal(await official.getAttribute('rel'), 'noopener noreferrer');
+  await releaseDialog.getByText('A 2025 lens study. <b>Focus holds</b>.', {exact: true}).waitFor();
+  await release.selectOption({label: '2026 (Movie)'});
+  assert.equal(await official.count(), 0);
+  assert.equal(await releaseDialog.locator('img.detail-image').getAttribute('src'), alternateRelease.image_url);
+  const [editionLibrary] = await Promise.all([
+    libraryResponse(null, {film: ['Synthetic lighting study'], media_type: ['Movie'], year: ['2026']}),
+    releaseDialog.getByRole('button', {name: 'Browse this release'}).click(),
+  ]);
+  assert.deepEqual((await editionLibrary.json()).shots.map(shot => shot.id), [alternateRelease.id]);
+  await page.goBack();
+  await releaseButton.click();
+  await page.setViewportSize({width: 390, height: 844});
+  await release.selectOption({label: '2025 (Commercial)'});
+  assert.equal(await releaseDialog.locator('img.title-release-cover').getAttribute('src'), personalShots[1].image_url);
+  await releaseDialog.getByRole('button', {name: 'Edit release details'}).click();
+  await synopsis.fill('A pending local draft.');
+  await api('/api/title-details', {collection: 'all', film: 'Synthetic lighting study', year: '2025',
+    media_type: 'Commercial', synopsis: 'A more recent saved edit.', links: [], revision: 1});
+  const [staleTitleSave] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/title-details') && response.status() === 409),
+    releaseDialog.getByRole('button', {name: 'Save changes'}).click(),
+  ]);
+  const staleTitleError = await staleTitleSave.json();
+  await releaseDialog.getByRole('status').getByText(staleTitleError.error, {exact: true}).waitFor();
+  assert.equal(await synopsis.inputValue(), 'A pending local draft.');
+  assert.equal(await releaseDialog.evaluate(dialog => dialog.scrollWidth > dialog.clientWidth), false);
+  const compareTitle = releaseDialog.getByRole('button', {name: 'Compare saved version'});
+  assert.equal(await compareTitle.evaluate(button => button === document.activeElement), true);
+  await compareTitle.click();
+  await releaseDialog.getByText('A more recent saved edit.', {exact: true}).waitFor();
+  assert.equal(await synopsis.inputValue(), 'A pending local draft.');
+  await releaseDialog.getByRole('textbox', {name: 'Link name'}).fill('Updated official listing');
+  await releaseDialog.getByRole('button', {name: 'Replace saved details'}).click();
+  await releaseDialog.getByText('A pending local draft.', {exact: true}).waitFor();
+  await page.evaluate(() => {location.hash = '#discover';});
+  await releaseDialog.waitFor({state: 'hidden'});
+  await page.goBack();
+  await page.reload();
+  await releaseButton.click();
+  await release.selectOption({label: '2025 (Commercial)'});
+  await releaseDialog.getByText('A pending local draft.', {exact: true}).waitFor();
+  await releaseDialog.getByRole('link', {name: 'Updated official listing'}).waitFor();
+  await releaseDialog.getByRole('button', {name: 'Close', exact: true}).click();
+  await page.setViewportSize({width: 1440, height: 1000});
+  check('release-specific synopsis and official links persist, show the correct cover, and preserve a mobile stale draft');
+
   const sample = await api('/api/desk/import-clip', {
     title: 'Rendered evidence clip',
     media_type: 'Music video',

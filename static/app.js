@@ -1,4 +1,4 @@
-import { $, $$, h, icon, api, toast, guard } from "./ui.js";
+import { $, $$, h, icon, api, toast, guard, closeModal } from "./ui.js";
 import { mountLibrary, mountSources, importShot, originalsCollection, libraryFilterParams, readLibraryFilters, detail as inspectShot } from "./library.js";
 import { mountCanvas, mountCanvasDrawer, newProject } from "./canvas.js";
 import { mountChat } from "./chat.js";
@@ -237,6 +237,7 @@ window.addEventListener("director:use-skill", (event) => {
   sidebars();
 });
 async function route() {
+  if ($("#dialog[open] .title-release-details")) closeModal();
   if (cleanupPage) {
     cleanupPage();
     cleanupPage = null;

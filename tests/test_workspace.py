@@ -8,7 +8,9 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -38,6 +40,144 @@ class WorkspaceHTTP(unittest.TestCase):
                                          method=method, headers=headers)
         with urllib.request.urlopen(request, timeout=20) as result:
             return json.load(result)
+
+    def test_title_details_are_persistent_and_scoped_to_the_catalog_edition(self):
+        fixtures = (
+            ("a" * 20, "Straße", "1997", "Movie", "shotdeck_reference"),
+            ("b" * 20, "STRASSE", "2026", "Movie", "shotdeck_reference"),
+            ("c" * 20, "Straße", "2026", "TV", "shotdeck_reference"),
+            ("d" * 20, "Straße", "2026", "Movie", "director_original"),
+            ("e" * 20, "Straße", "", "", "director_original"),
+        )
+        with self.server.catalog._db() as db:
+            for suffix, film, year, media_type, provenance_kind in fixtures:
+                sid = "shot-" + suffix
+                db.execute("INSERT INTO shots VALUES (?, NULL, NULL, ?, 'reference.jpg')",
+                           (sid, json.dumps(dict(id=sid, film=film, title=film, year=year,
+                                                 media_type=media_type, provenance_kind=provenance_kind, shot_size="",
+                                                 added_at="2026-12-03T09:00:00Z"))))
+        old_titles = self.fetch("/api/titles")
+        endpoint = "/api/title-details"
+
+        def list_details(collection):
+            result = self.fetch(endpoint + "?" + urllib.parse.urlencode({"collection": collection, "film": "STRASSE"}))
+            return {(edition["year"], edition["media_type"]): edition for edition in result["editions"]}
+
+        initial = list_details("all")
+        self.assertEqual(set(initial), {("1997", "Movie"), ("2026", "Movie"), ("2026", "TV"), ("", "Unclassified")})
+        self.assertEqual(initial["2026", "Movie"]["cover"], "/media/shot-" + "d" * 20)
+        self.assertEqual(initial["1997", "Movie"]["synopsis"], "")
+        self.assertEqual(initial["1997", "Movie"]["links"], [])
+        self.assertEqual(initial["1997", "Movie"]["revision"], 0)
+        payload = dict(collection="shotdeck", film="  Straße ", year="2026", media_type="Movie",
+                       synopsis="First line.\nSecond line.", links=[{"label": "Official source", "url": "https://watch.example.com/t/26"}],
+                       revision=0)
+        saved = self.fetch(endpoint, payload)
+        self.assertEqual(saved, {"year": "2026", "media_type": "Movie", "revision": 1, "synopsis": payload["synopsis"],
+                                 "links": payload["links"], "cover": "/media/shot-" + "b" * 20})
+        with self.server.catalog._db() as db:
+            self.assertEqual(db.execute("SELECT film_key, year_key FROM title_details").fetchall(), [("Straße", "2026")])
+        originals = list_details("director_originals")
+        self.assertEqual(originals["2026", "Movie"]["synopsis"], saved["synopsis"])
+        self.assertEqual(originals["2026", "Movie"]["cover"], "/media/shot-" + "d" * 20)
+        self.assertEqual(originals["", "Unclassified"]["links"], [])
+        self.assertEqual(list_details("shotdeck")["2026", "TV"]["revision"], 0)
+        self.assertEqual(list_details("shotdeck")["1997", "Movie"]["synopsis"], "")
+        self.assertEqual(self.fetch("/api/titles"), old_titles)
+        self.assertEqual(self.fetch(endpoint + "?collection=all&film=Unknown"), {"editions": []})
+        with self.assertRaises(urllib.error.HTTPError) as stale:
+            self.fetch(endpoint, dict(payload, synopsis="Overwrite attempt"))
+        self.assertEqual(stale.exception.code, 409)
+        with self.assertRaises(urllib.error.HTTPError) as missing:
+            self.fetch(endpoint, dict(payload, collection="director_originals", year="1997"))
+        self.assertEqual(missing.exception.code, 404)
+        reopened = self.server.title_details.__class__(Catalog(Path(self.temp.name)))
+        reopened_editions = reopened.list({"collection": "shotdeck", "film": "straße"})["editions"]
+        self.assertIn(saved, reopened_editions)
+        cleared = self.fetch(endpoint, dict(payload, synopsis="", links=[], revision=1))
+        self.assertEqual((cleared["synopsis"], cleared["links"], cleared["revision"]), ("", [], 2))
+        ready = threading.Barrier(2)
+
+        def compete(synopsis, collection):
+            ready.wait(timeout=5)
+            try:
+                return self.fetch(endpoint, dict(payload, collection=collection, synopsis=synopsis, revision=2))
+            except urllib.error.HTTPError as error:
+                return error.code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(compete, "First draft", "shotdeck")
+            second = pool.submit(compete, "Second draft", "director_originals")
+            outcomes = first.result(), second.result()
+        self.assertIn(409, outcomes)
+        winner, = (outcome for outcome in outcomes if isinstance(outcome, dict))
+        latest = list_details("all")["2026", "Movie"]
+        self.assertEqual((latest["synopsis"], latest["revision"]), (winner["synopsis"], 3))
+
+    def test_title_details_preserve_a_legacy_alias_and_require_exact_spelling_on_ambiguity(self):
+        self.fetch("/api/shots", {"title": "Still", "film": "Straße", "year": "Edition A", "media_type": "Movie",
+                                  "image_base64": base64.b64encode(JPEG).decode()})
+        endpoint = "/api/title-details"
+        with self.server.catalog._db() as db:
+            db.execute("INSERT INTO title_details VALUES (?,?,?,?,'[]',?)",
+                       ("strasse", "edition a", "Movie", "Legacy synopsis", 7))
+
+        def details(film):
+            return self.fetch(endpoint + "?" + urllib.parse.urlencode({"film": film}))["editions"][0]
+
+        body = dict(film="Straße", year="Edition A", media_type="Movie", synopsis="Edited legacy synopsis",
+                    links=[], revision=7)
+        legacy = details("Straße")
+        self.assertEqual((legacy["synopsis"], legacy["revision"]), ("Legacy synopsis", 7))
+        self.assertEqual(self.fetch(endpoint, body)["revision"], 8)
+        with self.server.catalog._db() as db:
+            self.assertEqual(db.execute("SELECT film_key, year_key, revision FROM title_details").fetchall(),
+                             [("strasse", "edition a", 8)])
+            db.execute("INSERT INTO title_details VALUES (?,?,?,?,'[]',?)",
+                       ("Straße", "Edition A", "Movie", "Exact spelling synopsis", 3))
+
+        self.assertEqual(details("Straße")["synopsis"], "Exact spelling synopsis")
+        with self.assertRaises(urllib.error.HTTPError) as ambiguous:
+            self.fetch(endpoint, dict(body, film="STRASSE", revision=0))
+        self.assertEqual(ambiguous.exception.code, 409)
+        edited = self.fetch(endpoint, dict(body, synopsis="Updated exact spelling", revision=3))
+        self.assertEqual(edited["revision"], 4)
+        with self.server.catalog._db() as db:
+            self.assertEqual(db.execute("SELECT revision FROM title_details ORDER BY revision").fetchall(), [(4,), (8,)])
+
+    def test_title_details_reject_unsafe_links_and_unauthenticated_writes(self):
+        self.fetch("/api/shots", {"title": "Still", "film": "Test title", "year": "2004", "media_type": "Movie",
+                                  "image_base64": base64.b64encode(JPEG).decode()})
+        endpoint = "/api/title-details"
+        body = dict(collection="all", film="Test title", year="2004", media_type="Movie",
+                    synopsis="Locally written.", revision=0, links=[])
+        request = urllib.request.Request(self.server.origin + endpoint, data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json"})
+        with self.assertRaises(urllib.error.HTTPError) as unauthenticated:
+            urllib.request.urlopen(request, timeout=20)
+        self.assertEqual(unauthenticated.exception.code, 403)
+        invalid = ("http://watch.example.com/", "javascript:alert(1)", "//watch.example.com",
+                   "https://user@watch.example.com/", "https://@watch.example.com/", "https://localhost/",
+                   "https://127.0.0.1/", "https://[::1]/", "https://172.16.0.5/",
+                   "https://127.0.0.0x1/", "https://2130706433/", "https://label.local/",
+                   "https://site.internal/", "https://placeholder.example/", "https://watch.example.com../",
+                   "https://watch.example.com\\@localhost/", "https://exa\nmple.com/",
+                   "https://examp\u200dle.com/a", "https://example.com/a\ud800")
+        for url in invalid:
+            with self.subTest(url=url):
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    self.fetch(endpoint, dict(body, links=[{"label": "Official", "url": url}]))
+                self.assertEqual(error.exception.code, 400)
+        for change in ({"synopsis": "x" * 2001}, {"collection": "misspelled"},
+                       {"links": [{"label": "x" * 101, "url": "https://example.com"}]},
+                       {"links": [{"label": "Label", "url": "https://example.com/" + "x" * 2048}]},
+                       {"links": [{"label": "Label", "url": "https://example.com"}] * 7}):
+            with self.subTest(change=tuple(change)), self.assertRaises(urllib.error.HTTPError) as error:
+                self.fetch(endpoint, dict(body, **change))
+            self.assertEqual(error.exception.code, 400)
+        saved = self.fetch(endpoint, dict(body, links=[{"label": "Watch here", "url": "https://watch.example.com/items?q=a%20b#start"}]))
+        self.assertEqual(saved["revision"], 1)
+        self.assertEqual(saved["links"][0]["url"], "https://watch.example.com/items?q=a%20b#start")
 
     def test_blank_favorites_and_bookmarks(self):
         self.assertEqual(self.fetch("/api/shots?ids=")["total"], 0)
