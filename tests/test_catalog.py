@@ -436,22 +436,29 @@ with closing(sqlite3.connect(path)) as db, db:
             dict(closeup, title="Handheld metadata", movement="Hand held"),
             dict(closeup, title="Handheld tag", tags=["Handheld"]),
             dict(closeup, title="Caption", description="Captured on a handheld camera"),
+            dict(closeup, title="Negated caption", movement="Static", description="No handheld camera was used"),
+            dict(closeup, title="Unrelated film", film="Handheld Camera"),
+            dict(closeup, title="Negated tag", tags=["No handheld", "Without a handheld camera"]),
             dict(closeup, title="Day", time_of_day="Day"),
             dict(pair, title="Street pair", lighting="Window light"),
             dict(pair, title="Tagged pair", tags=["Backlighting"]),
             dict(pair, title="Underlit pair"),
+            dict(pair, title="Negated lighting", lighting="Not backlit"),
+            dict(pair, title="Front lit pair", lighting="Front light", description="The subjects are not backlit"),
             dict(pair, title="Interior pair", interior_exterior="Interior"),
         ]
         for i, metadata in enumerate(fixtures):
             self.catalog._store(metadata, self.image + bytes([i]))
 
         closeups = self.catalog.search({"q": "Show me close-up at night without a handheld camera"})
-        self.assertEqual({shot["title"] for shot in closeups["shots"]}, {"Locked", "Unlabeled"})
+        self.assertEqual({shot["title"] for shot in closeups["shots"]},
+                         {"Locked", "Unlabeled", "Caption", "Negated caption", "Unrelated film", "Negated tag"})
         self.assertEqual(closeups["query_exclusions"], ["handheld camera"])
         pairs = self.catalog.search({"q": "two people outside after dark, not backlit"})
-        self.assertEqual({shot["title"] for shot in pairs["shots"]}, {"Street pair", "Underlit pair"})
+        self.assertEqual({shot["title"] for shot in pairs["shots"]},
+                         {"Street pair", "Underlit pair", "Negated lighting", "Front lit pair"})
         self.assertEqual(pairs["query_exclusions"], ["backlit"])
-        self.assertEqual(self.catalog.search({"q": "without handheld camera", "shot_size": "Close-up"})["total"], 3)
+        self.assertEqual(self.catalog.search({"q": "without handheld camera", "shot_size": "Close-up"})["total"], 7)
         self.assertEqual(self.catalog.search({"q": "close-up at night", "movement": "Hand held"})["total"], 1)
         self.assertEqual(self.catalog.search({"q": "close-up at night without handheld", "movement": "Hand held"})["total"], 0)
 
@@ -467,6 +474,10 @@ with closing(sqlite3.connect(path)) as db, db:
             dict(title="Street two", description="A street with rain"),
             dict(title="Street three", description="A street in shadow", lighting="Backlit"),
             dict(title="Street four", description="An evening street", tags=["Rainfall"]),
+            dict(title="Street five", description="An evening street with no rain and a dry pavement"),
+            dict(title="Street six", description="A street without any rain"),
+            dict(title="Street seven", description="No rain at first. Rain covers a street at dusk."),
+            dict(title="Street after Rain", film="Rain", director="Rain", cinematographer="Rain"),
         ]
         for i, metadata in enumerate(fixtures):
             self.catalog._store(metadata, self.image + bytes([i]))
@@ -480,7 +491,8 @@ with closing(sqlite3.connect(path)) as db, db:
         self.assertEqual(exact_film["shots"][0]["film"], "street but not rain")
         result = self.catalog.search({"q": "street without rain and not backlit"})
         self.assertEqual(result["query_exclusions"], ["rain", "backlit"])
-        self.assertEqual({shot["title"] for shot in result["shots"]}, {"Street one", "Street four"})
+        self.assertEqual({shot["title"] for shot in result["shots"]},
+                         {"Street one", "Street four", "Street five", "Street six", "Street after Rain"})
         for query in ("not backlit", "no rain", "street without heavy rain", "without rain"):
             with self.subTest(query=query):
                 self.assertNotIn("query_exclusions", self.catalog.search({"q": query}))
