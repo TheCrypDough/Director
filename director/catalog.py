@@ -807,12 +807,13 @@ class Catalog:
         results = [shot for score, shot in scored if score >= 0]
         if sort in ("title", "film", "year"):
             results.sort(key=lambda x: str(x.get(sort, "")).casefold())
+        exclusions = {"query_exclusions": [phrase for _, phrase in query.exclusions]} if query.exclusions else {}
         return dict(shots=results[offset:offset + page_size], total=len(results), library_total=library_total,
                     page=page, page_size=page_size, pages=(len(results) + page_size - 1) // page_size, facets=facets,
-                    **revision)
+                    **revision, **exclusions)
 
     def _indexed_search(self, query, provenance, where, args):
-        if not self._search_index_enabled or not query.terms:
+        if not self._search_index_enabled or not (query.terms or query.concepts):
             return None
         with self._db() as db:
             browse_index.snapshot(db, browse_projection)

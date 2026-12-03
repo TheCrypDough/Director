@@ -92,14 +92,10 @@ def flush(db, project):
 
 
 def candidates(db, query):
-    """An ordinary term must occur directly or via its related word group.
-
-    Whole-title and film matches contain the exact anchor token as well. The
-    caller still applies all metadata rules and ranking to the candidates.
-    """
+    """Find a bounded posting list that contains every possible match."""
     tested = set()
-    for token, related in query.terms:
-        group = frozenset((token, *related))
+    for tokens in query.anchor_groups():
+        group = frozenset(tokens)
         if group in tested:
             continue
         if len(tested) >= MAX_ANCHORS:

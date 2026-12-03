@@ -427,6 +427,64 @@ with closing(sqlite3.connect(path)) as db, db:
         self.assertEqual(self.catalog.update_shot(original["id"], {"media_type": ""})["media_type"], "")
         self.assertEqual(self.catalog.search({"media_type": "Unclassified"})["total"], 1)
 
+    def test_descriptive_exclusions_use_stored_craft_evidence(self):
+        closeup = dict(shot_size="Close-up", time_of_day="Night")
+        pair = dict(shot_type=["Two-shot"], interior_exterior="Exterior", time_of_day="Night")
+        fixtures = [
+            dict(closeup, title="Locked", movement="Static"),
+            dict(closeup, title="Unlabeled"),
+            dict(closeup, title="Handheld metadata", movement="Hand held"),
+            dict(closeup, title="Handheld tag", tags=["Handheld"]),
+            dict(closeup, title="Caption", description="Captured on a handheld camera"),
+            dict(closeup, title="Day", time_of_day="Day"),
+            dict(pair, title="Street pair", lighting="Window light"),
+            dict(pair, title="Tagged pair", tags=["Backlighting"]),
+            dict(pair, title="Underlit pair"),
+            dict(pair, title="Interior pair", interior_exterior="Interior"),
+        ]
+        for i, metadata in enumerate(fixtures):
+            self.catalog._store(metadata, self.image + bytes([i]))
+
+        closeups = self.catalog.search({"q": "Show me close-up at night without a handheld camera"})
+        self.assertEqual({shot["title"] for shot in closeups["shots"]}, {"Locked", "Unlabeled"})
+        self.assertEqual(closeups["query_exclusions"], ["handheld camera"])
+        pairs = self.catalog.search({"q": "two people outside after dark, not backlit"})
+        self.assertEqual({shot["title"] for shot in pairs["shots"]}, {"Street pair", "Underlit pair"})
+        self.assertEqual(pairs["query_exclusions"], ["backlit"])
+        self.assertEqual(self.catalog.search({"q": "without handheld camera", "shot_size": "Close-up"})["total"], 3)
+        self.assertEqual(self.catalog.search({"q": "close-up at night", "movement": "Hand held"})["total"], 1)
+        self.assertEqual(self.catalog.search({"q": "close-up at night without handheld", "movement": "Hand held"})["total"], 0)
+
+    def test_exclusion_grammar_preserves_exact_titles_and_limits_literal_terms(self):
+        fixtures = [
+            dict(title="No Country for Old Men"),
+            dict(title="Not Fade Away"),
+            dict(title="Without a Clue"),
+            dict(title="World Without End"),
+            dict(title="close-up at night without handheld camera", movement="Handheld"),
+            dict(title="London", film="street but not rain", tags=["Rain"]),
+            dict(title="Street one", description="An evening street"),
+            dict(title="Street two", description="A street with rain"),
+            dict(title="Street three", description="A street in shadow", lighting="Backlit"),
+            dict(title="Street four", description="An evening street", tags=["Rainfall"]),
+        ]
+        for i, metadata in enumerate(fixtures):
+            self.catalog._store(metadata, self.image + bytes([i]))
+
+        for query in ("No Country for Old Men", "Not Fade Away", "Without a Clue", "World Without End",
+                      "close-up at night without handheld camera"):
+            with self.subTest(query=query):
+                result = self.catalog.search({"q": query})
+                self.assertEqual(result["shots"][0]["title"], query)
+        exact_film = self.catalog.search({"q": "street but not rain"})
+        self.assertEqual(exact_film["shots"][0]["film"], "street but not rain")
+        result = self.catalog.search({"q": "street without rain and not backlit"})
+        self.assertEqual(result["query_exclusions"], ["rain", "backlit"])
+        self.assertEqual({shot["title"] for shot in result["shots"]}, {"Street one", "Street four"})
+        for query in ("not backlit", "no rain", "street without heavy rain", "without rain"):
+            with self.subTest(query=query):
+                self.assertNotIn("query_exclusions", self.catalog.search({"q": query}))
+
     def test_wide_lens_search_requires_lens_specific_evidence(self):
         fixtures = [
             dict(title="Recorded", lens="Wide"),
