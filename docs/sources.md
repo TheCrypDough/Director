@@ -12,6 +12,8 @@ Recognized sizes range from extreme wide shot to extreme close-up. Other support
 
 Use **Shot classifications** in the full metadata editor for additional descriptions such as establishing shot or over the shoulder. The classification facet is independent of the existing framing filter. A frame can be **Extreme wide shot** and **Establishing shot** at the same time.
 
+Record **Media type** and **Source timecode** in the same editor when the source supplies them. Media types include Movie, TV, Commercial and Music video. Frames without a recorded type appear as **Unclassified**. Source timecode accepts `HH:MM:SS` or non-drop-frame `HH:MM:SS:FF` with a nominal frame rate. The source position stays with editable project transfers. Clip trim fields still measure seconds from the start of the local clip.
+
 Save subsequent exports in `shotdeck-inbox` in your Director data folder. The normal scheduler checks the inbox on its 15-second cycle, alongside manual refresh and the native `--sync` command. With scheduled refresh disabled, use a manual refresh. Each pass checks up to two ZIPs. Incomplete copies stay in place and are retried. A completed replacement becomes eligible on the next pass. Director keeps the ZIPs, stores each unique frame once and retains framing edits and canvas pins. **New on ShotDeck** opens the publisher’s [Tuesday Drops](https://community.shotdeck.com/tuesday-drops/) for contemporary titles.
 
 For a selected JPEG whose exact ShotDeck link you already have, the authenticated local `POST /api/shots` accepts the original `image_base64`, `provenance_kind` set to `shotdeck_reference`, the JPEG's `original_sha256`, and a `source_url` of the form `https://shotdeck.com/shots?shotId=AbCd1234`. Director checks the checksum and records `shotdeck_id` from the URL. An explicitly supplied `shotdeck_id` must match the link. This attaches the link you provide without contacting ShotDeck. Importing the same bytes enriches the existing record while retaining its ID and local annotations. Use this route only for authorized images you can match to their ShotDeck page.
@@ -36,7 +38,9 @@ For a batch of finished original images, place each `path`, `title`, `film`, and
 
 Use **Find by image** in the library with a JPEG, PNG, or WebP up to 16 MiB. From a shot, use **Find visually similar stills** to compare it with the selected reference collection. Director uses local FFmpeg to compare color distributions and the placement of light and dark areas. The first search can take longer while Director indexes the collection. The query image stays in memory on your computer. Director caches descriptors for library files in the workspace.
 
-**Discover** shows recently added frames in the active collection and craft studies built from matching metadata. **Titles** uses available title, year, director, cinematographer, and genre annotations. Select **Details** to see those fields and open that title's shots. Imported metadata determines the available detail.
+Choose **Calculate still palette** in the inspector to sample the saved image with local FFmpeg. The palette shows representative hex colors alongside any catalog color annotations. The image stays in the workspace.
+
+**Discover** shows recently added frames in the active collection and craft studies built from matching metadata. **Titles** uses available title, media type, year, director, cinematographer, and genre annotations. Select **Details** to see those fields and open that title's shots. A media-type selection scopes the frames, cover, and credits to the matching entries.
 
 ## Fresh installations and upgrades
 

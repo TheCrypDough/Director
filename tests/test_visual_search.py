@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from director.server import LocalServer
 from director.studio import ffmpeg_path
-from director.visual_search import descriptor
+from director.visual_search import _decode_still, descriptor
 from media_fixtures import PATTERN_JPEG
 
 
@@ -24,7 +24,8 @@ def split_png(left, right, vertical=True):
         rows.append(0)
         for x in range(32):
             rows.extend(left if (x if vertical else y) < 16 else right)
-    header = struct.pack(">IIBBBBB", 32, 32, 8, 2, 0, 0, 0)
+    color_type = 6 if len(left) == 4 else 2
+    header = struct.pack(">IIBBBBB", 32, 32, 8, color_type, 0, 0, 0)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
@@ -38,11 +39,11 @@ class VisualSearchHTTP(unittest.TestCase):
         thread.start()
         self.addCleanup(self.server.shutdown)
 
-    def post(self, payload, token=True):
+    def post(self, payload, token=True, path="/api/visual-search"):
         headers = {"Content-Type": "application/json"}
         if token:
             headers["X-Director-Token"] = self.server.token
-        request = urllib.request.Request(self.server.origin + "/api/visual-search",
+        request = urllib.request.Request(self.server.origin + path,
                                          data=json.dumps(payload).encode(), headers=headers)
         with urllib.request.urlopen(request, timeout=20) as response:
             return json.load(response)
@@ -50,9 +51,9 @@ class VisualSearchHTTP(unittest.TestCase):
     def add(self, data, **metadata):
         return self.server.catalog.import_shot(dict(metadata, image_base64=base64.b64encode(data).decode()))
 
-    def assert_status(self, status, payload, token=True):
+    def assert_status(self, status, payload, token=True, path="/api/visual-search"):
         with self.assertRaises(urllib.error.HTTPError) as failure:
-            self.post(payload, token)
+            self.post(payload, token, path)
         with failure.exception as response:
             self.assertEqual(status, response.code)
             self.assertTrue(json.load(response)["error"])
@@ -69,6 +70,45 @@ class VisualSearchHTTP(unittest.TestCase):
             self.assert_status(400, {"image_base64": base64.b64encode(b"unsupported").decode()})
         with patch("director.visual_search.ffmpeg_path", return_value=None):
             self.assert_status(503, {"image_base64": "AAAA"})
+
+    def test_palette_uses_only_local_shots_and_handles_unavailable_files(self):
+        path = "/api/shot-palette"
+        shot = self.add(PATTERN_JPEG)
+        payload = {"shot_id": shot["id"]}
+        self.assert_status(403, payload, token=False, path=path)
+        self.assert_status(400, {"shot_id": "../../test.png"}, path=path)
+        self.assert_status(400, {"image_base64": "AAAA"}, path=path)
+        self.assert_status(400, dict(payload, image_base64="AAAA"), path=path)
+        self.assert_status(404, {"shot_id": "shot-" + "0" * 20}, path=path)
+        with patch("director.visual_search.ffmpeg_path", return_value=None):
+            self.assert_status(503, payload, path=path)
+        self.server.catalog.media_path(shot["id"]).unlink()
+        self.assert_status(404, payload, path=path)
+        self.assertEqual(shot, self.server.catalog.get(shot["id"]))
+
+    @unittest.skipUnless(ffmpeg_path(), "Local FFmpeg is required for decoded palette colors")
+    def test_palette_reads_pixels_ignores_transparency_and_invalidates_cache(self):
+        path = "/api/shot-palette"
+        dark, light = (21, 40, 82), (231, 199, 111)
+        shot = self.add(split_png(dark, light), colors=["green"])
+        transparent = self.add(split_png((255, 0, 0, 0), (20, 90, 200, 255)))
+        invisible = self.add(split_png((255, 0, 0, 0), (20, 90, 200, 0)))
+        corrupt = self.add(b"\x89PNG\r\n\x1a\ninvalid")
+        payload = {"shot_id": shot["id"]}
+        with patch("director.visual_search._decode_still", wraps=_decode_still) as decode:
+            result = self.post(payload, path=path)
+            self.assertEqual("local_still", result["origin"])
+            self.assertCountEqual(["#152852", "#E7C76F"], result["colors"])
+            self.assertEqual(result, self.post(payload, path=path))
+            self.assertEqual(1, decode.call_count)
+        self.assertEqual(["#145AC8"], self.post({"shot_id": transparent["id"]}, path=path)["colors"])
+        self.assertEqual([], self.post({"shot_id": invisible["id"]}, path=path)["colors"])
+        self.assert_status(400, {"shot_id": corrupt["id"]}, path=path)
+        self.assertEqual(["green"], self.server.catalog.get(shot["id"])["colors"])
+        with self.server.catalog._db() as db:
+            self.assertEqual(0, db.execute("SELECT count(*) FROM visual_signatures").fetchone()[0])
+        self.server.catalog.media_path(shot["id"]).write_bytes(split_png(light, light))
+        self.assertEqual(["#E7C76F"], self.post(payload, path=path)["colors"])
 
     @unittest.skipUnless(ffmpeg_path(), "Local FFmpeg is required for WebP decoding")
     def test_webp_and_equal_score_order(self):

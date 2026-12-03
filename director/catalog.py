@@ -27,7 +27,7 @@ from .shotdeck import INBOX_NAME, RIGHTS_FIELDS, SOURCE_HOME, check_jpeg, exact_
 SEED_DIR = Path(__file__).parent / "seeds"
 MAX_IMAGE = 16 * 1024 * 1024
 USER_AGENT = "Director/0.1 (+https://github.com/TheCrypDough/Director)"
-FIELDS = ("film", "year", "director", "cinematographer", "shot_size", "composition",
+FIELDS = ("film", "media_type", "year", "director", "cinematographer", "shot_size", "composition",
           "lighting", "time_of_day", "interior_exterior", "location", "aspect_ratio", "genre", "camera_angle", "lens", "camera", "movement")
 LIST_FIELDS = ("tags", "colors", "shot_type")
 FACET_FIELDS = {**{name: name for name in FIELDS + ("source_name", "shot_type")}, "tag": "tags", "color": "colors"}
@@ -37,6 +37,9 @@ ORIGINALS_METADATA = "AI-generated with OpenAI ImageGen; cinematic metadata anno
 COLLECTION_PROVENANCE = {"shotdeck": "shotdeck_reference", "director_originals": DIRECTOR_ORIGINAL}
 LEGACY_COMMONS = {"commons-screenshots": "Film screenshots", "commons-stills": "Film stills"}
 LEGACY_EDITORIAL = "Original film screen credits or source catalog for credits. Framing, lighting, color and location are Director visual annotations."
+SOURCE_TIMECODE_FIELDS = ("source_timecode", "source_timecode_fps")
+MEDIA_TYPES = {label.casefold(): label for label in ("Movie", "TV", "Commercial", "Music video")}
+UNCLASSIFIED_MEDIA = "Unclassified"
 
 
 def now():
@@ -45,6 +48,35 @@ def now():
 
 def clean(value, limit=4000):
     return html.unescape(re.sub(r"<[^>]*>", "", str(value or "")))[:limit].strip()
+
+
+def source_timecode_metadata(payload, existing=None):
+    """Store a displayed source position independent of any imported clip timeline."""
+    existing = {} if existing is None else existing
+    timecode = payload.get("source_timecode", existing.get("source_timecode"))
+    timecode = "" if timecode is None else timecode
+    if not isinstance(timecode, str):
+        raise ValueError("Source timecode must be text.")
+    timecode = timecode.strip()
+    match = re.fullmatch(r"[0-9]{2}:[0-5][0-9]:[0-5][0-9](?::([0-9]{2}))?", timecode)
+    if timecode and match is None:
+        raise ValueError("Use HH:MM:SS or non-drop-frame HH:MM:SS:FF for source timecode.")
+
+    frame = match[1] if match else None
+    rate = payload.get("source_timecode_fps", existing.get("source_timecode_fps") if frame is not None else None)
+    if isinstance(rate, str):
+        rate = rate.strip()
+        if re.fullmatch(r"[0-9]{1,3}", rate):
+            rate = int(rate)
+    if frame is None:
+        if rate not in (None, ""):
+            raise ValueError("A nominal frame rate requires an HH:MM:SS:FF source timecode.")
+        return {"source_timecode": timecode} if timecode else {}
+    if type(rate) is not int or not 1 <= rate <= 100:
+        raise ValueError("Enter a whole-number nominal frame rate from 1 to 100 for source timecode with frames.")
+    if int(frame) >= rate:
+        raise ValueError("The source timecode frame number must be smaller than its nominal frame rate.")
+    return {"source_timecode": timecode, "source_timecode_fps": rate}
 
 
 def list_metadata(key, values):
@@ -56,13 +88,33 @@ def list_metadata(key, values):
     return list(dict.fromkeys(value for value in cleaned if value))[:40]
 
 
+def media_type_metadata(value, *, strict=False):
+    if value is None:
+        return ""
+    key = value.strip().casefold() if isinstance(value, str) else None
+    if key in MEDIA_TYPES or key == "":
+        return MEDIA_TYPES.get(key, "")
+    if strict:
+        raise ValueError("Media type must be Movie, TV, Commercial, Music video, or blank.")
+    return ""
+
+
 def visible_shot(shot):
     shot.setdefault("shot_type", [])
+    shot["media_type"] = media_type_metadata(shot.get("media_type"))
     if shot.get("provenance_kind") == "shotdeck_reference":
         shot["subject_title"] = shot["title"]
         if shot["shot_size"]:
             shot["title"] = shot["shot_size"] + " · " + shot["title"]
     return shot
+
+
+def facet_values(shot, field):
+    if field in LIST_FIELDS:
+        return shot.get(field, [])
+    if field == "media_type":
+        return [shot["media_type"] or UNCLASSIFIED_MEDIA]
+    return [shot.get(field)]
 
 
 def image_extension(data):
@@ -329,6 +381,8 @@ class Catalog:
             if detected:
                 payload["shot_size"] = detected
                 payload["metadata_origin"] = "Shot type from an explicit filename or embedded JPEG metadata label in the imported deck."
+        media_type = media_type_metadata(payload.get("media_type"), strict=source is None)
+        timecode = source_timecode_metadata(payload) if user_import else {}
         origin = None if shotdeck else (str(payload.get("origin") or payload.get("image_url") or "")[:2000] or None)
         with self._lock, self._media_transaction(transaction, rollback) as (db, rollback):
             # Serialize lookup + insert across Catalog instances/processes too.
@@ -353,6 +407,14 @@ class Catalog:
                     retired = db.execute("DELETE FROM retired_catalog_shots WHERE id=?", (shot["id"],)).rowcount
                     if retired:
                         shot["owner_retained"] = True
+                    restored_metadata = {}
+                    if user_import and not shot.get("metadata_edited_at"):
+                        if media_type and not shot.get("media_type"):
+                            restored_metadata["media_type"] = media_type
+                        if not shot.get("source_timecode"):
+                            restored_metadata.update(timecode)
+                        shot.update(restored_metadata)
+                    if retired or restored_metadata:
                         db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
                 if shotdeck and shot.get("provenance_kind") != "shotdeck_reference":
                     # Keep existing board pins, descriptive edits and the earlier credit record.
@@ -365,6 +427,8 @@ class Catalog:
                     for key in ("film", "year", "shot_size"):
                         if not shot.get(key) and not shot.get("metadata_edited_at"):
                             shot[key] = clean(payload.get(key), 300)
+                    if media_type and not shot.get("media_type") and not shot.get("metadata_edited_at"):
+                        shot["media_type"] = media_type
                     if not shot.get("shot_type") and not shot.get("metadata_edited_at"):
                         shot["shot_type"] = list_metadata("shot_type", payload.get("shot_type", []))
                     if not shot.get("title") or shot["title"] == "Untitled still":
@@ -388,6 +452,7 @@ class Catalog:
                 return visible_shot(shot), False
             sid = "shot-" + digest[:20]
             shot = {key: clean(payload.get(key), 300) for key in FIELDS}
+            shot["media_type"] = media_type
             for key in LIST_FIELDS:
                 shot[key] = list_metadata(key, payload.get(key, []))
             shot.update(id=sid, title=clean(payload.get("title"), 300) or "Untitled still",
@@ -407,6 +472,7 @@ class Catalog:
             if shotdeck:
                 shot.update(provenance_kind="shotdeck_reference", original_sha256=digest,
                             original_filename=payload["original_filename"], **shotdeck_source)
+            shot.update(timecode)
             shot["original_provenance"] = {key: shot[key] for key in RIGHTS_FIELDS}
             media = sid + extension
             store_media(self.media_dir / media, data, rollback)
@@ -458,6 +524,7 @@ class Catalog:
             raise ValueError("Shot metadata must be an object.")
         rights_fields = RIGHTS_FIELDS
         with self._lock, self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT payload,origin FROM shots WHERE id=?", (sid,)).fetchone()
             if row is None:
                 raise KeyError("Shot not found.")
@@ -479,10 +546,16 @@ class Catalog:
                 payload = dict(payload, title=subject)
             for key in FIELDS + ("title", "description") + (() if sourced else rights_fields):
                 if key in payload:
-                    shot[key] = clean(payload[key], 4000 if key == "description" else 2000 if key in rights_fields else 300)
+                    shot[key] = (media_type_metadata(payload[key], strict=True) if key == "media_type" else
+                                 clean(payload[key], 4000 if key == "description" else 2000 if key in rights_fields else 300))
             for key in LIST_FIELDS:
                 if key in payload:
                     shot[key] = list_metadata(key, payload[key])
+            if any(key in payload for key in SOURCE_TIMECODE_FIELDS):
+                timecode = source_timecode_metadata(payload, shot)
+                for key in SOURCE_TIMECODE_FIELDS:
+                    shot.pop(key, None)
+                shot.update(timecode)
             if not shot.get("title"):
                 shot["title"] = "Untitled still"
             shot.setdefault("original_provenance", {key: shot.get(key, "") for key in rights_fields})
@@ -511,22 +584,31 @@ class Catalog:
     def titles(self, collection=None):
         where, args = self._collection_filter(collection)
         groups = {}
+
+        def summary(shot, order):
+            return {"cover": shot.get("thumbnail_url", ""), "count": 0, "recent_order": order,
+                    "year": "", "directors": [], "cinematographers": [], "genres": []}
+
+        def accumulate(entry, shot):
+            entry["count"] += 1
+            entry["year"] = entry["year"] or shot.get("year", "")
+            for source, target in (("director", "directors"), ("cinematographer", "cinematographers"), ("genre", "genres")):
+                value = shot.get(source)
+                if value and value not in entry[target] and len(entry[target]) < 12:
+                    entry[target].append(value)
+
         with self._db() as db:
-            for (raw,) in db.execute("SELECT payload FROM active_catalog_shots" + where + " ORDER BY library_order DESC", args):
+            query = "SELECT payload, library_order FROM active_catalog_shots" + where + " ORDER BY library_order DESC"
+            for raw, order in db.execute(query, args):
                 shot = json.loads(raw)
                 title = shot.get("film")
                 if not title:
                     continue
-                entry = groups.setdefault(title.casefold(), {
-                    "title": title, "cover": shot.get("thumbnail_url", ""), "count": 0,
-                    "year": "", "directors": [], "cinematographers": [], "genres": [],
-                })
-                entry["count"] += 1
-                entry["year"] = entry["year"] or shot.get("year", "")
-                for source, target in (("director", "directors"), ("cinematographer", "cinematographers"), ("genre", "genres")):
-                    value = shot.get(source)
-                    if value and value not in entry[target] and len(entry[target]) < 12:
-                        entry[target].append(value)
+                media_type = media_type_metadata(shot.get("media_type")) or UNCLASSIFIED_MEDIA
+                entry = groups.setdefault(title.casefold(), dict(summary(shot, order), title=title, by_media_type={}))
+                variant = entry["by_media_type"].setdefault(media_type, summary(shot, order))
+                accumulate(entry, shot)
+                accumulate(variant, shot)
         return {"titles": list(groups.values())}
 
     def search(self, params: dict):
@@ -549,8 +631,7 @@ class Catalog:
             if selected_ids is not None and shot["id"] not in selected_ids:
                 return False
             for field, chosen in chosen_facets.items():
-                values = shot.get(field, []) if field in LIST_FIELDS else [shot.get(field, "")]
-                if chosen.isdisjoint(str(value).casefold() for value in values):
+                if chosen.isdisjoint(str(value).casefold() for value in facet_values(shot, field) if value):
                     return False
             return True
         # Only visible cinematic metadata participates in text retrieval.
@@ -566,7 +647,7 @@ class Catalog:
         for field in FIELDS + LIST_FIELDS + ("source_name",):
             values = {}
             for shot in all_shots:
-                for value in shot.get(field, []) if field in LIST_FIELDS else [shot.get(field)]:
+                for value in facet_values(shot, field):
                     if value:
                         values[str(value)] = values.get(str(value), 0) + 1
             facets[field] = [{"value": v, "count": values[v]} for v in sorted(values, key=str.casefold)]

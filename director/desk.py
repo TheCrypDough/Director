@@ -11,7 +11,7 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
-from .catalog import FIELDS, LIST_FIELDS
+from .catalog import FIELDS, LIST_FIELDS, SOURCE_TIMECODE_FIELDS
 
 
 class Desk:
@@ -100,8 +100,9 @@ class Desk:
             image = cover.read_bytes()
             identity = hashlib.sha256(raw).hexdigest().encode("ascii")
             poster = image[:2] + bytes([255, 254, 0, len(identity) + 2]) + identity + image[2:]
-            retained = FIELDS + LIST_FIELDS + ("title", "attribution", "license", "description",
-                                              "source_name", "source_url", "license_url")
+            retained = FIELDS + LIST_FIELDS + SOURCE_TIMECODE_FIELDS + (
+                "title", "attribution", "license", "description", "source_name", "source_url", "license_url",
+            )
             shot = self.catalog.import_shot({
                 **{k: payload[k] for k in retained if k in payload},
                 "image_base64": base64.b64encode(poster).decode(),

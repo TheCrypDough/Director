@@ -177,6 +177,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(server.catalog.search(params))
         if path == "/api/visual-search" and method == "POST":
             return self.reply(server.visual_search.search(params))
+        if path == "/api/shot-palette" and method == "POST":
+            return self.reply(server.visual_search.palette(params))
         if path == "/api/shotdeck/status" and method == "GET":
             return self.reply({"total": server.catalog.shotdeck_count()})
         if path == "/api/shotdeck/feed" and method == "GET":
