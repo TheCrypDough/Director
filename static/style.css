@@ -1266,6 +1266,18 @@ dialog.wide {
 .production-field input[type="checkbox"] {
   align-self: flex-start;
 }
+.production-field.production-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  min-height: 28px;
+  color: var(--ink);
+}
+.production-check input[type="checkbox"] {
+  align-self: auto;
+  margin: 0;
+}
 .production-plan,
 .production-setup pre {
   white-space: pre-wrap;

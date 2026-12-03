@@ -53,7 +53,11 @@ export function mountProduction(container, board, api) {
         video.controls = true;
         video.src = job.result.url;
         video.className = 'production-video';
-        output.append(video, node('p', `${job.result.duration.toFixed(1)} seconds · ${job.result.width} × ${job.result.height} · silent motion storyboard`, 'muted'));
+        const audio = {
+          'source-clips': 'Clip audio included',
+          'silence-track': 'No source audio available',
+        }[job.result.audio] ?? 'Silent export';
+        output.append(video, node('p', `${job.result.duration.toFixed(1)} seconds · ${job.result.width} × ${job.result.height} · ${audio}`, 'muted'));
       }
       if (job.result.url) {
         const link = node('a', job.result.text ? 'Download plan' : 'Download MP4', 'production-download');
@@ -72,18 +76,23 @@ export function mountProduction(container, board, api) {
 
   container.append(node('h2', 'Make the cut'), node('p', 'Turn your ordered frames into a moving storyboard, or take the brief into your connected AI studio.', 'muted'));
   const local = node('section', undefined, 'production-section');
-  local.append(node('h3', 'Local motion picture'), node('p', 'Edit imported motion clips alongside slow camera pushes across still images, using your shot timings. Exports a real, silent H.264 MP4 on this computer.', 'muted'));
+  local.append(node('h3', 'Local motion picture'), node('p', 'Edit imported motion clips and stills into an MP4 using your shot order and timings. Stills get a slow camera push.', 'muted'));
   const resolution = node('select');
   for (const [value, label] of [['1280x720', 'Landscape · 1280 × 720'], ['720x1280', 'Portrait · 720 × 1280'], ['1080x1080', 'Square · 1080 × 1080']]) {
     const option = node('option', label); option.value = value; resolution.append(option);
   }
+  const clipAudio = node('input');
+  clipAudio.type = 'checkbox';
+  const audioLabel = node('label', undefined, 'production-field production-check');
+  audioLabel.append(clipAudio, node('span', 'Include audio from clips'));
   const render = button('Render local MP4', () => run(render, async () => {
-    await save();
     const [width, height] = resolution.value.split('x').map(Number);
-    const {job} = await api(`/api/studio/boards/${board.id}/render`, {width, height, fps: 24});
+    const include_clip_audio = clipAudio.checked;
+    await save();
+    const {job} = await api(`/api/studio/boards/${board.id}/render`, {width, height, fps: 24, include_clip_audio});
     await showJob(job.id);
   }), 'primary');
-  local.append(field('Format', resolution), render);
+  local.append(field('Format', resolution), audioLabel, render);
 
   const subscription = node('section', undefined, 'production-section');
   subscription.append(node('h3', 'Bring your subscription'), node('p', 'Use your own signed-in Codex or Claude. The local planner sends this board to your selected host and returns a text plan; your account’s usage terms apply.', 'muted'));

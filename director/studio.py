@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 import uuid
 import zipfile
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 from .catalog import MAX_IMAGE, image_extension
 
@@ -33,6 +33,9 @@ MAX_BOARDS = 100
 MAX_FOLDERS = 200
 MAX_FRAMES = 200
 INACTIVE_PROJECT_STATES = ("archived", "trashed")
+AUDIO_RATE = 48000
+AUDIO_CHANNELS = 2
+AUDIO_FRAME_BYTES = AUDIO_CHANNELS * 2
 
 
 def now():
@@ -756,6 +759,9 @@ class Studio:
         width = int(bounded_number(options.get("width", 1280), 160, 1920, "width"))
         height = int(bounded_number(options.get("height", 720), 90, 1920, "height"))
         fps = int(bounded_number(options.get("fps", 24), 12, 30, "fps"))
+        include_clip_audio = options.get("include_clip_audio", False)
+        if type(include_clip_audio) is not bool:
+            raise StudioError("Include clip audio must be a boolean.")
         width -= width % 2
         height -= height % 2
         frames = [frame for frame in board["frames"] if frame.get("type") != "note"]
@@ -770,44 +776,133 @@ class Studio:
             if not source or not Path(source).is_file():
                 raise StudioError("Each film frame needs a staged catalog image. Missing image for " + str(frame.get("title") or frame["id"]))
             sources.append((frame, Path(source).resolve(), bool(clip)))
-        return {"binary": binary, "width": width, "height": height, "fps": fps, "sources": sources}
+        return {"binary": binary, "width": width, "height": height, "fps": fps, "sources": sources,
+                "include_clip_audio": include_clip_audio}
+
+    @staticmethod
+    def _render_span(command, source, is_clip, count, path, options):
+        width, height, fps = options["width"], options["height"], options["fps"]
+        audio_enabled = options["include_clip_audio"]
+        finite_clip = is_clip and audio_enabled
+        args = list(command)
+        if finite_clip:
+            args.extend(["-progress", "pipe:1", "-nostats"])
+        elif is_clip:
+            args.extend(["-stream_loop", "-1"])
+        if is_clip:
+            framing = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}"
+            # Apply fps directly to the source timestamps. FFmpeg 7.1 can
+            # lose the final frame's duration if scaling precedes this filter.
+            timeline = f"fps={fps}:start_time=0:eof_action=pass,{framing}" if finite_clip else f"{framing},fps={fps}"
+            filtering = f"{timeline},format=yuv420p"
+        else:
+            # A slow centered push creates motion with a fixed frame count.
+            filtering = (f"scale={width*2}:{height*2}:force_original_aspect_ratio=increase,crop={width*2}:{height*2},"
+                         f"zoompan=z='min(1+on*0.0005,1.08)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={count}:"
+                         f"s={width}x{height}:fps={fps},format=yuv420p")
+        args.extend(["-i", str(source), "-vf", filtering, "-frames:v", str(count), "-an", "-c:v", "libx264",
+                     "-preset", "veryfast", "-threads", "2", "-map_metadata", "-1"])
+        if audio_enabled:
+            # Exact packet counts on a loop and monotonic video DTS at every cut.
+            args.extend(["-bf", "0"])
+        result = subprocess.run([*args, str(path)], capture_output=True, text=True, timeout=180)
+        if result.returncode:
+            raise StudioError("FFmpeg could not decode a staged image or encode H.264: " + result.stderr[-1500:])
+        if not finite_clip:
+            return path, count
+        frames = [int(line.partition("=")[2]) for line in result.stdout.splitlines() if line.startswith("frame=")]
+        if not frames or not 1 <= frames[-1] <= count:
+            raise StudioError("FFmpeg did not return the expected clip frame count.")
+        cycle = frames[-1]
+        if cycle == count:
+            return path, cycle
+        # Repeat the video-only cycle. A shorter audio track must not shorten the visual loop.
+        looped = path.with_name(path.stem + "-loop.mp4")
+        result = subprocess.run([*command, "-stream_loop", "-1", "-i", str(path), "-map", "0:v:0",
+                                 "-frames:v", str(count), "-c:v", "copy", str(looped)],
+                                capture_output=True, text=True, timeout=180)
+        if result.returncode:
+            raise StudioError("FFmpeg could not loop a staged video clip: " + result.stderr[-1500:])
+        return looped, cycle
+
+    @staticmethod
+    def _clip_pcm(command, path, duration, sample_count):
+        # Trim on the source clock before resampling can fill a delayed onset
+        # with samples. Audio that starts after the cut contributes no samples.
+        filtering = (f"atrim=end={duration:.9f},aresample={AUDIO_RATE}:async=1:min_hard_comp=0:first_pts=0,"
+                     f"atrim=end_sample={sample_count}")
+        result = subprocess.run([*command, "-i", str(path), "-map", "0:a:0", "-vn", "-af", filtering,
+                                 "-ac", str(AUDIO_CHANNELS), "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"],
+                                capture_output=True, timeout=180)
+        if result.returncode:
+            error = result.stderr.decode(errors="replace")
+            if "matches no streams" in error:
+                return b""
+            raise StudioError("FFmpeg could not decode the staged clip audio: " + error[-1500:])
+        return result.stdout
 
     def _render(self, board, options, job):
         with self.render_lock:
             out = self.exports / (job["id"] + ".mp4")
+            fps = options["fps"]
+            include_audio = options["include_clip_audio"]
+            command = [options["binary"], "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                       "-protocol_whitelist", "file,pipe"]
+            clips_with_audio = total_frames = 0
             with tempfile.TemporaryDirectory(prefix="director-render-", dir=self.root) as directory:
                 temporary = Path(directory)
+                soundtrack = temporary / "soundtrack.pcm"
                 clips = []
-                for index, (frame, source, is_clip) in enumerate(options["sources"]):
-                    w, h, fps = options["width"], options["height"], options["fps"]
-                    count = max(1, round(frame["duration"] * fps))
-                    # A slow centered push gives actual temporal motion, with a
-                    # fixed frame count and no external inputs/network fetching.
-                    filtering = (f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={fps},format=yuv420p" if is_clip else f"scale={w*2}:{h*2}:force_original_aspect_ratio=increase,crop={w*2}:{h*2},zoompan=z='min(1+on*0.0005,1.08)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={count}:s={w}x{h}:fps={fps},format=yuv420p")
-                    clip = temporary / f"shot-{index:04}.mp4"
-                    command = [options["binary"], "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-protocol_whitelist", "file,pipe"]
-                    if is_clip:
-                        command.extend(["-stream_loop", "-1"])
-                    command.extend(["-i", str(source), "-vf", filtering, "-frames:v", str(count), "-an", "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-map_metadata", "-1", str(clip)])
-                    result = subprocess.run(command, capture_output=True, text=True, timeout=180)
-                    if result.returncode:
-                        raise StudioError("FFmpeg could not decode a staged image or encode H.264: " + result.stderr[-1500:])
-                    clips.append(clip)
+                with (soundtrack.open("wb") if include_audio else nullcontext()) as pcm:
+                    for index, (frame, source, is_clip) in enumerate(options["sources"]):
+                        count = max(1, round(frame["duration"] * fps))
+                        path = temporary / f"shot-{index:04}.mp4"
+                        clip, cycle = self._render_span(command, source, is_clip, count, path, options)
+                        clips.append((clip, count))
+                        if include_audio:
+                            samples = self._clip_pcm(command, source, cycle / fps,
+                                                     math.ceil(cycle * AUDIO_RATE / fps)) if is_clip else b""
+                            clips_with_audio += bool(samples)
+                            # Round cumulative boundaries to avoid falling behind the video at fractional frame rates.
+                            for offset in range(0, count, cycle):
+                                start = round((total_frames + offset) * AUDIO_RATE / fps)
+                                end = round((total_frames + min(offset + cycle, count)) * AUDIO_RATE / fps)
+                                size = (end - start) * AUDIO_FRAME_BYTES
+                                audio = samples[:size]
+                                pcm.write(audio)
+                                pcm.write(bytes(size - len(audio)))
+                        total_frames += count
                 listing = temporary / "clips.txt"
-                listing.write_text("\n".join(f"file '{clip.name}'" for clip in clips), encoding="utf-8")
-                result = subprocess.run([options["binary"], "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "concat", "-safe", "1", "-i", str(listing), "-c", "copy", "-movflags", "+faststart", str(out)], capture_output=True, text=True, timeout=180)
-                if result.returncode or not out.is_file() or out.stat().st_size < 100:
-                    if out.exists():
-                        out.unlink()
+                listing.write_text("\n".join(f"file '{clip.name}'" + (f"\nduration {count / fps:.9f}" if include_audio else "")
+                                             for clip, count in clips), encoding="utf-8")
+                assembly = [*command, "-f", "concat", "-safe", "1", "-i", str(listing)]
+                if include_audio:
+                    # Encode a continuous AAC track once to prevent encoder priming around each cut.
+                    assembly.extend(["-f", "s16le", "-ar", str(AUDIO_RATE), "-ac", str(AUDIO_CHANNELS), "-i", str(soundtrack),
+                                     "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k"])
+                else:
+                    assembly.extend(["-c", "copy"])
+                staged = temporary / "finished.mp4"
+                result = subprocess.run([*assembly, "-movflags", "+faststart", str(staged)],
+                                        capture_output=True, text=True, timeout=180)
+                if result.returncode or not staged.is_file() or staged.stat().st_size < 100:
                     raise StudioError("FFmpeg assembly failed: " + result.stderr[-1500:])
+                with staged.open("rb") as movie:
+                    digest = hashlib.file_digest(movie, "sha256").hexdigest()
+                os.replace(staged, out)
             credits = []
             for frame, _, is_clip in options["sources"]:
                 shot = self.catalog.get(frame.get("shot_id")) if callable(getattr(self.catalog, "get", None)) else {}
                 shot = shot or {}
                 credits.append({"frame_id": frame["id"], "shot_id": frame.get("shot_id"), "title": frame.get("title") or shot.get("title"), "source_type": "imported video clip" if is_clip else "staged still image", "attribution": shot.get("attribution", ""), "license": shot.get("license", ""), "source_url": shot.get("source_url", "")})
-            manifest = {"board": board, "credits": credits, "width": options["width"], "height": options["height"], "fps": options["fps"], "kind": "local edit of imported clips and animated stills; no AI video generation", "audio": "silent", "rendered_at": now(), "sha256": hashlib.sha256(out.read_bytes()).hexdigest()}
+            audio_status = {"audio": "silent"}
+            if include_audio:
+                audio_status = {"audio": "source-clips" if clips_with_audio else "silence-track",
+                                "clips_with_audio": clips_with_audio}
+            manifest = {"board": board, "credits": credits, "width": options["width"], "height": options["height"], "fps": options["fps"], "kind": "local edit of imported clips and animated stills; no AI video generation", **audio_status, "rendered_at": now(), "sha256": digest}
             (self.exports / (job["id"] + ".json")).write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-            return {"url": "/exports/" + out.name, "manifest_url": "/exports/" + job["id"] + ".json", "duration": sum(round(frame["duration"] * options["fps"]) / options["fps"] for frame, _, _ in options["sources"]), "width": options["width"], "height": options["height"], "frames": len(options["sources"]), "audio": "silent", "credits": credits}
+            duration = total_frames / fps if include_audio else sum(count / fps for _, count in clips)
+            return {"url": "/exports/" + out.name, "manifest_url": "/exports/" + job["id"] + ".json", "duration": duration, "width": options["width"], "height": options["height"], "frames": len(options["sources"]), **audio_status, "credits": credits}
 
     def _host_run(self, board, options, job):
         host = options.get("host", "codex")

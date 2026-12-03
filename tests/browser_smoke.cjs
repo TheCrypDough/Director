@@ -429,10 +429,24 @@ function writeDeck(file, images, stem) {
   await page.locator('a[href="#film"]').click();
   await page.getByRole('heading', {name: 'Make the cut', exact: true}).waitFor();
   // Exercise a real local export. Never click a subscription send or remote MCP action.
-  await page.getByRole('button', {name: 'Render local MP4', exact: true}).click();
+  const localRender = page.getByRole('button', {name: 'Render local MP4', exact: true});
+  const includeClipAudio = page.getByRole('checkbox', {name: 'Include audio from clips', exact: true});
+  assert.equal(await includeClipAudio.isChecked(), false);
+  await localRender.click();
   await page.locator('.production-video').waitFor({timeout: 60000});
+  await page.getByText(/Silent export/).waitFor();
   const filmSource = await page.locator('.production-video').getAttribute('src');
   assert.equal((await page.request.get(origin + filmSource)).status(), 200);
+  await includeClipAudio.check();
+  const [audioRequest] = await Promise.all([
+    page.waitForRequest(request => new URL(request.url()).pathname === `/api/studio/boards/${secondBoard.id}/render`),
+    localRender.click(),
+  ]);
+  assert.equal(audioRequest.postDataJSON().include_clip_audio, true);
+  await page.getByText(/No source audio available/).waitFor({timeout: 60000});
+  const audioFilmSource = await page.locator('.production-video').getAttribute('src');
+  assert.notEqual(audioFilmSource, filmSource);
+  assert.equal((await page.request.get(origin + audioFilmSource)).status(), 200);
   const jobs = await api('/api/studio/production/status?board_id=' + secondBoard.id);
   assert(jobs.jobs.length > 0 && jobs.jobs.every(job => job.board_id === secondBoard.id));
   await page.locator('[data-project="' + originalBoard.id + '"]').click();
@@ -441,7 +455,7 @@ function writeDeck(file, images, stem) {
   await page.getByRole('heading', {name: 'Make the cut', exact: true}).waitFor();
   assert.equal(await page.locator('.production-video').count(), 0, 'Other-project film must not be displayed');
   assert.equal((await api('/api/studio/production/status?board_id=' + originalBoard.id)).jobs.length, 0);
-  check('real local MP4 renders and production display does not leak another project');
+  check('real local MP4 renders with default silence and opt-in audio, and production stays project-scoped');
   await page.locator('a[href="#book"]').click();
   await page.getByRole('heading', {name: 'Field guide', exact: true}).waitFor();
   await page.getByRole('button', {name: 'Production skills', exact: true}).click();
@@ -1327,6 +1341,37 @@ function writeDeck(file, images, stem) {
   await page.getByRole('link', {name:'Open reference still',exact:true}).waitFor();
   assert.equal(await page.getByRole('link', {name:'Unsafe link',exact:true}).count(), 0);
   check('Field guide opens safe linked stills and timed clips, pages large companions, and returns to the original');
+
+  const toneClip = path.join(fixture, 'synthetic-tone.mp4');
+  const renderer = execFileSync(python, ['-c', 'from director.studio import ffmpeg_path; print(ffmpeg_path() or "")'], {
+    cwd: root, encoding: 'utf8', env: {...process.env, PYTHONIOENCODING: 'utf-8'},
+  }).trim();
+  assert(renderer, 'Director must have FFmpeg to run the local production check');
+  execFileSync(renderer, ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=24:duration=1',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=1', '-c:v', 'libx264', '-c:a', 'aac', toneClip]);
+  const soundShot = await api('/api/desk/import-clip', {
+    title: 'Synthetic sound reference', video_base64: fs.readFileSync(toneClip).toString('base64'),
+  });
+  const {board: soundBoard} = await api('/api/studio/boards', {title: 'Audio export check'});
+  soundBoard.frames.push({id: 'audio-frame', shot_id: soundShot.id, duration: 1});
+  await api(`/api/studio/boards/${soundBoard.id}`, {board: soundBoard, expected_revision: soundBoard.revision}, 'PUT');
+  await page.setViewportSize({width: 1440, height: 1000});
+  await page.goto(origin + '/#film');
+  await page.reload();
+  const soundProject = page.locator(`[data-project="${soundBoard.id}"]`);
+  await page.getByRole('heading', {name: 'Make the cut', exact: true}).waitFor();
+  if (!(await soundProject.isVisible())) await page.getByRole('button', {name: 'Projects', exact: true}).click();
+  await soundProject.click();
+  await page.locator(`[data-project="${soundBoard.id}"].chosen`).waitFor();
+  await includeClipAudio.check();
+  await localRender.click();
+  await page.getByText(/Clip audio included/).waitFor({timeout: 60000});
+  const exportedManifest = await page.getByRole('link', {name: 'Render manifest'}).getAttribute('href');
+  const audioManifest = await (await page.request.get(origin + exportedManifest)).json();
+  assert.equal(audioManifest.audio, 'source-clips');
+  assert.equal(audioManifest.clips_with_audio, 1);
+  assert.equal(audioManifest.board.id, soundBoard.id);
+  check('an imported clip with sound renders from Production and records its source audio in the manifest');
 
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');
