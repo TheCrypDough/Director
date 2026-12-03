@@ -11,6 +11,7 @@ import time
 import zipfile
 import zlib
 
+from . import browse_index
 from .framing import PHOTOSHOP_APP13, XMP_APP1, label, resolve_labels
 
 MAX_ARCHIVE = 256 * 1024 * 1024
@@ -51,7 +52,7 @@ def initialize_private_feed(catalog):
 
 def private_feed(catalog, params):
     """Read actual local media newest first. Continuations remain stable as decks arrive."""
-    from .catalog import visible_shot
+    from .catalog import browse_projection, visible_shot
 
     def integer(name, default, maximum):
         value = params.get(name, str(default))
@@ -64,6 +65,8 @@ def private_feed(catalog, params):
     shots = []
     next_page = None
     with catalog._db() as db:
+        browse_index.snapshot(db, browse_projection)
+        revision = browse_index.shotdeck_revision(db)
         rows = db.execute("""SELECT f.sequence,f.added_at,s.id,s.media,s.payload
             FROM shotdeck_feed f CROSS JOIN active_catalog_shots s ON s.id=f.shot
             WHERE f.sequence<? AND json_extract(s.payload,'$.provenance_kind')='shotdeck_reference'
@@ -85,7 +88,7 @@ def private_feed(catalog, params):
                 item.update(shotdeck_id=shot["shotdeck_id"], source_url=shot["source_url"])
             shots.append(item)
             last_sequence = sequence
-    return dict(shots=shots, next=next_page)
+    return dict(shots=shots, next=next_page, revision=revision)
 
 
 def exact_source(payload, digest):

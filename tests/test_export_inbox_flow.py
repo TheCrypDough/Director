@@ -57,6 +57,70 @@ class ExportInboxFlowTests(unittest.TestCase):
         self.assertEqual(refreshed["sources"], [])
         return refreshed
 
+    def test_open_gallery_observes_committed_metadata_at_the_same_count(self):
+        with TemporaryDirectory(prefix="director-export-inbox-") as directory:
+            workspace = Path(directory) / "workspace"
+            gallery = "/api/shots?collection=shotdeck"
+            status = "/api/shotdeck/status"
+            with running_workspace(workspace) as origin:
+                empty = request_json(origin, status)
+                self.assertEqual(empty["total"], 0)
+                archive = workspace / "shotdeck-inbox" / "Synthetic export.zip"
+                archive.write_bytes(deck(("Synthetic image.jpg", JPEG)).getvalue())
+                self.assertEqual(self.refresh_closed_workspace(workspace)["imported"], 1)
+                imported = request_json(origin, status)
+                self.assertGreater(imported["revision"], empty["revision"])
+                before = request_json(origin, gallery)
+                self.assertEqual(before["shotdeck_revision"], imported["revision"])
+                self.assertEqual(before["shots"][0]["shot_size"], "")
+
+                sid = before["shots"][0]["id"]
+                digest = sha256(JPEG).hexdigest()
+                source = "https://shotdeck.com/shots?shotId=AbCd1234"
+                metadata = {digest: {"source_url": source, "shot_size": "Close-up"}}
+                sidecar = archive.with_name(archive.name + ".metadata.json")
+                # The extra digest fails after the matching row has been written.
+                sidecar.write_text(json.dumps({**metadata, "0" * 64: metadata[digest]}), encoding="utf-8")
+                self.refresh_closed_workspace(workspace, status="partial")
+                self.assertEqual(request_json(origin, status), imported)
+                self.assertEqual(request_json(origin, gallery), before)
+
+                sidecar.write_text(json.dumps(metadata), encoding="utf-8")
+                enriched = self.refresh_closed_workspace(workspace)["shotdeck_inbox"]
+                self.assertEqual((enriched["imported"], enriched["enriched"]), (0, 1))
+                current = request_json(origin, status)
+                self.assertEqual(current["total"], imported["total"])
+                self.assertGreater(current["revision"], imported["revision"])
+                for route in (gallery, gallery + "&q=synthetic", gallery + "&sort=title",
+                              gallery + "&shot_size=Close-up", "/api/shots?ids=" + sid):
+                    with self.subTest(route=route):
+                        view = request_json(origin, route)
+                        self.assertEqual(view["shotdeck_revision"], current["revision"])
+                        shot, = view["shots"]
+                        self.assertEqual((shot["id"], shot["shot_size"], shot["source_url"]), (sid, "Close-up", source))
+                self.assertEqual(request_json(origin, "/api/library-size"),
+                                 {"count": 1, "shotdeck_revision": current["revision"]})
+                feed = request_json(origin, "/api/shotdeck/feed")
+                self.assertEqual(feed["revision"], current["revision"])
+                self.assertEqual(feed["shots"][0]["source_url"], source)
+
+                sidecar.write_text(json.dumps(metadata) + "\n", encoding="utf-8")
+                replay = self.refresh_closed_workspace(workspace)["shotdeck_inbox"]
+                self.assertEqual((replay["imported"], replay["enriched"]), (0, 0))
+                self.assertEqual(request_json(origin, status), current)
+
+                request_json(origin, "/api/shot-lifecycle", {"action": "archive", "ids": [sid]}, "POST")
+                hidden = request_json(origin, status)
+                self.assertEqual(hidden["total"], 0)
+                self.assertGreater(hidden["revision"], current["revision"])
+                request_json(origin, "/api/shots/" + sid, {"subject_title": "Updated while archived"}, "PUT")
+                self.assertEqual(request_json(origin, status), hidden)
+                request_json(origin, "/api/shot-lifecycle", {"action": "restore", "ids": [sid]}, "POST")
+                restored = request_json(origin, status)
+                self.assertEqual(restored["total"], 1)
+                self.assertGreater(restored["revision"], hidden["revision"])
+                self.assertEqual(request_json(origin, gallery)["shots"][0]["subject_title"], "Updated while archived")
+
     def test_closed_sync_imports_still_and_retains_handwritten_framing_on_reexport(self):
         with TemporaryDirectory(prefix="director-export-inbox-") as directory:
             workspace = Path(directory) / "workspace"

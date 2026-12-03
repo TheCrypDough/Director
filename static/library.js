@@ -599,6 +599,7 @@ async function mountLibrary(el, ctx) {
   <div class="quick-filters" hidden></div><div class="filter-drawer" hidden></div><div class="query-chips chips"></div><div id="library-body" aria-live="polite"></div>`;
 
   let knownSize = 0;
+  let knownShotDeckRevision;
   let timer,
     arrivalsTimer,
     checkingArrivals = false,
@@ -717,6 +718,7 @@ async function mountLibrary(el, ctx) {
     const scrollTop = background ? window.scrollY : 0;
     facets = r.facets;
     knownSize = r.library_total;
+    knownShotDeckRevision = r.shotdeck_revision;
     const needsDeck = isShotDeck() && !knownSize;
     const needsOriginals = isOriginals() && !knownSize;
     for (const button of scopes) {
@@ -946,10 +948,13 @@ async function mountLibrary(el, ctx) {
     checkingArrivals = true;
     const version = request;
     try {
-      const count = isShotDeck()
-        ? (await api("/api/shotdeck/status")).total
-        : (await api("/api/library-size?" + referenceQuery({}))).count;
-      if (version === request && count !== knownSize && canRefresh())
+      const status = await api(isShotDeck()
+        ? "/api/shotdeck/status"
+        : "/api/library-size?" + referenceQuery({}));
+      const count = status.total ?? status.count;
+      const shotDeckRevision = status.revision ?? status.shotdeck_revision;
+      const metadataChanged = shotDeckRevision !== undefined && shotDeckRevision !== knownShotDeckRevision;
+      if (version === request && (count !== knownSize || metadataChanged) && canRefresh())
         await load({ background: true });
     } catch {
       // Offline catch-up happens on the next poll or the next normal search.

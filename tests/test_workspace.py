@@ -410,9 +410,10 @@ class WorkspaceHTTP(unittest.TestCase):
                               "provenance_kind": "director_original", "film": "The Lantern Room",
                               "shot_size": "Wide shot", "lighting": "Practical light", "colors": ["Amber"]})
         self.assertEqual(self.fetch(count), {"count": 1})
-        self.assertEqual(self.fetch("/api/library-size"), {"count": 2})
+        self.assertEqual(self.fetch("/api/library-size"), {"count": 2, "shotdeck_revision": 0})
         self.assertEqual(self.fetch("/api/shots?collection=shotdeck")["total"], 0)
         found = self.fetch(scope + "&q=lantern&lighting=Practical+light&color=Amber")
+        self.assertNotIn("shotdeck_revision", found)
         self.assertEqual(found["shots"], [original])
         self.assertEqual(found["facets"]["film"], [{"value": "The Lantern Room", "count": 1}])
         self.assertEqual(found["facets"]["source_name"], [{"value": "Director originals", "count": 1}])
