@@ -2,9 +2,11 @@
 import json
 from collections import Counter
 from functools import lru_cache
+from unicodedata import unidata_version
 
 
 SCOPES = {None: 0, "shotdeck_reference": 1, "director_original": 2}
+FOLD_VERSION = "1:" + unidata_version
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS browse_totals (
         scope INTEGER PRIMARY KEY, amount INTEGER NOT NULL)""",
@@ -20,6 +22,8 @@ SCHEMA = (
         PRIMARY KEY(scope, term)) WITHOUT ROWID""",
     """CREATE TABLE IF NOT EXISTS browse_changes (
         id TEXT PRIMARY KEY, library_order INTEGER, payload TEXT) WITHOUT ROWID""",
+    """CREATE TABLE IF NOT EXISTS browse_fold_version (
+        version TEXT PRIMARY KEY) WITHOUT ROWID""",
 )
 
 
@@ -50,10 +54,12 @@ def _install_change_tracking(db):
 
 
 def _term_ids(db):
+    compatible = _current_fold(db)
+
     @lru_cache(maxsize=4096)
     def get(field, value):
         db.execute("INSERT OR IGNORE INTO browse_terms(field, value, folded) VALUES (?, ?, ?)",
-                   (field, value, value.casefold()))
+                   (field, value, value.casefold() if compatible else None))
         return db.execute("SELECT term FROM browse_terms WHERE field=? AND value=?", (field, value)).fetchone()[0]
     return get
 
@@ -71,6 +77,10 @@ def initialize(db, project):
         db.execute("ALTER TABLE browse_terms ADD COLUMN folded TEXT")
     db.execute("CREATE INDEX IF NOT EXISTS browse_terms_folded ON browse_terms(field, folded)")
     db.execute("CREATE INDEX IF NOT EXISTS browse_terms_unfolded ON browse_terms(term) WHERE folded IS NULL")
+    if not _current_fold(db):
+        db.execute("UPDATE browse_terms SET folded=NULL WHERE folded IS NOT NULL")
+        db.execute("DELETE FROM browse_fold_version")
+        db.execute("INSERT INTO browse_fold_version VALUES (?)", (FOLD_VERSION,))
     _fold_older_terms(db)
     if db.execute("SELECT 1 FROM browse_totals WHERE scope=0").fetchone() is None:
         term_id = _term_ids(db)
@@ -146,11 +156,16 @@ def snapshot(db, project):
     """Keep the index and the page on the same SQLite snapshot."""
     db.execute("BEGIN")
     if (db.execute("SELECT 1 FROM browse_changes LIMIT 1").fetchone()
-            or db.execute("SELECT 1 FROM browse_terms WHERE folded IS NULL LIMIT 1").fetchone()):
+            or (_current_fold(db) and db.execute("SELECT 1 FROM browse_terms WHERE folded IS NULL LIMIT 1").fetchone())):
         db.rollback()
         db.execute("BEGIN IMMEDIATE")
         flush(db, project)
-        _fold_older_terms(db)
+        if _current_fold(db):
+            _fold_older_terms(db)
+
+
+def _current_fold(db):
+    return db.execute("SELECT 1 FROM browse_fold_version WHERE version=?", (FOLD_VERSION,)).fetchone() is not None
 
 
 def _fold_older_terms(db):
@@ -181,14 +196,22 @@ def rows(db, provenance):
 
 def _selected_terms(db, scope, chosen_facets):
     """Resolve exact Unicode labels, starting with the smallest indexed member group."""
+    if not chosen_facets:
+        return []
+    folded = "term.folded"
+    if not _current_fold(db):
+        # A process using another Unicode version may still be open after
+        # a catalog migration. Fold its facet labels using its own runtime.
+        db.create_function("director_browse_casefold", 1, str.casefold, deterministic=True)
+        folded = "director_browse_casefold(term.value)"
     selected = {field: [] for field in chosen_facets}
     estimated_members = Counter()
     encoded = json.dumps({field: sorted(values) for field, values in chosen_facets.items()})
-    for field, term, amount in db.execute("""
+    for field, term, amount in db.execute(f"""
         SELECT chosen.key, term.term, facet.amount
         FROM json_each(?) AS chosen
         CROSS JOIN json_each(chosen.value) AS choice
-        CROSS JOIN browse_terms AS term ON term.field=chosen.key AND term.folded=choice.value
+        CROSS JOIN browse_terms AS term ON term.field=chosen.key AND {folded}=choice.value
         CROSS JOIN browse_facets AS facet ON facet.scope=? AND facet.term=term.term""", (encoded, scope)):
         selected[field].append(term)
         estimated_members[field] += amount

@@ -155,6 +155,29 @@ class CatalogTests(unittest.TestCase):
             db.execute("UPDATE browse_terms SET folded=NULL WHERE field='film' AND value=?", ("İstanbul",))
         self.assertEqual(upgrade.search({"film": "I\u0307STANBUL"})["shots"][0]["id"], first["id"])
 
+    def test_facets_preserve_runtime_casefold_across_projection_versions(self):
+        shot = self.catalog._store(dict(title="Initial", film="Straße"), self.image)[0]
+        workspace = Path(self.tmp.name)
+        with patch("director.browse_index.FOLD_VERSION", "different-unicode", create=True):
+            newer = Catalog(workspace)
+            with closing(sqlite3.connect(newer.db_path)) as db, db:
+                db.execute("UPDATE browse_terms SET folded='different-fold' WHERE field='film' AND value='Straße'")
+
+        params = {"film": "STRASSE"}
+        self.assertEqual([shot["id"]], [row["id"] for row in self.catalog.search(params)["shots"]])
+
+        self.catalog.update_shot(shot["id"], {"film": "İstanbul"})
+        with closing(sqlite3.connect(newer.db_path)) as db:
+            folded = db.execute("SELECT folded FROM browse_terms WHERE field='film' AND value='İstanbul'").fetchone()[0]
+        self.assertIsNone(folded)
+        with patch("director.browse_index.FOLD_VERSION", "different-unicode", create=True):
+            self.assertEqual(newer.search({"film": "I\u0307STANBUL"})["total"], 1)
+
+        reopened = Catalog(workspace)
+        with closing(sqlite3.connect(reopened.db_path)) as db:
+            folded = db.execute("SELECT folded FROM browse_terms WHERE field='film' AND value='Straße'").fetchone()[0]
+        self.assertEqual(folded, "strasse")
+
     def test_browse_projection_migrates_and_tracks_edits_and_retirement_across_connections(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
