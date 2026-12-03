@@ -1283,6 +1283,70 @@ function writeDeck(file, images, stem) {
   await page.setViewportSize({width: 1440, height: 1000});
   check('release-specific synopsis and official links persist, show the correct cover, and preserve a mobile stale draft');
 
+  const titleBoardPath = `/api/studio/boards/${restoredOriginals.id}`;
+  async function dropTitleCover(source, target, shot) {
+    assert.equal(await source.getAttribute('src'), shot.image_url);
+    const [saved] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === titleBoardPath &&
+        response.request().method() === 'PUT' && response.ok(), {timeout: 6000}),
+      source.dragTo(target),
+    ]);
+    const {board} = await saved.json();
+    const frame = board.frames.at(-1);
+    assert.equal(frame.shot_id, shot.id);
+    await drawer.locator(`.mini-frame[data-edit="${frame.id}"]`).waitFor();
+  }
+  const titleTile = page.locator('.film-tile').filter({hasText: 'Synthetic lighting study'});
+  const tileCover = titleTile.locator('img');
+  await titleLayout.getByRole('button', {name: 'Grid', exact: true}).click();
+  if (await drawer.isVisible()) await drawer.getByRole('button', {name: 'Close canvas', exact: true}).click();
+  await dropTitleCover(tileCover, canvasToggle, alternateRelease);
+  await titleLayout.getByRole('button', {name: 'List', exact: true}).click();
+  await dropTitleCover(tileCover, drawer.locator('.drawer-drop'), alternateRelease);
+  await drawer.getByRole('button', {name: 'Close canvas', exact: true}).click();
+
+  await releaseButton.click();
+  await dropTitleCover(releaseDialog.locator('img.detail-image'),
+    releaseDialog.getByRole('button', {name: 'Canvas', exact: true}), alternateRelease);
+  await release.selectOption({label: '2025 (Commercial)'});
+  await dropTitleCover(releaseDialog.locator('img.title-release-cover'),
+    releaseDialog.locator('#right-panel .drawer-drop'), personalShots[1]);
+  await releaseDialog.getByRole('heading', {name: 'Synthetic lighting study', exact: true}).waitFor();
+  await releaseDialog.getByRole('button', {name: 'Close', exact: true}).click();
+  await drawer.getByRole('button', {name: 'Close canvas', exact: true}).click();
+
+  const titleCount = (await api(titleBoardPath)).board.frames.length;
+  let finishDelayedCoverDrop;
+  const delayedCoverDrop = new Promise(resolve => { finishDelayedCoverDrop = resolve; });
+  const titleBoardUrl = origin + titleBoardPath;
+  await page.route(titleBoardUrl, async route => {
+    if (route.request().method() === 'PUT') await delayedCoverDrop;
+    await route.continue();
+  });
+  try {
+    await Promise.all([
+      page.waitForRequest(request => request.url() === titleBoardUrl && request.method() === 'PUT'),
+      tileCover.dragTo(canvasToggle),
+    ]);
+    await page.getByRole('link', {name: 'Canvas', exact: true}).click();
+    await page.getByText(`${titleCount} items on canvas`, {exact: true}).waitFor();
+    finishDelayedCoverDrop();
+    await page.getByText(`${titleCount + 1} items on canvas`, {exact: true}).waitFor();
+    await drawer.waitFor();
+  } finally {
+    finishDelayedCoverDrop();
+    await page.unroute(titleBoardUrl);
+  }
+  await page.goBack();
+  await drawer.getByRole('button', {name: 'Close canvas', exact: true}).click();
+  const [coverClickLibrary] = await Promise.all([
+    libraryResponse(null, {film: ['Synthetic lighting study']}),
+    tileCover.click(),
+  ]);
+  assert.equal((await coverClickLibrary.json()).total, 2);
+  check('grid, list and both release dialog covers pin their exact shots by drag and still open the title library by click');
+  check('the full Canvas updates when a pending cover drop finishes after navigation');
+
   const recoveryFirst = personalShots[0];
   const recoverySecond = personalShots[1];
   const {board: recoveryBoard} = await api('/api/studio/boards', {title: 'Shot recovery fixture'});
@@ -1595,9 +1659,6 @@ function writeDeck(file, images, stem) {
   check('an exact ShotDeck still opens its local matching clip and returns to the original JPEG on mobile');
 
   await page.setViewportSize({width: 1440, height: 1000});
-  await page.goto(craftRoute);
-  await cardFor(lockedAmber).locator('.still [data-inspect]').click();
-  const shotView = page.getByRole('dialog', {name: lockedAmber.title, exact: true});
   const activeProject = `/api/studio/boards/${soundBoard.id}`;
   const pinFromShotView = async (source, target, shot) => {
     await source.waitFor();
@@ -1613,6 +1674,35 @@ function writeDeck(file, images, stem) {
     await drawer.locator(`.mini-frame[data-edit="${frame.id}"]`).waitFor();
     return frame;
   };
+
+  const additionalVersionPath = path.join(fixture, 'synthetic-matching-version.mp4');
+  execFileSync(renderer, ['-v', 'error', '-nostdin', '-i', toneClip, '-c', 'copy',
+    '-metadata', 'title=Second exact clip fixture', additionalVersionPath]);
+  const additionalVersion = await api('/api/desk/import-clip', {
+    title: 'Synthetic second matching clip', video_base64: fs.readFileSync(additionalVersionPath).toString('base64'),
+    source_url: 'https://shotdeck.com/shots?shotId=FIXCLIP8',
+  });
+  await cardFor(linkedStill).locator('.still [data-inspect]').click();
+  const matchingCanvas = inspector.getByRole('button', {name: 'Canvas', exact: true});
+  if ((await matchingCanvas.getAttribute('aria-expanded')) === 'true') await matchingCanvas.click();
+  const versionChoice = inspector.getByRole('combobox', {name: 'Choose a clip', exact: true});
+  await versionChoice.selectOption({label: soundShot.title});
+  await showMotion.click();
+  await versionChoice.selectOption({label: additionalVersion.title});
+  assert.equal(await video.getAttribute('src'), (await api('/api/desk/state')).clips[additionalVersion.id]);
+  await pinFromShotView(inspector.getByRole('button', {name: 'Pin clip to canvas', exact: true}), matchingCanvas, additionalVersion);
+  await inspector.getByRole('heading', {name: linkedStill.title, exact: true}).waitFor();
+  await versionChoice.selectOption({label: soundShot.title});
+  await inspector.getByRole('button', {name: 'Open clip details', exact: true}).click();
+  await inspector.getByRole('heading', {name: 'Export clip', exact: true}).waitFor();
+  await pinFromShotView(inspector.getByRole('button', {name: 'Pin to canvas', exact: true}),
+    inspector.locator('#right-panel .drawer-drop'), soundShot);
+  await page.locator('#close-dialog').click();
+  check('the matching clip picker and the clip inspector drag their own MP4s into Canvas while video playback stays available');
+
+  await page.goto(craftRoute);
+  await cardFor(lockedAmber).locator('.still [data-inspect]').click();
+  const shotView = page.getByRole('dialog', {name: lockedAmber.title, exact: true});
   const shotCanvas = shotView.getByRole('button', {name: 'Canvas', exact: true});
   if ((await shotCanvas.getAttribute('aria-expanded')) === 'true') await shotCanvas.click();
   await shotView.getByRole('button', {name: 'More from this title', exact: true}).click();

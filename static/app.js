@@ -138,8 +138,10 @@ function rememberBoard(board) {
   if (isActive) state.board = board;
 }
 async function finishPin(board, count) {
+  const activeRevision = state.board?.revision;
   rememberBoard(board);
-  await sidebars();
+  if (state.board?.revision !== activeRevision && state.page === "canvas") await route();
+  else await sidebars();
   toast(`${count === 1 ? "Shot" : `${count} shots`} pinned to ${board.title}`);
 }
 async function pin(ids, position, destination = state.board?.id) {

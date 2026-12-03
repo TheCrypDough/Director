@@ -1,6 +1,6 @@
 # Director skill evaluation
 
-Verified 2026-12-01 against [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator), upstream revision `ad4a12f0e17fe42e8f6839e41b6799ab8990bcf3`, package version **1.3.0**. The real upstream implementation was installed in an isolated task environment on Python 3.12.11; it is not a Director runtime dependency.
+The bundled skills were evaluated on 2026-12-01. The current private skills were re-evaluated on 2026-12-03 after new field-guide references were added. Both runs used [NVIDIA SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) **1.3.0** at upstream revision `ad4a12f0e17fe42e8f6839e41b6799ab8990bcf3` in an isolated Python 3.12.11 environment. Director runs without the evaluator installed.
 
 ## Actual results
 
@@ -10,6 +10,8 @@ Verified 2026-12-01 against [NVIDIA SkillEvaluator](https://github.com/NVIDIA/Sk
 | Private source-linked resources | 37 | 37 passed, exit 0 | 100 / A | 0 / 0 / 0 |
 
 The public coordinator has one advisory low finding about prose instructions rather than a numbered list. Its instructions remain readable and intentional. No finding was suppressed or waived.
+
+All 444 validator results for the 37 private skills passed in the December 3 run. All 37 evaluator source digests matched the current private files. The 111 nonblocking messages cover optional author contact and Python fixture metadata, PolyForm Noncommercial entries outside the default license allowlist, and private topic guides without an explicit license declaration.
 
 Selected checks were schema, quality, version, PII, license, Unicode, script lint, security, code integrity and Codex harness compatibility. Security used NVIDIA SkillSpector **2.13.7**; code integrity used Gitleaks **8.30.0** and Bandit **1.9.4**. The official Gitleaks Windows archive checksum was verified against its release checksums (`54fe94f644b832dd08e8c3a5915efb3bfa862386d59fb27ca0792cb687a83573`). Optional Semgrep was not installed. A dependency audit was not selected for the instruction-only skill folders. The Codex profile, verified upstream for CLI 0.166.0 on 2026-11-01, reports every skill loads with no harness findings; this is compatibility analysis, not proof of activation in every future runtime.
 
@@ -27,7 +29,7 @@ python scripts/evaluate_skills.py --evaluator 'C:/path/to/skillevaluator.exe' --
 python scripts/audit_skill_corpus.py
 ```
 
-The runner executes the actual CLI with explicit `--tiers 1 --no-llm`; it does not install dependencies, configure credentials, make model calls or add CI publication. Default output stays under ignored `userdata/knowledge/evaluation/`. Each run records command, version, revision and exit status. Raw per-skill reports and the catalog summaries are retained locally. The original task evidence lives in `tier1-public/` and `tier1-private-current/`; earlier quality baselines are retained to explain the changes.
+The runner executes the upstream CLI with `--tiers 1 --no-llm`. Install the evaluator and scanners separately. Default output stays under ignored `userdata/knowledge/evaluation/`. Each run records its command, version, revision and exit status. Raw per-skill reports and catalog summaries are retained locally. The original results are in `tier1-public/` and `tier1-private-current/`. The current private results are in `tier1-private-20261203/`.
 
 For direct use, the equivalent command is:
 

@@ -1,4 +1,5 @@
 import { $, $$, h, modal, closeModal } from "./ui.js";
+import { dragShot } from "./canvas-dock.js";
 
 const titleViews = new Map();
 const textOrder = new Intl.Collator(undefined, {sensitivity: "base"});
@@ -6,6 +7,12 @@ const yearOrder = new Intl.Collator(undefined, {numeric: true});
 // The server accepts 80 query fields. Reserve slots for media type, collection, pagination, search and sort.
 const selectionLimit = 74;
 const fold = value => value.toLocaleLowerCase();
+const coverShotId = cover => /^\/media\/(shot-[0-9a-f]{20})$/.exec(cover)?.[1];
+
+function dragTitleCover(image) {
+  const shotId = coverShotId(image?.getAttribute("src"));
+  if (shotId) dragShot(image, shotId);
+}
 
 function uniqueFacetValues(values) {
   const options = new Map();
@@ -50,17 +57,18 @@ function mountReleaseDetails(panel, api, scope, {preferred, cover, browse, isCur
   function renderReadingState(focusEdit = false) {
     const edition = editions[selected];
     const links = savedLinks(edition.links);
-    const alternateCover = edition.cover !== cover && /^\/media\/shot-[0-9a-f]{20}$/.test(edition.cover);
+    const alternateCover = edition.cover !== cover && coverShotId(edition.cover);
     panel.innerHTML = `${editions.length > 1 ? `<label class="title-release-choice">Release<select data-release-choice>
       ${editions.map((record, index) => `<option value="${index}"${index === selected ? " selected" : ""}>${h(releaseLabel(record))}</option>`).join("")}
       </select></label>` : ""}
-      ${alternateCover ? `<img class="title-release-cover" src="${h(edition.cover)}" alt="">` : ""}
+      ${alternateCover ? `<img class="title-release-cover" src="${h(edition.cover)}" alt="" draggable="false">` : ""}
       ${edition.synopsis ? `<section><h3>Synopsis</h3><p class="title-synopsis">${h(edition.synopsis)}</p></section>` : ""}
       ${links ? `<section><h3>Watch and source links</h3><ul class="title-links">${links}</ul></section>` : ""}
       <div class="row">
         ${editions.length > 1 && edition.year ? '<button type="button" data-browse-release>Browse this release</button>' : ""}
         <button type="button" data-edit-release>${edition.synopsis || links ? "Edit release details" : "Add synopsis or links"}</button>
       </div>`;
+    dragTitleCover($(".title-release-cover", panel));
     const choice = $("[data-release-choice]", panel);
     if (choice) choice.onchange = () => {
       selected = Number(choice.value);
@@ -304,7 +312,7 @@ async function mountTitles(el, ctx, collection, noun, isCurrent) {
       ["Cinematographer", item.cinematographers.join(", ")], ["Genre", item.genres.join(", ")]];
     const body = modal(item.title, `<div class="stack">
       <div class="title-overview">
-        <img class="detail-image" src="${h(item.cover)}" alt="">
+        <img class="detail-image" src="${h(item.cover)}" alt="" draggable="false">
         <div class="title-overview-info">
           <dl class="specs">${specs.filter(([, value]) => value)
             .map(([label, value]) => `<div><dt>${h(label)}</dt><dd>${h(value)}</dd></div>`).join("")}</dl>
@@ -312,6 +320,7 @@ async function mountTitles(el, ctx, collection, noun, isCurrent) {
         </div>
       </div>
       <section class="title-release-details" aria-label="Release details"></section></div>`, true);
+    dragTitleCover($(".detail-image", body));
     $("[data-browse-title]", body).onclick = () => openShots([item.title]);
     mountReleaseDetails($(".title-release-details", body), ctx.api, {collection, film: item.title}, {
       preferred: view, cover: item.cover, isCurrent, browse: edition => openShots([item.title], edition),
@@ -354,7 +363,7 @@ async function mountTitles(el, ctx, collection, noun, isCurrent) {
     if (view.sort === "recent") visible.sort((a, b) => b.recent_order - a.recent_order);
     count.textContent = `${visible.length} ${noun}${visible.length === 1 ? "" : "s"}`;
     grid.innerHTML = visible.map((item, index) => `<article class="title-entry">
-      <button type="button" class="film-tile" data-title-index="${index}"><img src="${h(item.cover)}" alt="" loading="lazy">
+      <button type="button" class="film-tile" data-title-index="${index}"><img src="${h(item.cover)}" alt="" loading="lazy" draggable="false">
         <strong>${h(item.title)}</strong><span>${item.count} ${item.count === 1 ? "shot" : "shots"}</span>
       </button>
       <div class="row title-entry-actions">
@@ -362,8 +371,10 @@ async function mountTitles(el, ctx, collection, noun, isCurrent) {
         <button type="button" class="bare title-detail" data-title-detail="${index}" aria-label="Details for ${h(item.title)}">Details</button>
       </div>
     </article>`).join("") || `<p class="muted title-empty">${titles.length ? "No titles match your search and filters." : "No titles in this collection."}</p>`;
-    for (const button of $$("[data-title-index]", grid))
+    for (const button of $$("[data-title-index]", grid)) {
+      dragTitleCover($("img", button));
       button.onclick = () => openShots([visible[Number(button.dataset.titleIndex)].title]);
+    }
     for (const button of $$("[data-title-detail]", grid))
       button.onclick = () => showDetails(visible[Number(button.dataset.titleDetail)]);
     for (const checkbox of $$("[data-title-select]", grid)) {

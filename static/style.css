@@ -1043,6 +1043,7 @@ dialog.wide {
   width: 100%;
   margin-block: 6px 10px;
 }
+.shot-inspector :is([data-add], [data-pin-clip])[draggable="true"] { cursor: grab; }
 .shot-organization summary {
   width: fit-content;
   padding: 8px 0;
