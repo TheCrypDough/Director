@@ -57,6 +57,38 @@ class NativeWorkspaceTests(unittest.TestCase):
         with LocalServer(0, current, schedule=False):
             pass
 
+    def test_native_retry_opens_exact_workspace_after_legacy_owner_releases_lock(self):
+        from director import __version__
+
+        current = self.root / "New installation default"
+        target = self.root / "Populated legacy workspace"
+
+        def read_lock_record():
+            with (target / "desktop.lock").open("rb") as lock:
+                lock.seek(1)  # Windows holds an exclusive lock on the first byte.
+                return lock.read()
+
+        with closing(WorkspaceServer(schedule=False)) as candidate, closing(WorkspaceServer(schedule=False)) as legacy:
+            legacy.open(target)
+            original = legacy.server.studio.handle("POST", "/api/studio/boards", payload={"title": "Saved canvas"})
+            current_url = candidate.open(current)
+            board_state = (target / "studio.json").read_bytes()
+            lock_record = read_lock_record()
+            with patch("director.server.__version__", "0.2.1"):
+                for _ in range(2):
+                    with self.assertRaises(WorkspaceInUse) as raised:
+                        candidate.open(target)
+                    self.assertEqual("0.2.1", raised.exception.running_version())
+            self.assertEqual(board_state, (target / "studio.json").read_bytes())
+            self.assertEqual(lock_record, read_lock_record())
+            self.assertEqual(current_url, candidate.server.origin)
+            legacy.close()
+            new_url = candidate.open(target)
+            self.assertEqual(target.resolve(), candidate.path)
+            self.assertEqual(__version__, WorkspaceInUse(new_url).running_version())
+            boards = candidate.server.studio.handle("GET", "/api/studio/boards")["boards"]
+            self.assertIn(original["board"]["id"], {board["id"] for board in boards})
+
     def test_native_reopen_restores_project_and_two_reference_folders(self):
         client = build_opener(ProxyHandler({}))
         result = verify_workspace_reopen(self.root, client)

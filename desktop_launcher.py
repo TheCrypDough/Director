@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 
 from director import __version__
-from director.runtime import WorkspaceInUse, configure_frozen_certificates, default_data_dir
+from director.runtime import WorkspaceInUse, configure_frozen_certificates, default_data_dir, is_newer_version
 from director.server import LocalServer, ROOT
 
 
@@ -257,30 +257,79 @@ def desktop():
     importer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="director-reference-import")
     pending_import = None
 
-    def show_running_workspace(error):
-        if error.url:
-            webbrowser.open(error.url)
-        else:
-            messagebox.showinfo("Director is already open",
-                "Use the other Director window or wait for that workspace to finish starting.", parent=window)
+    def resolve_running_workspace(path, conflict, *, startup=False):
+        running_version = conflict.running_version()
+        if running_version == __version__ and webbrowser.open(conflict.url):
+            return False
+
+        if startup:
+            window.withdraw()
+        dialog = tk.Toplevel(window)
+        dialog.title("Director workspace already open")
+        if not startup:
+            dialog.transient(window)
+        panel = ttk.Frame(dialog, padding=24)
+        panel.pack(fill="both", expand=True)
+        ttk.Label(panel, text=str(path), wraplength=440).pack(anchor="w", pady=(0, 8))
+        status = tk.StringVar()
+        ttk.Label(panel, textvariable=status, wraplength=440).pack(anchor="w", pady=(0, 16))
+        actions = ttk.Frame(panel)
+        actions.pack(anchor="e")
+        opened = False
+
+        def update_status():
+            status.set(conflict.handoff_message(running_version, __version__))
+            open_running.state(["!disabled" if running_version is not None else "disabled"])
+            retry_button.state(["disabled" if is_newer_version(running_version, __version__) else "!disabled"])
+
+        def retry():
+            nonlocal opened, conflict, running_version
+            try:
+                workspace.open(path)
+            except WorkspaceInUse as error:
+                conflict = error
+                running_version = conflict.running_version()
+                update_status()
+                return
+            except Exception as error:
+                messagebox.showerror("Could not open workspace", str(error), parent=dialog)
+                return
+            opened = True
+            dialog.destroy()
+
+        open_running = ttk.Button(actions, text="Open running workspace",
+            command=lambda: webbrowser.open(conflict.url))
+        open_running.pack(side="left")
+        retry_button = ttk.Button(actions, text="Retry", command=retry)
+        retry_button.pack(side="left", padx=8)
+        ttk.Button(actions, text="Cancel", command=dialog.destroy).pack(side="left")
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        update_status()
+        dialog.wait_visibility()
+        dialog.grab_set()
+        dialog.wait_window()
+        if startup and opened:
+            window.deiconify()
+        return opened
 
     try:
-        initial = remembered_workspace(default)
+        startup_path = remembered_workspace(default)
         try:
             try:
-                workspace.open(initial)
+                workspace.open(startup_path)
             except WorkspaceInUse:
                 raise
             except Exception as error:
-                if initial == default:
+                if startup_path == default:
                     raise
-                workspace.open(default)
+                startup_path = default
+                workspace.open(startup_path)
                 messagebox.showwarning("Could not open the saved workspace",
                     "Director opened its default workspace instead.\n\n" + str(error), parent=window)
         except WorkspaceInUse as error:
-            show_running_workspace(error)
-            window.destroy()
-            return
+            if not resolve_running_workspace(startup_path, error, startup=True):
+                window.destroy()
+                return
 
         panel = ttk.Frame(window, padding=24)
         panel.pack(fill="both", expand=True)
@@ -305,8 +354,8 @@ def desktop():
                 selected = existing_workspace(folder)
                 workspace.open(selected)
             except WorkspaceInUse as error:
-                show_running_workspace(error)
-                return
+                if not resolve_running_workspace(selected, error):
+                    return
             except Exception as error:
                 messagebox.showerror("Could not open workspace", str(error), parent=window)
                 return

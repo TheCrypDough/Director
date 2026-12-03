@@ -82,20 +82,122 @@ class RuntimeTests(unittest.TestCase):
             self.assertTrue(Path(directory, "desktop.lock").exists())
 
     def test_source_launcher_reopens_the_running_workspace(self):
-        from director.server import LocalServer, main
+        from contextlib import closing
+        from desktop_launcher import WorkspaceServer
+        from director.server import main
         with tempfile.TemporaryDirectory() as directory:
-            with LocalServer(0, directory, schedule=False) as first:
+            with closing(WorkspaceServer(schedule=False)) as first:
+                origin = first.open(directory)
                 with patch.object(sys, "argv", ["director", "--data-dir", directory]), patch("director.server.webbrowser.open", return_value=True) as open_browser:
                     main()
-                open_browser.assert_called_once_with(first.origin)
+                open_browser.assert_called_once_with(origin)
+
+    def test_source_launcher_reports_an_older_running_version(self):
+        from contextlib import closing
+        from desktop_launcher import WorkspaceServer
+        from director.server import Handler, main
+        from io import StringIO
+
+        class LegacyHandler(Handler):
+            def dispatch(self):
+                if self.path == "/api/session":
+                    return self.reply({"token": self.server.token, "version": "0.2.1"})
+                return super().dispatch()
+
+        with tempfile.TemporaryDirectory() as directory, closing(WorkspaceServer(schedule=False)) as first:
+            first.open(directory)
+            first.server.RequestHandlerClass = LegacyHandler
+            stderr = StringIO()
+            with (
+                patch.object(sys, "argv", ["director", "--data-dir", directory]),
+                patch.object(sys, "stderr", stderr),
+                patch("director.server.webbrowser.open", return_value=True) as open_browser,
+            ):
+                with self.assertRaises(SystemExit) as conflict:
+                    main()
+            self.assertEqual(2, conflict.exception.code)
+            self.assertIn("Director 0.2.1 is already open", stderr.getvalue())
+            self.assertIn(first.server.origin, stderr.getvalue())
+            self.assertNotIn(first.server.token, stderr.getvalue())
+            open_browser.assert_not_called()
+
+    def test_source_launcher_only_reports_an_unverified_running_version(self):
+        from director.server import LocalServer, main
+        from io import StringIO
+
+        # The OS lock exists, but this fixture never starts serving HTTP.
+        with tempfile.TemporaryDirectory() as directory, LocalServer(0, directory, schedule=False):
+            stderr = StringIO()
+            with (
+                patch.object(sys, "argv", ["director", "--data-dir", directory]),
+                patch.object(sys, "stderr", stderr),
+                patch("director.server.webbrowser.open", return_value=True) as open_browser,
+            ):
+                with self.assertRaises(SystemExit) as conflict:
+                    main()
+            self.assertEqual(2, conflict.exception.code)
+            self.assertIn("could not be verified", stderr.getvalue())
+            open_browser.assert_not_called()
+
+    def test_probe_deadline_applies_when_partial_session_keeps_arriving(self):
+        from socketserver import StreamRequestHandler, ThreadingTCPServer
+        from threading import Event, Thread
+        from time import monotonic
+
+        stop = Event()
+
+        class SlowResponse(StreamRequestHandler):
+            def handle(self):
+                self.request.recv(4096)
+                self.wfile.write(b"HTTP/1.0 200 OK\r\nContent-Length: 1024\r\n\r\n")
+                for _ in range(40):
+                    if stop.wait(0.05):
+                        break
+                    try:
+                        self.wfile.write(b" ")
+                    except OSError:
+                        break
+
+        with ThreadingTCPServer(("127.0.0.1", 0), SlowResponse) as server:
+            worker = Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                conflict = WorkspaceInUse(f"http://127.0.0.1:{server.server_address[1]}")
+                start = monotonic()
+                self.assertIsNone(conflict.running_version())
+                self.assertLess(monotonic() - start, 1.5)
+            finally:
+                stop.set()
+                server.shutdown()
+                worker.join()
+
+    def test_handoff_keeps_newer_running_version_available(self):
+        from director.runtime import is_newer_version
+
+        conflict = WorkspaceInUse("http://127.0.0.1:12345")
+        self.assertTrue(is_newer_version("0.10.0", "0.3.21"))
+        self.assertFalse(is_newer_version("0.2.1", "0.3.21"))
+        self.assertIn("newer version", conflict.handoff_message("0.10.0", "0.3.21"))
+        self.assertNotIn("Close it", conflict.handoff_message("0.10.0", "0.3.21"))
 
     def test_lock_file_cannot_open_an_arbitrary_url(self):
         with tempfile.TemporaryDirectory() as directory:
             lock = WorkspaceLock(directory)
             self.assertTrue(lock.acquire())
             try:
-                lock.record("https://example.org/tracker")
-                self.assertIsNone(lock.existing_url())
+                origins = (
+                    "https://example.org/tracker",
+                    "http://127.0.0.1:12345/route",
+                    "http://127.0.0.1:12345/?query=value",
+                    "http://127.0.0.1:12345#fragment",
+                    "http://user@127.0.0.1:12345",
+                    "http://127.0.0.1:65536",
+                )
+                for origin in origins:
+                    with self.subTest(origin=origin):
+                        lock.record(origin)
+                        self.assertIsNone(lock.existing_url())
+                        self.assertIsNone(WorkspaceInUse(origin).running_version())
             finally:
                 lock.release()
 

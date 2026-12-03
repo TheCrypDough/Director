@@ -1,8 +1,12 @@
 """Desktop paths and process-owned workspace locks; no external dependencies."""
+from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
+import re
+import socket
 import sys
+from threading import Timer
 
 
 def configure_frozen_certificates():
@@ -30,6 +34,72 @@ class WorkspaceInUse(RuntimeError):
     def __init__(self, url=None):
         self.url = url
         super().__init__("This Director workspace is already open" + (" at " + url if url else "") + ".")
+
+    def running_version(self):
+        port = _loopback_port(self.url)
+        if port is None:
+            return None
+        # Legacy lock records contain a port but no version. Use a direct
+        # connection without proxies or redirects and keep only the version.
+        connection = HTTPConnection("127.0.0.1", port, timeout=0.5)
+        deadline = None
+        try:
+            connection.connect()
+            deadline = Timer(0.5, _stop_probe, args=(connection.sock,))
+            deadline.daemon = True
+            deadline.start()
+            connection.request("GET", "/api/session")
+            with connection.getresponse() as response:
+                if response.status != 200:
+                    return None
+                body = response.read(1025)
+            if len(body) > 1024:
+                return None
+            session = json.loads(body)
+            version = session.get("version") if isinstance(session, dict) else None
+            if isinstance(version, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+                return version
+        except (OSError, HTTPException, RecursionError, ValueError):
+            pass
+        finally:
+            if deadline is not None:
+                deadline.cancel()
+            connection.close()
+        return None
+
+    def handoff_message(self, running_version, requested_version):
+        if running_version is None:
+            return ("This Director workspace is already open, but its running version could not be verified. "
+                    f"Close the running Director normally, then try Director {requested_version} again.")
+        message = f"Director {running_version} is already open at {self.url}."
+        if is_newer_version(running_version, requested_version):
+            return message + f" Continue there to keep working with the newer version. This launcher is {requested_version}."
+        if running_version != requested_version:
+            message += f" Close it normally, then try Director {requested_version} again."
+        return message
+
+
+def is_newer_version(running_version, requested_version):
+    return running_version is not None and (
+        tuple(map(int, running_version.split("."))) > tuple(map(int, requested_version.split(".")))
+    )
+
+
+def _stop_probe(sock):
+    # The standard HTTP timeout applies to each read. Stop the whole request
+    # on schedule even if some bytes keep arriving.
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
+def _loopback_port(url):
+    if isinstance(url, str):
+        match = re.fullmatch(r"http://127\.0\.0\.1:([0-9]{1,5})/?", url)
+        if match and 0 < (port := int(match[1])) <= 65535:
+            return port
+    return None
 
 
 class WorkspaceLock:
@@ -80,13 +150,11 @@ class WorkspaceLock:
             with self.path.open("rb") as stream:
                 stream.seek(1)
                 record = json.loads(stream.read(2000))
-            url = str(record.get("url", ""))
             # Never open a user-edited arbitrary URL from a lock file.
-            from urllib.parse import urlsplit
-            parsed = urlsplit(url)
-            if parsed.scheme == "http" and parsed.hostname == "127.0.0.1" and parsed.port and parsed.path in ("", "/") and not parsed.username and not parsed.password:
-                return url
-        except (OSError, ValueError, TypeError):
+            port = _loopback_port(record.get("url")) if isinstance(record, dict) else None
+            if port is not None:
+                return f"http://127.0.0.1:{port}"
+        except (OSError, ValueError, TypeError, RecursionError):
             pass
         return None
 
