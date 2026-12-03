@@ -1493,13 +1493,84 @@ function writeDeck(file, images, stem) {
   assert((await api('/api/desk/state')).clips[soundShot.id]);
   check('a hash-bound motion export syncs through Shot sources and preserves the existing clip identity');
 
+  await page.goto(origin + '/#library?collection=all&q=Synthetic+sound+reference');
+  const motionAvailability = page.getByRole('combobox', {name: 'Motion availability', exact: true});
+  await cardFor(soundShot).waitFor();
+  await Promise.all([
+    libraryResponse(null, {motion: 'clip', q: 'Synthetic sound reference'}),
+    motionAvailability.selectOption({label: 'Local clips'}),
+  ]);
+  await page.getByRole('button', {name: 'Remove Motion availability filter Local clips', exact: true}).waitFor();
+  assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('collection'), 'all');
+  await page.reload();
+  const directPreview = cardFor(soundShot).getByRole('button', {name: 'Preview clip', exact: true});
+  await directPreview.waitFor();
+  assert.equal(await motionAvailability.inputValue(), 'clip');
+  assert.equal(await shotSearch.inputValue(), 'Synthetic sound reference');
+  assert.equal(await page.locator('.shot-card').count(), 1);
+  await directPreview.click();
+  assert(await cardFor(soundShot).locator('.tile-video').evaluate(video => {
+    video.loop = true;
+    return video.play().then(() => video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
+  }));
+  await cardFor(soundShot).locator('.tile-video').evaluate(video => video.pause());
+  check('Local clips composes with text search, survives a reload and plays real MP4 bytes');
+
+  await Promise.all([
+    libraryResponse('shotdeck', {motion: 'clip', q: null}),
+    page.getByRole('button', {name: 'ShotDeck', exact: true}).click(),
+  ]);
+  await page.getByText('Choose All references to find local clips across collections, or clear this filter to see ShotDeck stills.', {exact: true}).waitFor();
+  assert.equal(await motionAvailability.inputValue(), 'clip');
+  await Promise.all([
+    libraryResponse(null, {motion: 'clip', q: null}),
+    page.getByRole('button', {name: 'All references', exact: true}).click(),
+  ]);
+  await cardFor(soundShot).waitFor();
+  assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('motion'), 'clip');
+  check('the ShotDeck empty state directs users to local clips and preserves motion availability across collections');
+
   const linkedStill = await api('/api/shots', {
     title: 'Synthetic still with matching clip', image_base64: firstPersonal,
     original_sha256: createHash('sha256').update(Buffer.from(firstPersonal, 'base64')).digest('hex'),
     source_url: 'https://shotdeck.com/shots?shotId=FIXCLIP8', provenance_kind: 'shotdeck_reference',
   });
+  const lateStill = await api('/api/shots', {
+    title: 'Synthetic still awaiting motion', image_base64: secondPersonal,
+    original_sha256: createHash('sha256').update(Buffer.from(secondPersonal, 'base64')).digest('hex'),
+    source_url: 'https://shotdeck.com/shots?shotId=LATECLIP7', provenance_kind: 'shotdeck_reference',
+  });
   await page.setViewportSize({width: 390, height: 844});
   await page.goto(origin + '/#library?collection=shotdeck');
+  await Promise.all([
+    libraryResponse('shotdeck', {motion: 'matched'}),
+    motionAvailability.selectOption({label: 'Stills with matching clips'}),
+  ]);
+  await page.getByRole('button', {name: 'Remove Motion availability filter Stills with matching clips', exact: true}).waitFor();
+  await cardFor(linkedStill).waitFor();
+  assert.equal(await page.locator('.shot-card').count(), 1);
+  const matchedUrl = page.url();
+  const shotDeckMotionStatus = '/api/library-size?collection=shotdeck&motion=matched';
+  const beforeMotion = await api(shotDeckMotionStatus);
+  const {board: beforeMotionBoard} = await api(`/api/studio/boards/${soundBoard.id}`);
+  const lateClip = path.join(fixture, 'synthetic-late-tone.mp4');
+  execFileSync(renderer, ['-v', 'error', '-nostdin', '-i', toneClip, '-c', 'copy',
+    '-metadata', 'title=Late motion fixture', lateClip]);
+  await api('/api/desk/import-clip', {
+    title: 'Synthetic late motion reference', video_base64: fs.readFileSync(lateClip).toString('base64'),
+    source_url: 'https://shotdeck.com/shots?shotId=LATECLIP7',
+  });
+  const afterMotion = await api(shotDeckMotionStatus);
+  assert.equal(afterMotion.count, beforeMotion.count);
+  assert.notEqual(afterMotion.motion_revision, beforeMotion.motion_revision);
+  await page.clock.fastForward(6000);
+  await cardFor(lateStill).waitFor();
+  assert.equal(await page.locator('.shot-card').count(), 2);
+  assert.equal(page.url(), matchedUrl);
+  assert.equal(await page.locator('[data-reference-scope="shotdeck"]').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual((await api(`/api/studio/boards/${soundBoard.id}`)).board, beforeMotionBoard);
+  check('matching motion arrives in the selected collection at the same URL and leaves the Canvas board intact');
+
   await cardFor(linkedStill).locator('.still [data-inspect]').click();
   const showMotion = inspector.getByRole('button', {name: 'Show clip', exact: true});
   await showMotion.waitFor();

@@ -513,6 +513,116 @@ class WorkspaceHTTP(unittest.TestCase):
         self.assertEqual(turns[0]["answer"], "Use an establishing shot.")
         self.assertEqual(self.fetch("/api/chat/" + other)["turns"], [])
 
+    def motion_clip(self, name, color, source_id=None):
+        path = Path(self.temp.name) / (name + ".mp4")
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        f"color={color}:size=96x64:rate=12", "-t", "0.25",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path)], check=True)
+        payload = {"title": name, "film": "Night Passage", "movement": "Handheld",
+                   "video_base64": base64.b64encode(path.read_bytes()).decode()}
+        if source_id is not None:
+            payload["source_url"] = "https://shotdeck.com/shots?shotId=" + source_id
+        return self.fetch("/api/desk/import-clip", payload)
+
+    def motion_still(self, image, source_id, title="Lantern"):
+        return self.fetch("/api/shots", {
+            "image_base64": base64.b64encode(image).decode(),
+            "original_sha256": hashlib.sha256(image).hexdigest(),
+            "provenance_kind": "shotdeck_reference", "title": title,
+            "film": "Night Passage", "movement": "Handheld",
+            "source_url": "https://shotdeck.com/shots?shotId=" + source_id,
+        })
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional for browsing")
+    def test_motion_availability_composes_before_counting_and_pagination(self):
+        still = self.motion_still(JPEG, "Lantern8")
+        near_match = self.motion_still(PATTERN_JPEG, "LANTERN8")
+        linked = self.motion_clip("Lantern take", "red", "Lantern8")
+        unlinked = self.motion_clip("Lantern test", "blue")
+        query = "/api/shots?film=Night+Passage&movement=Handheld&page_size=1&motion="
+
+        clips = self.fetch(query + "clip")
+        self.assertEqual((clips["total"], clips["pages"], clips["library_total"]), (2, 2, 4))
+        self.assertEqual(clips["shots"][0]["id"], unlinked["id"])
+        second = self.fetch(query + "clip&page=2")["shots"][0]
+        self.assertEqual(second["id"], linked["id"])
+        self.assertEqual(second["motion_clip_url"], self.fetch("/api/desk/state")["clips"][linked["id"]])
+        self.assertEqual(self.fetch(query + "clip&collection=shotdeck")["total"], 0)
+        self.assertEqual(self.fetch(query + "matched&ids=" + near_match["id"])["total"], 0)
+        self.assertEqual(self.fetch(query + "matched&ids=")["total"], 0)
+
+        text_query = query + "matched&q=lantern&collection=shotdeck&ids=" + still["id"] + "," + near_match["id"]
+        matched = self.fetch(text_query)
+        self.assertEqual([shot["id"] for shot in matched["shots"]], [still["id"]])
+        self.assertEqual((matched["total"], matched["pages"], matched["library_total"]), (1, 1, 2))
+        self.assertNotIn("motion_clip_url", matched["shots"][0])
+        with patch.object(self.server.catalog, "_search_index_enabled", False):
+            self.assertEqual(self.fetch(text_query), matched)
+        self.assertEqual(matched["motion_revision"], self.fetch(
+            "/api/library-size?collection=shotdeck&motion=matched")["motion_revision"])
+        observed = self.fetch("/api/library-size?collection=shotdeck&motion=matched")
+        clip_bytes = self.server.desk.clip_path(unlinked["id"]).read_bytes()
+        updated = self.fetch("/api/desk/import-clip", {
+            "video_base64": base64.b64encode(clip_bytes).decode(),
+            "source_url": "https://shotdeck.com/shots?shotId=LANTERN8",
+        })
+        self.assertEqual(updated["id"], unlinked["id"])
+        after_enrichment = self.fetch("/api/library-size?collection=shotdeck&motion=matched")
+        self.assertEqual(after_enrichment["count"], observed["count"])
+        self.assertEqual(after_enrichment["shotdeck_revision"], observed["shotdeck_revision"])
+        self.assertNotEqual(after_enrichment["motion_revision"], observed["motion_revision"])
+        self.assertEqual(self.fetch(query + "matched&ids=" + near_match["id"])["total"], 1)
+        self.assertNotIn("motion_revision", self.fetch("/api/shots?motion="))
+        for path in ("/api/shots?motion=video", "/api/library-size?motion=video"):
+            with self.assertRaises(urllib.error.HTTPError) as invalid:
+                self.fetch(path)
+            self.assertEqual(invalid.exception.code, 400)
+            invalid.exception.close()
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional for browsing")
+    def test_last_exact_motion_match_follows_archive_and_available_mp4(self):
+        still = self.motion_still(JPEG, "Lantern8")
+        first = self.motion_clip("First clip", "red", "Lantern8")
+        last = self.motion_clip("Second clip", "blue", "Lantern8")
+        plain = self.motion_clip("Another clip", "green")
+        catalog_count = self.fetch("/api/library-size?collection=shotdeck")["count"]
+        clips = "/api/shots?motion=clip"
+        matched = "/api/shots?collection=shotdeck&motion=matched"
+        status = "/api/library-size?collection=shotdeck&motion=matched"
+
+        initial = self.fetch(matched)
+        self.assertEqual([shot["id"] for shot in initial["shots"]], [still["id"]])
+        self.fetch("/api/shot-lifecycle", {"action": "archive", "ids": [first["id"]]})
+        one_left = self.fetch(matched)
+        self.assertEqual(one_left["total"], 1)
+        self.assertNotEqual(one_left["motion_revision"], initial["motion_revision"])
+        self.assertTrue(self.server.desk.clip_path(first["id"]).is_file())
+
+        last_file = self.server.desk.clip_path(last["id"])
+        saved_bytes = last_file.read_bytes()
+        last_file.unlink()
+        absent = self.fetch(status)
+        self.assertEqual(absent["count"], catalog_count)
+        self.assertNotEqual(absent["motion_revision"], one_left["motion_revision"])
+        self.assertEqual(self.fetch(matched)["total"], 0)
+        self.assertEqual([shot["id"] for shot in self.fetch(clips)["shots"]], [plain["id"]])
+        self.assertEqual(self.fetch("/api/desk/matched-clips?id=" + still["id"]), {"clips": []})
+        last_file.touch()
+        self.assertEqual(self.fetch(status), absent)
+        last_file.write_bytes(saved_bytes)
+        self.assertEqual(self.fetch(matched)["total"], 1)
+
+        self.fetch("/api/shot-lifecycle", {"action": "trash", "ids": [last["id"]]})
+        self.assertEqual(self.fetch(matched)["total"], 0)
+        self.fetch("/api/shot-lifecycle", {"action": "restore", "ids": [first["id"]]})
+        self.assertEqual(self.fetch(matched)["total"], 1)
+        self.fetch("/api/shot-lifecycle", {"action": "archive", "ids": [still["id"]]})
+        self.assertEqual(self.fetch(matched)["total"], 0)
+        details = self.fetch("/api/desk/matched-clips?id=" + still["id"])["clips"]
+        self.assertEqual([clip["id"] for clip in details], [first["id"]])
+        self.fetch("/api/shot-lifecycle", {"action": "restore", "ids": [still["id"]]})
+        self.assertEqual(self.fetch(matched)["total"], 1)
+
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional for browsing")
     def test_import_and_trim_real_clip(self):
         path = Path(self.temp.name) / "sample.mp4"

@@ -49,6 +49,7 @@ const shotDeckExportHelp = "https://help.shotdeck.com/decks/export-a-deck/";
 const shotDeckNewReleases = "https://community.shotdeck.com/tuesday-drops/";
 const originalsCollection = "director_originals";
 const quickFilters = { film: "All films", media_type: "All media types", shot_size: "All shot types" };
+const motionModes = { clip: "Local clips", matched: "Stills with matching clips" };
 const shotLayouts = { contact: "Contact sheet", large: "Large frames", list: "List" };
 const facetValues = value => Array.isArray(value) ? value : value ? [value] : [];
 // A preference write may finish after the user navigates to another gallery.
@@ -72,7 +73,7 @@ function readLibraryFilters(params) {
     if (Object.hasOwn(labels, field)) {
       const chosen = filters[field] ??= [];
       if (!chosen.includes(value)) chosen.push(value);
-    } else if (field === "q" || field === "sort") {
+    } else if (field === "q" || field === "sort" || (field === "motion" && Object.hasOwn(motionModes, value))) {
       filters[field] = value;
     }
   }
@@ -334,7 +335,7 @@ async function mountMatchedClips(shelf, shot, ctx, showStill, showClip) {
 }
 
 function renderShotDetail(shot, ctx, box) {
-  const clip = ctx.state.desk.clips[shot.id];
+  const clip = shot.motion_clip_url || ctx.state.desk.clips[shot.id];
   const link = safeLink(shot.source_url);
   const original = collectionForShot(shot) === originalsCollection;
   const media = $(".inspection-media", box);
@@ -598,6 +599,7 @@ async function mountLibrary(el, ctx) {
 
   let knownSize = 0;
   let knownShotDeckRevision;
+  let knownMotionRevision;
   let timer,
     arrivalsTimer,
     checkingArrivals = false,
@@ -612,7 +614,10 @@ async function mountLibrary(el, ctx) {
     quick = $(".quick-filters", el),
     shotDeckActions = $("#shotdeck-actions", el),
     importDeck = $("#import-deck", el);
-  const filterLabel = field => isOriginals() && field === "film" ? "Project" : labels[field];
+  const filterLabel = field => field === "motion" ? "Motion availability"
+    : isOriginals() && field === "film" ? "Project" : labels[field];
+  const filterValueLabel = (field, value) => field === "motion" && Object.hasOwn(motionModes, value)
+    ? motionModes[value] : value;
   if (!isFav) $("#visual-search", el).onclick = () => openVisualSearch(
     ctx, collection(), (match, matches, position) => detail(match, ctx, matches, position),
   );
@@ -630,11 +635,12 @@ async function mountLibrary(el, ctx) {
   function applyFilters() {
     page = 1;
     ctx.syncLibraryHistory();
-    return load();
+    return load().finally(scheduleArrivals);
   }
   function setFilter(key, value) {
-    if (value) f[key] = [...new Set([...facetValues(f[key]), value])];
-    else delete f[key];
+    if (!value) delete f[key];
+    else if (key === "motion") f.motion = value;
+    else f[key] = [...new Set([...facetValues(f[key]), value])];
     return applyFilters();
   }
   function resetFilters() {
@@ -651,18 +657,16 @@ async function mountLibrary(el, ctx) {
       state.libraryCollection = button.dataset.referenceScope;
       state.selected.clear();
       selection = false;
+      const { motion } = f;
       resetFilters();
-      try {
-        await applyFilters();
-      } finally {
-        scheduleArrivals();
-      }
+      if (motion) f.motion = motion;
+      await applyFilters();
     });
   }
   if (importDeck) importDeck.onclick = () => importShotDeck(ctx);
   function filterControls() {
     const opts = Object.keys(labels).filter(field => !Object.hasOwn(quickFilters, field) && facetRows(field).length);
-    filterBox.innerHTML = `<div class="filter-fields">${opts.map(field => `<label>${h(filterLabel(field))}<select data-filter="${field}">${facetOptions(field, "All", true)}</select></label>`).join("")}</div><div class="row"><button data-save>Save search</button><button data-reset>Reset filters</button></div>${state.desk.searches.length ? `<h3>Saved searches</h3><div class="saved-list">${state.desk.searches.map((s, i) => `<span><button data-load="${i}">${h([...new URLSearchParams(s).values()].join(" / "))}</button><button data-forget="${i}" aria-label="Remove saved search">${icon("close")}</button></span>`).join("")}</div>` : ""}`;
+    filterBox.innerHTML = `<div class="filter-fields">${opts.map(field => `<label>${h(filterLabel(field))}<select data-filter="${field}">${facetOptions(field, "All", true)}</select></label>`).join("")}</div><div class="row"><button data-save>Save search</button><button data-reset>Reset filters</button></div>${state.desk.searches.length ? `<h3>Saved searches</h3><div class="saved-list">${state.desk.searches.map((s, i) => `<span><button data-load="${i}">${h([...new URLSearchParams(s)].map(([field, value]) => filterValueLabel(field, value)).join(" / "))}</button><button data-forget="${i}" aria-label="Remove saved search">${icon("close")}</button></span>`).join("")}</div>` : ""}`;
     $$("[data-filter]", filterBox).forEach(
       (s) =>
         (s.onchange = guard(() => setFilter(s.dataset.filter, s.value))),
@@ -701,7 +705,8 @@ async function mountLibrary(el, ctx) {
     );
   }
   function canRefresh() {
-    return isCurrent() && !loading && !timer && !selection && !document.hidden && !$("#dialog").open;
+    return isCurrent() && !loading && !timer && !selection && !document.hidden && !$("#dialog").open
+      && !$$(".tile-video", body).some(video => !video.paused);
   }
   async function load({ background = false } = {}) {
     if (!isCurrent()) return;
@@ -713,10 +718,15 @@ async function mountLibrary(el, ctx) {
       if (n === request) loading = false;
     });
     if (n !== request || !isCurrent() || (background && !canRefresh())) return;
+    if (f.motion && page > Math.max(1, r.pages)) {
+      page = Math.max(1, r.pages);
+      return load({ background });
+    }
     const scrollTop = background ? window.scrollY : 0;
     facets = r.facets;
     knownSize = r.library_total;
     knownShotDeckRevision = r.shotdeck_revision;
+    knownMotionRevision = r.motion_revision;
     const needsDeck = isShotDeck() && !knownSize;
     const needsOriginals = isOriginals() && !knownSize;
     for (const button of scopes) {
@@ -744,22 +754,26 @@ async function mountLibrary(el, ctx) {
       return;
     }
     const activeFacet = document.activeElement?.dataset;
-    quick.innerHTML = Object.entries(quickFilters).map(([field, placeholder]) => {
+    const facetsMarkup = Object.entries(quickFilters).map(([field, placeholder]) => {
       const projectFilter = isOriginals() && field === "film";
       return `<label>${h(filterLabel(field))}<select data-quick="${field}" ${facetRows(field).length ? "" : "disabled"}>${facetOptions(field, projectFilter ? "All projects" : placeholder)}</select></label>`;
     }).join("");
+    quick.innerHTML = `${facetsMarkup}<label>${filterLabel("motion")}<select data-quick="motion">
+      <option value="">All shots</option>${Object.entries(motionModes).map(([value, label]) =>
+        `<option value="${value}" ${f.motion === value ? "selected" : ""}>${label}</option>`).join("")}
+    </select></label>`;
     for (const select of $$("[data-quick]", quick)) {
       select.onchange = guard(() => setFilter(select.dataset.quick, select.value));
     }
     if (!filterBox.hidden) filterControls();
     const activeField = activeFacet?.quick || activeFacet?.filter;
-    if (Object.hasOwn(labels, activeField)) {
+    if (activeField === "motion" || Object.hasOwn(labels, activeField)) {
       $(`[data-${activeFacet.quick ? "quick" : "filter"}="${activeField}"]`, el)?.focus({preventScroll: true});
     }
     const filterChips = Object.entries(f)
-      .filter(([field]) => Object.hasOwn(labels, field))
+      .filter(([field]) => field === "motion" || Object.hasOwn(labels, field))
       .flatMap(([field, values]) => facetValues(values).map(value =>
-        `<button data-clear="${h(field)}" data-value="${h(value)}" aria-label="Remove ${h(filterLabel(field))} filter ${h(value)}">${h(filterLabel(field))} / ${h(value)} ${icon("close")}</button>`,
+        `<button data-clear="${h(field)}" data-value="${h(value)}" aria-label="Remove ${h(filterLabel(field))} filter ${h(filterValueLabel(field, value))}">${h(filterLabel(field))} / ${h(filterValueLabel(field, value))} ${icon("close")}</button>`,
       ),
       )
       .join("");
@@ -778,6 +792,11 @@ async function mountLibrary(el, ctx) {
         })),
     );
     const layout = currentLayout();
+    const emptyMessage = isFav
+      ? "Star a shot in the library to keep it here."
+      : isShotDeck() && f.motion === "clip"
+        ? "Choose All references to find local clips across collections, or clear this filter to see ShotDeck stills."
+        : "Try a broader search, clear a filter, or import a reference.";
     body.innerHTML = `<div class="results-bar shot-results-bar"><div class="result-name"><span>${r.total} ${r.total === 1 ? "shot" : "shots"}</span></div><div class="row">
       <select id="shot-layout" aria-label="Shot layout" aria-controls="shot-results">${Object.entries(shotLayouts).map(([value, label]) =>
         `<option value="${value}" ${value === layout ? "selected" : ""}>${label}</option>`).join("")}</select>
@@ -797,7 +816,7 @@ async function mountLibrary(el, ctx) {
       )}</select>
       ${canFullscreen ? `<button type="button" class="quiet" id="shot-fullscreen" ${document.fullscreenElement ? "hidden" : ""}>Full screen</button>` : ""}
       <button class="quiet" id="multi">${selection ? "Done" : "Select"}</button>
-    </div></div><div class="multi-actions row" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button><button id="add-many">Add selected to project…</button>${shotOrganization(`Organize selected (${state.selected.size})`)}</div><div id="shot-results" class="shot-grid ${selection ? "selecting" : ""}" data-layout="${layout}">${r.shots.map((s) => card(s, ctx)).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : "No matching shots"}</h2><p>${isFav ? "Star a shot in the library to keep it here." : "Try a broader search, clear a filter, or import a reference."}</p></div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
+    </div></div><div class="multi-actions row" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button><button id="add-many">Add selected to project…</button>${shotOrganization(`Organize selected (${state.selected.size})`)}</div><div id="shot-results" class="shot-grid ${selection ? "selecting" : ""}" data-layout="${layout}">${r.shots.map((s) => card(s, ctx)).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : "No matching shots"}</h2><p>${emptyMessage}</p></div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
     $("#shot-layout", body).onchange = guard(async (event) => {
       const layout = event.target.value;
       pendingShotLayout = layout;
@@ -866,13 +885,14 @@ async function mountLibrary(el, ctx) {
     $$(".shot-card", body).forEach((node, i) => {
       const shot = r.shots[i];
       dragShot(node, shot.id);
-      const clip = state.desk.clips[shot.id];
+      const clip = shot.motion_clip_url || state.desk.clips[shot.id];
       if (clip) {
         const preview = document.createElement("button");
         preview.className = "clip-preview";
         preview.setAttribute("aria-label", "Preview clip");
         preview.innerHTML = `${icon("film")}<span>Preview clip</span>`;
         preview.onclick = () => {
+          $(".tile-video", node)?.remove();
           const image = $("img", node);
           const video = document.createElement("video");
           video.src = clip;
@@ -883,6 +903,7 @@ async function mountLibrary(el, ctx) {
           image.closest(".still").append(video);
           video.play().catch(() => {});
           video.onended = () => video.remove();
+          video.onerror = () => video.remove();
         };
         $(".still", node).append(preview);
       }
@@ -939,7 +960,7 @@ async function mountLibrary(el, ctx) {
   function scheduleArrivals() {
     clearTimeout(arrivalsTimer);
     if (isCurrent() && !checkingArrivals) {
-      arrivalsTimer = setTimeout(checkForArrivals, isShotDeck() ? 5000 : 45000);
+      arrivalsTimer = setTimeout(checkForArrivals, isShotDeck() || f.motion ? 5000 : 45000);
     }
   }
   async function checkForArrivals() {
@@ -947,13 +968,14 @@ async function mountLibrary(el, ctx) {
     checkingArrivals = true;
     const version = request;
     try {
-      const status = await api(isShotDeck()
+      const status = await api(isShotDeck() && !f.motion
         ? "/api/shotdeck/status"
-        : "/api/library-size?" + referenceQuery({}));
+        : "/api/library-size?" + referenceQuery({motion: f.motion}));
       const count = status.total ?? status.count;
       const shotDeckRevision = status.revision ?? status.shotdeck_revision;
       const metadataChanged = shotDeckRevision !== undefined && shotDeckRevision !== knownShotDeckRevision;
-      if (version === request && (count !== knownSize || metadataChanged) && canRefresh()) {
+      const motionChanged = status.motion_revision !== undefined && status.motion_revision !== knownMotionRevision;
+      if (version === request && (count !== knownSize || metadataChanged || motionChanged) && canRefresh()) {
         if (!isShotDeck() && count !== knownSize) await ctx.refreshDesk();
         if (version !== request || !canRefresh()) return;
         await load({ background: true });

@@ -292,6 +292,9 @@ class Catalog:
                 CREATE TABLE IF NOT EXISTS shots (id TEXT PRIMARY KEY, digest TEXT UNIQUE,
                     origin TEXT UNIQUE, payload TEXT NOT NULL, media TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS shots_provenance ON shots(json_extract(payload, '$.provenance_kind'));
+                CREATE INDEX IF NOT EXISTS shots_shotdeck_id ON shots(json_extract(payload, '$.shotdeck_id'))
+                    WHERE json_extract(payload, '$.provenance_kind')='shotdeck_reference'
+                      AND json_extract(payload, '$.shotdeck_id') IS NOT NULL;
                 CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS shot_origins (origin TEXT PRIMARY KEY, shot TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS retired_catalog_shots (id TEXT PRIMARY KEY);
@@ -608,13 +611,15 @@ class Catalog:
     def count(self, collection=None):
         return self.library_size(collection)["count"]
 
-    def library_size(self, collection=None):
+    def library_size(self, collection=None, *, motion_availability=None):
         provenance = self._collection_provenance(collection)
         with self._db() as db:
             browse_index.snapshot(db, browse_projection)
             result = {"count": browse_index.count(db, provenance)}
-            if provenance is None:
+            if provenance is None or (motion_availability is not None and provenance != DIRECTOR_ORIGINAL):
                 result["shotdeck_revision"] = browse_index.shotdeck_revision(db)
+            if motion_availability is not None:
+                _, _, result["motion_revision"] = motion_availability(db, provenance)
             return result
 
     def shotdeck_count(self):
@@ -741,7 +746,7 @@ class Catalog:
                 accumulate(variant, shot)
         return {"titles": list(groups.values())}
 
-    def search(self, params: dict):
+    def search(self, params: dict, *, motion_availability=None):
         collection = params.get("collection")
         provenance = self._collection_provenance(collection)
         where, args = self._collection_filter(collection)
@@ -764,11 +769,17 @@ class Catalog:
             raise ValueError("Page and page_size must be numbers.")
         offset = (page - 1) * page_size
         sort = params.get("sort", "relevance" if query else "newest")
-        if not query and sort in ("newest", "relevance"):
-            with self._db() as db:
-                browse_index.snapshot(db, browse_projection)
-                library_total, facets = browse_summary(db, provenance)
-                revision = self._browse_revision(db, provenance)
+        browse = not query and sort in ("newest", "relevance")
+        with self._db() as db:
+            browse_index.snapshot(db, browse_projection)
+            orders = None if browse else self._search_candidate_orders(db, query)
+            library_total, facets = browse_summary(db, provenance)
+            revision = self._browse_revision(db, provenance)
+            clip_urls = {}
+            if motion_availability is not None:
+                eligible, clip_urls, revision["motion_revision"] = motion_availability(db, provenance)
+                selected_ids = eligible if selected_ids is None else selected_ids & eligible
+            if browse:
                 if selected_ids is not None or chosen_facets:
                     total, payloads = browse_index.filter_page(db, provenance, chosen_facets,
                                                                selected_ids, offset, page_size)
@@ -777,75 +788,66 @@ class Catalog:
                     payloads = (db.execute(newest_sql + " LIMIT ? OFFSET ?", (*args, page_size, offset))
                                 if offset < total else ())
                 shots = [visible_shot(json.loads(row[0])) for row in payloads]
-            return dict(shots=shots, total=total, library_total=library_total, page=page,
-                        page_size=page_size, pages=(total + page_size - 1) // page_size, facets=facets, **revision)
+            else:
+                if orders is not None:
+                    candidates = self._indexed_shots(db, orders, where, args)
+                elif selected_ids is not None:
+                    candidates = db.execute(f"""SELECT shot.payload FROM json_each(?) AS wanted
+                        CROSS JOIN active_catalog_shots AS shot ON shot.id=wanted.value
+                        {where} ORDER BY library_order DESC""", (json.dumps(sorted(selected_ids)), *args))
+                else:
+                    candidates = db.execute(newest_sql, args)
+                candidates = [visible_shot(json.loads(raw)) for raw, in candidates]
+        if not browse:
+            results = self._rank_shots(candidates, selected_ids, chosen_facets, query, sort)
+            total = len(results)
+            shots = results[offset:offset + page_size]
+        for shot in shots:
+            if shot["id"] in clip_urls:
+                shot["motion_clip_url"] = clip_urls[shot["id"]]
+        exclusions = {"query_exclusions": [phrase for _, phrase in query.exclusions]} if query.exclusions else {}
+        return dict(shots=shots, total=total, library_total=library_total, page=page, page_size=page_size,
+                    pages=(total + page_size - 1) // page_size, facets=facets, **revision, **exclusions)
 
-        indexed = self._indexed_search(query, provenance, where, args)
-        if indexed is None:
-            with self._db() as db:
-                if provenance != DIRECTOR_ORIGINAL:
-                    browse_index.snapshot(db, browse_projection)
-                revision = self._browse_revision(db, provenance)
-                all_shots = [visible_shot(json.loads(row[0])) for row in db.execute(newest_sql, args)]
-            library_total = len(all_shots)
-            facets = {}
-            for field in FACET_OUTPUT_FIELDS:
-                values = {}
-                for shot in all_shots:
-                    for value in facet_values(shot, field):
-                        if value:
-                            values[str(value)] = values.get(str(value), 0) + 1
-                facets[field] = [{"value": value, "count": values[value]} for value in sorted(values, key=str.casefold)]
-        else:
-            all_shots, library_total, facets, revision = indexed
+    def _search_candidate_orders(self, db, query):
+        if not self._search_index_enabled or not (query.terms or query.concepts):
+            return None
+        if search_index.has_pending(db):
+            # Old writers can advance either index's journal between
+            # requests. Refresh both before reading postings or facets.
+            db.rollback()
+            db.execute("BEGIN IMMEDIATE")
+            browse_index.flush(db, browse_projection)
+            search_index.flush(db, search_projection)
+        return search_index.candidates(db, query) if search_index.current(db) else None
 
+    @staticmethod
+    def _indexed_shots(db, orders, where, args):
+        for start in range(0, len(orders), 512):
+            batch = orders[start:start + 512]
+            markers = ",".join("(?)" for _ in batch)
+            # Lead with the bounded IDs so the collection index cannot
+            # turn a selective request into a scan of the entire scope.
+            sql = f"""WITH candidates(idx) AS (VALUES {markers})
+                SELECT payload FROM candidates CROSS JOIN active_catalog_shots
+                ON candidates.idx=library_order {where} ORDER BY library_order DESC"""
+            yield from db.execute(sql, (*batch, *args))
+
+    @staticmethod
+    def _rank_shots(shots, selected_ids, chosen_facets, query, sort):
         def matches(shot):
             if selected_ids is not None and shot["id"] not in selected_ids:
                 return False
-            for field, chosen in chosen_facets.items():
-                if chosen.isdisjoint(str(value).casefold() for value in facet_values(shot, field) if value):
-                    return False
-            return True
-        scored = [(query.score(shot, SEARCH_FIELDS), shot) for shot in all_shots if matches(shot)]
+            return all(not chosen.isdisjoint(str(value).casefold() for value in facet_values(shot, field) if value)
+                       for field, chosen in chosen_facets.items())
+
+        scored = [(query.score(shot, SEARCH_FIELDS), shot) for shot in shots if matches(shot)]
         if sort == "relevance":
             scored.sort(key=lambda pair: pair[0], reverse=True)
         results = [shot for score, shot in scored if score >= 0]
         if sort in ("title", "film", "year"):
-            results.sort(key=lambda x: str(x.get(sort, "")).casefold())
-        exclusions = {"query_exclusions": [phrase for _, phrase in query.exclusions]} if query.exclusions else {}
-        return dict(shots=results[offset:offset + page_size], total=len(results), library_total=library_total,
-                    page=page, page_size=page_size, pages=(len(results) + page_size - 1) // page_size, facets=facets,
-                    **revision, **exclusions)
-
-    def _indexed_search(self, query, provenance, where, args):
-        if not self._search_index_enabled or not (query.terms or query.concepts):
-            return None
-        with self._db() as db:
-            browse_index.snapshot(db, browse_projection)
-            if search_index.has_pending(db):
-                # Old writers can advance either index's journal between
-                # requests. Refresh both before reading postings or facets.
-                db.rollback()
-                db.execute("BEGIN IMMEDIATE")
-                browse_index.flush(db, browse_projection)
-                search_index.flush(db, search_projection)
-            if not search_index.current(db):
-                return None
-            orders = search_index.candidates(db, query)
-            if orders is None:
-                return None
-            total, facets = browse_summary(db, provenance)
-            shots = []
-            for start in range(0, len(orders), 512):
-                batch = orders[start:start + 512]
-                markers = ",".join("(?)" for _ in batch)
-                # Lead with the bounded IDs so the collection index cannot
-                # turn a selective request into a scan of the entire scope.
-                sql = f"""WITH candidates(idx) AS (VALUES {markers})
-                    SELECT payload FROM candidates CROSS JOIN active_catalog_shots
-                    ON candidates.idx=library_order {where} ORDER BY library_order DESC"""
-                shots.extend(visible_shot(json.loads(raw)) for raw, in db.execute(sql, (*batch, *args)))
-            return shots, total, facets, self._browse_revision(db, provenance)
+            results.sort(key=lambda shot: str(shot.get(sort, "")).casefold())
+        return results
 
     def _sources(self):
         with self._db() as db:

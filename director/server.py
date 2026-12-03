@@ -9,6 +9,7 @@ import secrets
 import sys
 import threading
 import webbrowser
+from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -175,8 +176,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Expected an object.")
         if path == "/api/session" and method == "GET":
             return self.reply({"token": server.token, "version": __version__})
-        if path == "/api/shots" and method == "GET":
-            return self.reply(server.catalog.search(params))
+        if path in ("/api/shots", "/api/library-size") and method == "GET":
+            motion = params.get("motion")
+            if motion and motion not in ("clip", "matched"):
+                raise ValueError("Choose local clips or stills with a matching clip.")
+            availability = partial(server.desk.motion_availability, motion) if motion else None
+            if path == "/api/shots":
+                return self.reply(server.catalog.search(params, motion_availability=availability))
+            return self.reply(server.catalog.library_size(params.get("collection"), motion_availability=availability))
         if path == "/api/shot-lifecycle" and method == "GET":
             return self.reply(server.catalog.shot_lifecycle_page(params))
         if path == "/api/shot-lifecycle" and method == "POST":
@@ -189,8 +196,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(server.catalog.shotdeck_status())
         if path == "/api/shotdeck/feed" and method == "GET":
             return self.reply(private_feed(server.catalog, params))
-        if path == "/api/library-size" and method == "GET":
-            return self.reply(server.catalog.library_size(params.get("collection")))
         if path == "/api/titles" and method == "GET":
             return self.reply(server.catalog.titles(params.get("collection")))
         if path == "/api/title-details" and method == "GET":
