@@ -1490,6 +1490,7 @@ function writeDeck(file, images, stem) {
   const {board: soundBoard} = await api('/api/studio/boards', {title: 'Audio export check'});
   soundBoard.frames.push({id: 'audio-frame', shot_id: soundShot.id, duration: 1});
   await api(`/api/studio/boards/${soundBoard.id}`, {board: soundBoard, expected_revision: soundBoard.revision}, 'PUT');
+  const {board: otherPlanBoard} = await api('/api/studio/boards', {title: 'Separate plan scope check'});
   await page.setViewportSize({width: 1440, height: 1000});
   await page.goto(origin + '/#film');
   await page.reload();
@@ -1547,10 +1548,10 @@ function writeDeck(file, images, stem) {
     await page.locator('a[href="#canvas"]').click();
     await page.waitForURL('**/#canvas');
     Object.assign(planJob, {status: 'completed', result: {text: planText, url: '/exports/fixture-production-plan.txt'}});
-    const otherProject = page.locator(`[data-project="${originalBoard.id}"]`);
+    const otherProject = page.locator(`[data-project="${otherPlanBoard.id}"]`);
     if (!(await otherProject.isVisible())) await page.getByRole('button', {name: 'Projects', exact: true}).click();
     await otherProject.click();
-    await page.locator(`[data-project="${originalBoard.id}"].chosen`).waitFor();
+    await page.locator(`[data-project="${otherPlanBoard.id}"].chosen`).waitFor();
     await page.locator('a[href="#film"]').click();
     await page.getByRole('heading', {name: 'Make the cut', exact: true}).waitFor();
     assert.equal(await usePlan.count(), 0);
