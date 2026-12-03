@@ -1248,21 +1248,50 @@ async function mountSources(el, ctx, lastRefresh) {
       ${clipCount ? `<p>${clipCount} ${clipCount === 1 ? "clip" : "clips"} processed</p>` : ""}
       ${inbox.last_error ? `<p>${h(inbox.last_error)}</p>` : ""}
       <p><a href="/api/shotdeck/feed" target="_blank" rel="noopener noreferrer">Open private ShotDeck feed</a></p>
+      <button id="process-inbox" type="button" aria-describedby="inbox-process-status">Process inbox</button>
+      <p id="inbox-process-status" role="status"></p>
     </div>
   </section>`;
   el.innerHTML = `<header class="page-head"><div><h1>Shot sources</h1><p class="subhead">New references arrive while Director is running.</p></div><button class="primary" id="sync">Refresh now</button></header><p role="status" id="sync-status">${status.scheduler_running ? "Automatic refresh is on." : "Background refresh is off for this session."}</p><div class="sources">${inboxRow}${status.sources.map((s) => `<section class="source-row"><div><h2>${h(s.name)}</h2><p>${h(s.status)}${s.last_success ? " / " + h(new Date(s.last_success).toLocaleString()) : ""}</p>${s.last_error ? `<p>${h(s.last_error)}</p>` : ""}</div><label>Every <input type="number" min="1" max="720" aria-label="Refresh interval in hours" value="${h(s.interval_hours)}" data-interval="${h(s.id)}"> hours</label><label><input type="checkbox" data-feed="${h(s.id)}" ${s.enabled ? "checked" : ""}> Enabled</label></section>`).join("")}</div><form id="add-feed" class="stack"><h2>Add a shot feed</h2><label>Name<input name="name" required></label><label>Public HTTPS JSON feed<input name="url" type="url" required placeholder="https://…"></label><button>Add feed</button></form>`;
-  $("#sync", el).onclick = guard(async (e) => {
-    e.currentTarget.disabled = true;
-    $("#sync-status", el).textContent = "Checking sources…";
-    const refreshed = await ctx.api("/api/sync", {});
-    await mountSources(el, ctx, refreshed.shotdeck_inbox);
-  });
-  const enriched = lastRefresh?.enriched ?? 0;
-  const processedClips = lastRefresh?.processed_clips ?? 0;
-  const updates = [];
-  if (enriched) updates.push(`Applied ${enriched} metadata ${enriched === 1 ? "update" : "updates"}.`);
-  if (processedClips) updates.push(`Processed ${processedClips} ${processedClips === 1 ? "clip" : "clips"}.`);
-  if (updates.length) $("#sync-status", el).textContent = updates.join(" ");
+  const sync = $("#sync", el);
+  const processInbox = $("#process-inbox", el);
+  function refreshAction(button, endpoint, statusId, pending) {
+    button.onclick = guard(async () => {
+      const feedback = $(statusId, el);
+      const previous = feedback.textContent;
+      const controls = $$("#sync, #process-inbox, [data-feed], [data-interval], #add-feed input, #add-feed button", el)
+        .filter(control => !control.disabled);
+      controls.forEach(control => { control.disabled = true; });
+      feedback.textContent = pending;
+      try {
+        const result = await ctx.api(endpoint, {});
+        if (button.isConnected) await mountSources(el, ctx, { buttonId: button.id, statusId, result });
+      } catch (error) {
+        feedback.textContent = previous;
+        throw error;
+      } finally {
+        controls.forEach(control => { control.disabled = false; });
+      }
+    });
+  }
+  refreshAction(sync, "/api/sync", "#sync-status", "Checking sources…");
+  refreshAction(processInbox, "/api/shotdeck/inbox/process", "#inbox-process-status", "Processing local exports…");
+  if (lastRefresh) {
+    const { buttonId, statusId, result } = lastRefresh;
+    const { processed, imported, enriched, processed_clips: clips, queued, retrying } = result.shotdeck_inbox ?? {};
+    const updates = [];
+    if (result.status === "already_running") updates.push("A source refresh is already running. Try again when it finishes.");
+    if (processed) updates.push(`Processed ${processed} ${processed === 1 ? "deck" : "decks"}.`);
+    if (imported) updates.push(`Added ${imported} ${imported === 1 ? "still" : "stills"}.`);
+    if (enriched) updates.push(`Applied ${enriched} metadata ${enriched === 1 ? "update" : "updates"}.`);
+    if (clips) updates.push(`Processed ${clips} ${clips === 1 ? "clip" : "clips"}.`);
+    if (queued) updates.push(`${queued} ${queued === 1 ? "export is" : "exports are"} ready. Select Process inbox to continue.`);
+    if (retrying) updates.push(`${retrying} ${retrying === 1 ? "export is" : "exports are"} awaiting retry.`);
+    if (statusId === "#inbox-process-status" && !updates.length)
+      updates.push(inbox.last_error ? "Check the inbox error above." : "No new inbox exports.");
+    if (updates.length) $(statusId, el).textContent = updates.join(" ");
+    $("#" + buttonId, el).focus();
+  }
   $$("[data-feed],[data-interval]", el).forEach(
     (b) =>
       (b.onchange = guard(async () => {

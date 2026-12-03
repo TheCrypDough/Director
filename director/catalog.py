@@ -26,8 +26,9 @@ from . import browse_index, search_index, shot_lifecycle
 from .reference_privacy import (PRIVATE_SHOTDECK_FIELD, exact_motion_source_id,
                                 is_private_shotdeck_reference, retained_shotdeck_source)
 from .search import CatalogQuery, annotation_words
-from .shotdeck import (INBOX_NAME, RIGHTS_FIELDS, SOURCE_HOME, check_jpeg, custom_inbox_path, exact_source,
-                       inbox_location, inbox_status, is_link, reference_metadata, refresh_inbox)
+from .shotdeck import (INBOX_NAME, RIGHTS_FIELDS, SOURCE_HOME,
+                       check_jpeg, custom_inbox_path, exact_source, inbox_location, inbox_status,
+                       is_link, reference_metadata, refresh_inbox)
 
 SEED_DIR = Path(__file__).parent / "seeds"
 MAX_IMAGE = 16 * 1024 * 1024
@@ -1096,19 +1097,21 @@ class Catalog:
                 raise ValueError("Feed pagination must stay on the configured source host.")
         return rows, {"next": next_url} if next_url else {}
 
-    def sync(self, *, due_only=False):
+    def sync(self, *, due_only=False, inbox_only=False):
         if not self._sync_lock.acquire(blocking=False):
             return {"status": "already_running", "imported": 0, "sources": []}
         try:
             if not self._sync_lease.acquire():
                 return {"status": "already_running", "imported": 0, "sources": []}
             result = {"status": "complete", "imported": 0, "sources": []}
-            inbox = refresh_inbox(self)
-            if inbox["attempted"] or inbox["queued"] or inbox["last_error"]:
+            inbox = refresh_inbox(self, manual=inbox_only)
+            if inbox_only or inbox["attempted"] or inbox["queued"] or inbox["last_error"]:
                 result["shotdeck_inbox"] = inbox
                 result["imported"] += inbox["imported"]
                 if inbox["last_error"]:
                     result["status"] = "partial"
+            if inbox_only:
+                return result
             for source in self._sources():
                 if not source.get("enabled") or (due_only and source.get("next_run", 0) > time.time()):
                     continue

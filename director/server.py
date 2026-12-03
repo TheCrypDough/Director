@@ -214,6 +214,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(server.visual_search.palette(params))
         if path == "/api/shotdeck/status" and method == "GET":
             return self.reply(server.catalog.shotdeck_status())
+        if path == "/api/shotdeck/inbox/process" and method == "POST":
+            return self.reply(server.catalog.sync(inbox_only=True))
         if path == "/api/shotdeck/feed" and method == "GET":
             return self.reply(private_feed(server.catalog, params))
         if path == "/api/titles" and method == "GET":
