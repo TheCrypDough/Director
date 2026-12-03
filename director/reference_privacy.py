@@ -26,10 +26,18 @@ def _has_shotdeck_source(provenance):
     return parsed.scheme in {"https", "http"} and parsed.hostname in SHOTDECK_HOSTS
 
 
-def is_private_shotdeck_reference(shot):
-    if shot.get("provenance_kind") == "shotdeck_reference" or shot.get(PRIVATE_SHOTDECK_FIELD) is True:
-        return True
+def retained_shotdeck_source(shot):
     # Motion posters were stored as personal imports with editable source fields.
     # The original credit survives edits in the catalog's provenance records.
-    return any(isinstance(provenance, dict) and _has_shotdeck_source(provenance)
-               for provenance in (shot, shot.get("original_provenance"), shot.get("prior_provenance")))
+    for field in ("original_provenance", "prior_provenance"):
+        provenance = shot.get(field)
+        if isinstance(provenance, dict) and _has_shotdeck_source(provenance):
+            return provenance
+    return None
+
+
+def is_private_shotdeck_reference(shot):
+    return (shot.get("provenance_kind") == "shotdeck_reference"
+            or shot.get(PRIVATE_SHOTDECK_FIELD) is True
+            or _has_shotdeck_source(shot)
+            or retained_shotdeck_source(shot) is not None)

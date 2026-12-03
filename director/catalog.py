@@ -21,7 +21,7 @@ import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from .reference_privacy import PRIVATE_SHOTDECK_FIELD, is_private_shotdeck_reference
+from .reference_privacy import PRIVATE_SHOTDECK_FIELD, is_private_shotdeck_reference, retained_shotdeck_source
 from .search import CatalogQuery
 from .shotdeck import INBOX_NAME, RIGHTS_FIELDS, SOURCE_HOME, check_jpeg, exact_source, inbox_status, reference_metadata, refresh_inbox
 
@@ -107,6 +107,8 @@ def visible_shot(shot):
         shot["subject_title"] = shot["title"]
         if shot["shot_size"]:
             shot["title"] = shot["shot_size"] + " · " + shot["title"]
+    elif is_private_shotdeck_reference(shot):
+        shot[PRIVATE_SHOTDECK_FIELD] = True
     return shot
 
 
@@ -370,6 +372,9 @@ class Catalog:
         extension = image_extension(data)
         digest = hashlib.sha256(data).hexdigest()
         private_shotdeck = user_import and not shotdeck and is_private_shotdeck_reference(payload)
+        private_history = retained_shotdeck_source(payload) if private_shotdeck else None
+        if private_history:
+            private_history = {key: clean(private_history.get(key), 2000) for key in RIGHTS_FIELDS}
         original = (user_import and not source and not private_shotdeck
                     and payload.get("provenance_kind") == DIRECTOR_ORIGINAL)
         if original:
@@ -413,6 +418,8 @@ class Catalog:
                     restored_metadata = {}
                     if private_shotdeck and not is_private_shotdeck_reference(shot):
                         restored_metadata[PRIVATE_SHOTDECK_FIELD] = True
+                    if private_history and not retained_shotdeck_source(shot):
+                        restored_metadata["original_provenance"] = private_history
                     if user_import and not shot.get("metadata_edited_at"):
                         if media_type and not shot.get("media_type"):
                             restored_metadata["media_type"] = media_type
@@ -481,7 +488,7 @@ class Catalog:
             if private_shotdeck:
                 shot[PRIVATE_SHOTDECK_FIELD] = True
             shot.update(timecode)
-            shot["original_provenance"] = {key: shot[key] for key in RIGHTS_FIELDS}
+            shot["original_provenance"] = private_history or {key: shot[key] for key in RIGHTS_FIELDS}
             media = sid + extension
             store_media(self.media_dir / media, data, rollback)
             db.execute("INSERT INTO shots VALUES (?,?,?,?,?)", (sid, digest, origin, json.dumps(shot), media))

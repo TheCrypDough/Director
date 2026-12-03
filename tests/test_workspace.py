@@ -315,16 +315,23 @@ class WorkspaceHTTP(unittest.TestCase):
         copy = Desk(portable, Catalog(portable)).import_clip(dict(edited, video_base64=video))
         self.assertEqual(copy.get("source_timecode"), "00:01:04")
         self.assertEqual(copy["source_url"], shot["source_url"])
+        legacy_payload = dict(edited, source_name="Personal import", source_url="", video_base64=video)
+        legacy_payload.pop("private_shotdeck_reference")
+        fresh_destination = Path(self.temp.name) / "legacy-fresh"
+        fresh = Desk(fresh_destination, Catalog(fresh_destination)).import_clip(legacy_payload)
+        self.assertTrue(fresh["private_shotdeck_reference"])
+        self.assertEqual(fresh["source_name"], "Personal import")
+        self.assertEqual(fresh["original_provenance"], shot["original_provenance"])
         legacy_destination = Path(self.temp.name) / "legacy-portable"
         legacy_catalog = Catalog(legacy_destination)
         legacy_desk = Desk(legacy_destination, legacy_catalog)
         duplicate = legacy_desk.import_clip({"title": "Existing poster", "video_base64": video})
         legacy_catalog.update_shot(duplicate["id"], {"title": "My caption"})
-        legacy = legacy_desk.import_clip(dict(
-            edited, source_name="Personal import", source_url="", video_base64=video,
-        ))
+        legacy = legacy_desk.import_clip(legacy_payload)
         self.assertEqual(legacy["id"], duplicate["id"])
         self.assertEqual(legacy["title"], "My caption")
+        self.assertTrue(legacy["private_shotdeck_reference"])
+        self.assertEqual(legacy["original_provenance"], shot["original_provenance"])
         with self.assertRaisesRegex(ValueError, "read-only"):
             legacy_catalog.update_shot(legacy["id"], {"license": "CC0 1.0"})
         url = self.fetch("/api/desk/state")["clips"][shot["id"]]

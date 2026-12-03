@@ -12,7 +12,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .catalog import FIELDS, LIST_FIELDS, SOURCE_TIMECODE_FIELDS
-from .reference_privacy import PRIVATE_SHOTDECK_FIELD, is_private_shotdeck_reference
+from .reference_privacy import PRIVATE_SHOTDECK_FIELD, is_private_shotdeck_reference, retained_shotdeck_source
 
 
 class Desk:
@@ -117,6 +117,9 @@ class Desk:
             metadata = {key: payload[key] for key in retained if key in payload}
             if is_private_shotdeck_reference(payload):
                 metadata[PRIVATE_SHOTDECK_FIELD] = True
+                history = retained_shotdeck_source(payload)
+                if history:
+                    metadata["original_provenance"] = history
             shot = self.catalog.import_shot({**metadata, "image_base64": base64.b64encode(poster).decode()})
             with closing(sqlite3.connect(self.db)) as db, db:
                 prior = db.execute("SELECT asset FROM clips WHERE shot=?", (shot["id"],)).fetchone()
