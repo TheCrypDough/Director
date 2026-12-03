@@ -545,6 +545,32 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(manifest["credits"][1]["license"], "CC0")
 
     @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
+    def test_local_render_uses_first_motion_stream_even_with_alternate_video_and_cover_art(self):
+        movie = self.root / "alternate-tracks.mp4"
+        subprocess.run([ffmpeg_path(), "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=12:duration=0.5",
+                        "-f", "lavfi", "-i", "color=red:size=320x180:rate=12:duration=0.5",
+                        "-f", "lavfi", "-i", "color=white:size=640x360:duration=0.04",
+                        "-map", "2:v:0", "-map", "0:v:0", "-map", "1:v:0",
+                        "-c:v:0", "mjpeg", "-c:v:1", "libx264", "-c:v:2", "libx264",
+                        "-disposition:v:0", "attached_pic", "-disposition:v:1", "0", "-disposition:v:2", "default",
+                        str(movie)], check=True, capture_output=True)
+        self.studio.clip_path = lambda _: movie
+        self.save([{"id": "motion", "shot_id": "multi-track", "duration": 0.5}])
+        options = self.studio._render_options(self.board, {"width": 160, "height": 90, "fps": 12})
+        result = self.studio._render(self.board, options, {"id": "4" * 32})
+
+        def pixels(source, stream):
+            return subprocess.run([ffmpeg_path(), "-v", "error", "-i", str(source), "-map", stream,
+                                   "-frames:v", "6", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                                  check=True, capture_output=True).stdout
+
+        expected = pixels(movie, "0:V:0")
+        rendered = pixels(self.studio.file(result["url"]), "0:v:0")
+        self.assertEqual(len(rendered), 6 * 160 * 90 * 3)
+        self.assertEqual(len(rendered), len(expected))
+        self.assertLess(sum(abs(reference - actual) for reference, actual in zip(expected, rendered)) / len(rendered), 8)
+
+    @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
     def test_opt_in_audio_follows_looped_video_and_pads_silent_spans(self):
         movie, silent = self.root / "tone.mp4", self.root / "silent.mp4"
         common = [ffmpeg_path(), "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=12:duration=1"]

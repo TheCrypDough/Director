@@ -11,6 +11,7 @@ import tempfile
 import uuid
 from collections import defaultdict
 from contextlib import ExitStack, closing, nullcontext
+from fractions import Fraction
 from pathlib import Path
 
 from .catalog import (DIRECTOR_ORIGINAL, FIELDS, LIST_FIELDS, MAX_IMAGE, SOURCE_TIMECODE_FIELDS,
@@ -172,7 +173,6 @@ class Desk:
             raise ValueError("Video took too long to process. Try a shorter clip.") from exc
         if result.returncode:
             raise ValueError(failure)
-        return result.stdout
 
     def import_clip(self, payload):
         raw = base64.b64decode(payload.get("video_base64", ""), validate=True)
@@ -214,6 +214,27 @@ class Desk:
             return asset, poster_digest, poster
         return None
 
+    @staticmethod
+    def _decoded_video_duration(timestamps):
+        timebase = None
+        first_pts = end_pts = None
+        try:
+            with timestamps.open("rb") as records:
+                for record in records:
+                    if record.startswith(b"#tb 0: "):
+                        timebase = Fraction(record.removeprefix(b"#tb 0: ").decode().strip())
+                    elif record.startswith(b"0,"):
+                        _, _, pts, duration, _ = record.split(b",", 4)
+                        start = int(pts)
+                        end = start + int(duration)
+                        first_pts = start if first_pts is None else min(first_pts, start)
+                        end_pts = end if end_pts is None else max(end_pts, end)
+        except (ValueError, ZeroDivisionError) as error:
+            raise ValueError("FFmpeg could not measure this MP4's video duration.") from error
+        if not timebase or first_pts is None or end_pts <= first_pts:
+            raise ValueError("FFmpeg could not measure this MP4's video duration.")
+        return float((end_pts - first_pts) * timebase)
+
     def _prepare_poster(self, raw, digest, poster, *, verify_full, measure_duration):
         if poster is not None and not (verify_full or measure_duration):
             return poster, None
@@ -222,22 +243,19 @@ class Desk:
             original.write_bytes(raw)
             video_stream = "0:V:0" if measure_duration else "0:v:0"
             video = ["-f", "mov", "-i", str(original), "-map", video_stream]
-            if verify_full:
-                audio = ["-map", "0:a?"] if measure_duration else []
-                self.ffmpeg(["-xerror", "-abort_on", "empty_output", *video, *audio, "-f", "null", "-"],
-                            failure="FFmpeg could not decode the complete MP4.")
             duration = None
             if measure_duration:
-                # The first video stream can end before the audio. Measure its
-                # own clock, up to the existing maximum canvas frame duration.
-                progress = self.ffmpeg(["-xerror", "-nostats", "-progress", "pipe:1", *video,
-                                        "-t", "30", "-f", "null", "-"],
-                                       failure="FFmpeg could not measure this MP4's video duration.")
-                stamps = [line.split(b"=", 1)[1] for line in progress.splitlines()
-                          if line.startswith(b"out_time_us=")]
-                if not stamps or not stamps[-1].isdigit() or int(stamps[-1]) <= 0:
-                    raise ValueError("FFmpeg could not measure this MP4's video duration.")
-                duration = int(stamps[-1]) / 1_000_000
+                # Decode the complete video and audio once. Frame records retain
+                # the final frame's duration and keep the audio clock separate.
+                timestamps = Path(temp) / "timestamps.crc"
+                self.ffmpeg(["-xerror", "-abort_on", "empty_output", *video, "-map", "0:a?",
+                             "-c:v", "wrapped_avframe", "-fps_mode", "passthrough", "-enc_time_base:v", "demux",
+                             "-c:a", "pcm_s16le", "-f", "framecrc", str(timestamps)],
+                            failure="FFmpeg could not decode the complete MP4.")
+                duration = self._decoded_video_duration(timestamps)
+            elif verify_full:
+                self.ffmpeg(["-xerror", "-abort_on", "empty_output", *video, "-f", "null", "-"],
+                            failure="FFmpeg could not decode the complete MP4.")
             if poster is not None:
                 return poster, duration
             cover = Path(temp) / "poster.jpg"

@@ -865,7 +865,12 @@ class Studio:
             filtering = (f"scale={width*2}:{height*2}:force_original_aspect_ratio=increase,crop={width*2}:{height*2},"
                          f"zoompan=z='min(1+on*0.0005,1.08)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={count}:"
                          f"s={width}x{height}:fps={fps},format=yuv420p")
-        args.extend(["-i", str(source), "-vf", filtering, "-frames:v", str(count), "-an", "-c:v", "libx264",
+        args.extend(["-i", str(source)])
+        if is_clip:
+            # Match production import's first motion stream. The optional map
+            # retains FFmpeg's fallback for legacy clips that only have artwork.
+            args.extend(["-map", "0:V:0?"])
+        args.extend(["-vf", filtering, "-frames:v", str(count), "-an", "-c:v", "libx264",
                      "-preset", "veryfast", "-threads", "2", "-map_metadata", "-1"])
         if audio_enabled:
             # Exact packet counts on a loop and monotonic video DTS at every cut.
