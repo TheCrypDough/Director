@@ -39,6 +39,29 @@ claude mcp add --transport http higgsfield https://mcp.higgsfield.ai/mcp
 
 From January 1, 2027, Higgsfield requires MCP clients to identify themselves with a Client ID Metadata Document. Use a current version of your host that supports this connection method. [Higgsfield’s client migration guide](https://higgsfield.ai/blog/higgsfield-mcp-moves-to-cimd)
 
+### Connect an approved Higgsfield client directly
+
+An installation with approved client metadata can sign in under **Production → Higgsfield account**. Choose **Sign in to Higgsfield**, then **Continue on Higgsfield** to review the provider’s consent screen. Return to Director when the callback finishes. The connected account can discover models, check existing jobs, and bring completed MP4s into the canvas. Quoting and submitting a new generation retain their separate approval controls.
+
+To provision the connection, publish a Client ID Metadata Document on an authorized public HTTPS host. The host must serve it as `application/json`, and the `client_id` value must match the exact document URL. This example uses a reserved placeholder domain.
+
+```json
+{
+  "client_id": "https://director.example.com/oauth/client-metadata.json",
+  "client_name": "Director",
+  "redirect_uris": ["http://127.0.0.1:17843/oauth/higgsfield/callback"],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none"
+}
+```
+
+Set `DIRECTOR_HIGGSFIELD_CLIENT_ID` to the published URL in the environment that starts Director. The default callback uses port 17843. If the deployment uses a different port, set `DIRECTOR_HIGGSFIELD_REDIRECT_URI` to its exact `http://127.0.0.1:<port>/oauth/higgsfield/callback` URL and register the same URL in the metadata. The OAuth callback has a dedicated listener, independent of the port of the main workspace.
+
+Higgsfield needs to admit the client ID and accept the registered redirect. Director’s loopback flow is exercised in isolated tests with simulated provider responses. Live acceptance of this redirect requires an authorized verification. The example hostname is reserved for documentation. [Higgsfield’s metadata requirements](https://higgsfield.ai/blog/higgsfield-mcp-moves-to-cimd) · [Native app loopback redirects](https://datatracker.ietf.org/doc/html/rfc8252#section-7.3)
+
+Director exchanges the code with PKCE and holds its tokens in memory for the current workspace session. Direct sign-in takes precedence when configured. **Disconnect Director** clears the local connection and its outstanding quotes. To withdraw account consent, use the authorized-app controls on Higgsfield.
+
 To give a local host live access to saved Director canvases, add Director as a second MCP server using stdio. The host uses an absolute executable path and launches it with `--mcp --data-dir` followed by the absolute path to the chosen workspace. Use **Open my data folder** in Director to find that path. For example, in Codex:
 
 ```sh

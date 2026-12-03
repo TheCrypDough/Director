@@ -68,6 +68,8 @@ class LocalServer(ThreadingHTTPServer):
 
     def server_close(self):
         try:
+            if hasattr(self, "studio"):
+                self.studio.close_oauth()
             if hasattr(self, "catalog"):
                 self.catalog.stop_scheduler()
             super().server_close()
