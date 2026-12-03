@@ -283,6 +283,7 @@ async function mountMatchedClips(shelf, shot, ctx, showStill, showClip) {
   try {
     const {clips} = await ctx.api(`/api/desk/matched-clips?id=${encodeURIComponent(shot.id)}`);
     if (!shelf.isConnected || !shelf.closest("dialog")?.open || !clips.length) return;
+    for (const clip of clips) ctx.state.desk.clips[clip.id] = clip.url;
     const picker = clips.length > 1
       ? `<label>Choose a clip<select>${clips.map((clip, index) => `<option value="${index}">${h(clip.title)}</option>`).join("")}</select></label>`
       : "";
@@ -336,6 +337,7 @@ function renderShotDetail(shot, ctx, box) {
   const original = collectionForShot(shot) === originalsCollection;
   const media = $(".inspection-media", box);
   const info = $(".detail-info", box);
+  $(".matched-motion", box)?.remove();
   const sourceTimecode = shot.source_timecode ? `<div><dt>Source timecode</dt><dd data-source-timecode>${h(shot.source_timecode)}${shot.source_timecode_fps ? ` · ${h(shot.source_timecode_fps)} fps nominal` : ""}</dd></div>` : "";
   $("#dialog-title").textContent = shot.title;
   info.innerHTML = `<div class="row spread"><h3>${h(shot.film || (original ? shot.source_name : "Personal shot"))} ${h(shot.year || "")}</h3><button class="primary" data-add>${icon("plus")} Pin to canvas</button></div><p>${h(shot.description)}</p>${original ? `<p class="muted">${h(shot.metadata_origin)}</p>` : ""}<dl class="specs">${Object.entries(
@@ -347,6 +349,7 @@ function renderShotDetail(shot, ctx, box) {
         "",
       )}${sourceTimecode}</dl><div class="chips">${(shot.tags || []).map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p>${shot.thumbnail_url ? `<a data-download-still download="${h(slug(shot.title))}" href="${h(shot.thumbnail_url)}">Download still</a>` : ""}${clip ? `<form id="trim"><h3>Export clip</h3><div class="form-grid"><label>Clip start (seconds)<input type="number" name="start" min="0" value="0" step=".1"></label><label>Duration (seconds)<input type="number" name="duration" min=".1" max="30" value="3" step=".1"></label><label>Format<select name="format"><option>mp4</option><option>gif</option></select></label></div><button>Trim & export</button><output></output></form>` : ""}`;
   function showStill() {
+    $("video", media)?.pause();
     media.innerHTML = inspectionStill(shot);
     const still = $(".detail-image", media);
     if (!still) return;
@@ -358,6 +361,7 @@ function renderShotDetail(shot, ctx, box) {
     revealMissingStill(media, () => $("[data-download-still]", info).hidden = true);
   }
   function showClip(url, fallback = showStill) {
+    $("video", media)?.pause();
     media.innerHTML = `<video controls preload="metadata" src="${h(url)}"></video>`;
     const video = $("video", media);
     video.addEventListener("error", () => {
@@ -370,7 +374,7 @@ function renderShotDetail(shot, ctx, box) {
     const shelf = document.createElement("section");
     shelf.className = "matched-motion";
     shelf.hidden = true;
-    info.append(shelf);
+    media.after(shelf);
     mountMatchedClips(shelf, shot, ctx, showStill, showClip);
   }
   mountShotPalette($(".specs", info), shot, ctx.api);
@@ -1068,13 +1072,14 @@ function importShot(ctx) {
     }
   });
 }
-async function mountSources(el, ctx) {
+async function mountSources(el, ctx, lastRefresh) {
   const status = await ctx.api("/api/sources");
   const inbox = status.shotdeck_inbox;
   const inboxRow = `<section class="source-row" aria-labelledby="inbox-source">
     <div>
       <h2 id="inbox-source">ShotDeck inbox</h2>
       <p>Exported deck ZIPs in <code>${h(inbox.folder)}</code> inside your Director data folder.</p>
+      <p>Add an optional <code>.zip.metadata.json</code> file beside a ZIP to fill in exact shot links and framing.</p>
       <p>${inbox.imported_decks} ${inbox.imported_decks === 1 ? "deck" : "decks"} processed${inbox.retrying ? ` · ${inbox.retrying} awaiting retry` : ""}</p>
       ${inbox.last_error ? `<p>${h(inbox.last_error)}</p>` : ""}
       <p><a href="/api/shotdeck/feed" target="_blank" rel="noopener noreferrer">Open private ShotDeck feed</a></p>
@@ -1084,9 +1089,13 @@ async function mountSources(el, ctx) {
   $("#sync", el).onclick = guard(async (e) => {
     e.currentTarget.disabled = true;
     $("#sync-status", el).textContent = "Checking sources…";
-    await ctx.api("/api/sync", {});
-    await mountSources(el, ctx);
+    const refreshed = await ctx.api("/api/sync", {});
+    await mountSources(el, ctx, refreshed.shotdeck_inbox);
   });
+  if (lastRefresh?.enriched) {
+    const count = lastRefresh.enriched;
+    $("#sync-status", el).textContent = `Updated metadata on ${count} ${count === 1 ? "shot" : "shots"}.`;
+  }
   $$("[data-feed],[data-interval]", el).forEach(
     (b) =>
       (b.onchange = guard(async () => {

@@ -14,6 +14,7 @@ from pathlib import Path
 from .catalog import FIELDS, LIST_FIELDS, SOURCE_TIMECODE_FIELDS
 from .reference_privacy import (PRIVATE_SHOTDECK_FIELD, exact_motion_source_id,
                                 is_private_shotdeck_reference, retained_shotdeck_source)
+from .shotdeck import RIGHTS_FIELDS
 
 
 class Desk:
@@ -137,6 +138,10 @@ class Desk:
             if is_private_shotdeck_reference(payload):
                 metadata[PRIVATE_SHOTDECK_FIELD] = True
                 history = retained_shotdeck_source(payload)
+                supplied = {key: metadata[key] for key in RIGHTS_FIELDS if key in metadata}
+                if not history or (not exact_motion_source_id(payload)
+                                   and exact_motion_source_id({"original_provenance": supplied})):
+                    history = supplied
                 if history:
                     metadata["original_provenance"] = history
             shot = self.catalog.import_shot({**metadata, "image_base64": base64.b64encode(poster).decode()})

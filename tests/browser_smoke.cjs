@@ -1392,6 +1392,14 @@ function writeDeck(file, images, stem) {
   assert.equal(await video.getAttribute('src'), (await api('/api/desk/state')).clips[soundShot.id]);
   await inspector.getByRole('button', {name: 'Show still', exact: true}).click();
   await inspector.locator('.inspection-media img').waitFor();
+  await showMotion.click();
+  const playing = await video.elementHandle();
+  await playing.evaluate(element => { element.loop = true; element.muted = true; return element.play(); });
+  assert.equal(await playing.evaluate(element => element.paused), false);
+  await page.keyboard.press('Escape');
+  await inspector.waitFor({state: 'hidden'});
+  await page.waitForFunction(element => element.paused, playing);
+  await cardFor(linkedStill).locator('.still [data-inspect]').click();
   await inspector.getByRole('button', {name: 'Open clip details', exact: true}).click();
   await inspector.getByRole('heading', {name: 'Export clip', exact: true}).waitFor();
   await page.locator('#close-dialog').click();

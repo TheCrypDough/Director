@@ -22,7 +22,8 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from . import browse_index, search_index, shot_lifecycle
-from .reference_privacy import PRIVATE_SHOTDECK_FIELD, is_private_shotdeck_reference, retained_shotdeck_source
+from .reference_privacy import (PRIVATE_SHOTDECK_FIELD, exact_motion_source_id,
+                                is_private_shotdeck_reference, retained_shotdeck_source)
 from .search import CatalogQuery, annotation_words
 from .shotdeck import INBOX_NAME, RIGHTS_FIELDS, SOURCE_HOME, check_jpeg, exact_source, inbox_status, reference_metadata, refresh_inbox
 
@@ -480,8 +481,19 @@ class Catalog:
                     restored_metadata = {}
                     if private_shotdeck and not is_private_shotdeck_reference(shot):
                         restored_metadata[PRIVATE_SHOTDECK_FIELD] = True
-                    if private_history and not retained_shotdeck_source(shot):
-                        restored_metadata["original_provenance"] = private_history
+                    if private_history:
+                        previous = retained_shotdeck_source(shot)
+                        previous_id = exact_motion_source_id(shot)
+                        supplied_id = exact_motion_source_id({"original_provenance": private_history})
+                        if previous_id and supplied_id and previous_id != supplied_id:
+                            raise ValueError("This motion clip already has a different ShotDeck source.")
+                        if not previous or (supplied_id and not previous_id):
+                            original_rights = shot.get("original_provenance")
+                            if original_rights and not shot.get("prior_provenance"):
+                                restored_metadata["prior_provenance"] = original_rights
+                            restored_metadata["original_provenance"] = private_history
+                            if supplied_id and not shot.get("source_url"):
+                                restored_metadata["source_url"] = private_history["source_url"]
                     if user_import and not shot.get("metadata_edited_at"):
                         if media_type and not shot.get("media_type"):
                             restored_metadata["media_type"] = media_type

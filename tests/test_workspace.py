@@ -518,14 +518,22 @@ class WorkspaceHTTP(unittest.TestCase):
         subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=size=128x96:rate=12",
                         "-t","1","-pix_fmt","yuv420p",str(path)],check=True)
         video = base64.b64encode(path.read_bytes()).decode()
+        unlinked = self.fetch("/api/desk/import-clip", {"video_base64": video, "title": "Camera test"})
         shot = self.fetch("/api/desk/import-clip", {
-            "video_base64": video, "title": "Camera test",
+            "video_base64": video, "title": "Suggested replacement caption",
             "source_name": "ShotDeck official motion export",
             "source_url": "https://shotdeck.com/shots?search=Camera+test&shotId=TESTCLIP",
         })
+        self.assertEqual(shot["id"], unlinked["id"])
+        self.assertEqual(shot["title"], "Camera test")
+        with self.assertRaises(urllib.error.HTTPError) as conflicting_link:
+            self.fetch("/api/desk/import-clip", {"video_base64": video,
+                       "source_url": "https://shotdeck.com/shots?shotId=OTHERREF"})
+        self.assertEqual(conflicting_link.exception.code, 400)
+        self.assertEqual(self.fetch("/api/shots/" + shot["id"])["source_url"], shot["source_url"])
         self.assertEqual(self.fetch("/api/shots?collection=shotdeck")["total"], 0)
         with self.assertRaises(urllib.error.HTTPError) as changed_source:
-            self.fetch("/api/shots/" + shot["id"], {"source_name": "Personal import"}, method="PUT")
+            self.fetch("/api/shots/" + shot["id"], {"source_name": "Unrelated source"}, method="PUT")
         self.assertEqual(changed_source.exception.code, 400)
         self.assertNotIn("source_timecode", shot)
         edited = self.fetch("/api/shots/" + shot["id"], {"source_timecode": "00:01:04"}, method="PUT")
