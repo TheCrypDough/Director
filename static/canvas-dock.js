@@ -17,14 +17,14 @@ export function dragPin(node, board, frame) {
 
 export async function movePin(ctx, transfer, position) {
   const pin = JSON.parse(transfer.getData(pinDrag));
-  if (pin.board !== ctx.state.board.id) return;
+  if (pin.board !== ctx.state.board?.id) return;
   const { board } = await ctx.api("/api/studio/boards/" + encodeURIComponent(pin.board));
   const frame = board.frames.find(item => item.id === pin.frame);
-  if (!frame || ctx.state.board.id !== pin.board) return;
+  if (!frame || ctx.state.board?.id !== pin.board) return;
   if (position) Object.assign(frame, position);
   else board.frames = board.frames.filter(item => item.id !== pin.frame);
   const result = await ctx.api("/api/studio/boards/" + encodeURIComponent(board.id), board, "PUT");
-  if (ctx.state.board.id !== board.id) return;
+  if (ctx.state.board?.id !== board.id) return;
   ctx.state.board = result.board;
   if (ctx.state.page === "canvas" || ctx.state.page === "film") await ctx.route();
   else await ctx.sidebars();
@@ -50,7 +50,7 @@ export function installCanvasDock(ctx) {
   window.addEventListener("director:dialog", update);
   dialog.addEventListener("close", update);
   document.addEventListener("click", guard(async event => {
-    if (!event.target.closest("[data-canvas-toggle]") || !ctx.state.board) return;
+    if (!event.target.closest("[data-canvas-toggle]")) return;
     ctx.state.canvasOpen = !ctx.state.canvasOpen;
     await ctx.sidebars();
   }));

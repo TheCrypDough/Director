@@ -24,7 +24,9 @@ const state = {
   page: "library",
   board: null,
   boards: [],
+  activeBoardIds: new Set(),
   folders: [],
+  projectView: "active",
   desk: null,
   libraryCollection: "shotdeck",
   filters: {},
@@ -76,21 +78,22 @@ async function updateBoards() {
   const data = await api("/api/studio/boards");
   state.boards = data.boards;
   state.folders = data.folders;
+  state.activeBoardIds = new Set(data.active_board_ids);
   const saved = state.board?.id || localStorage.getItem("director.project");
-  const choice =
-    state.boards.find((x) => x.id === saved) ||
-    state.boards.find((x) => x.id === data.active_board_id) ||
-    state.boards[0];
-  if (choice)
-    state.board = (await api("/api/studio/boards/" + choice.id)).board;
-  localStorage.setItem("director.project", state.board.id);
+  const id = state.activeBoardIds.has(saved) ? saved : data.active_board_id;
+  state.board = state.boards.find(board => board.id === id) || null;
+  if (state.board) localStorage.setItem("director.project", state.board.id);
+  else localStorage.removeItem("director.project");
 }
 async function selectBoard(id) {
-  state.board = (await api("/api/studio/boards/" + id)).board;
-  rememberBoard(state.board);
+  const { board, active } = await api("/api/studio/boards/" + id);
+  if (!active) return false;
+  state.board = board;
+  rememberBoard(board);
   localStorage.setItem("director.project", id);
   await sidebars();
   if (["film", "canvas"].includes(state.page)) await route();
+  return true;
 }
 async function shotPins(ids, start = 0, position) {
   const shots = await Promise.all(
@@ -124,7 +127,8 @@ function rememberBoard(board) {
   const index = state.boards.findIndex(item => item.id === board.id);
   if (index < 0) state.boards.push(board);
   else state.boards[index] = board;
-  if (state.board.id === board.id) state.board = board;
+  state.activeBoardIds.add(board.id);
+  if (state.board?.id === board.id) state.board = board;
 }
 async function finishPin(board, count) {
   rememberBoard(board);
@@ -132,7 +136,8 @@ async function finishPin(board, count) {
   await sidebars();
   toast(`${count === 1 ? "Shot" : `${count} shots`} pinned to ${board.title}`);
 }
-async function pin(ids, position, boardId = state.board.id) {
+async function pin(ids, position, boardId = state.board?.id) {
+  if (!boardId) throw Error("Create or restore a project before pinning shots.");
   const path = "/api/studio/boards/" + boardId;
   const { board } = await api(path);
   board.frames.push(...await shotPins(ids, board.frames.length, position));
@@ -142,6 +147,7 @@ async function pin(ids, position, boardId = state.board.id) {
 async function createBoardWithShots(data, ids) {
   const frames = await shotPins(ids);
   const { board } = await api("/api/studio/boards", { ...data, frames });
+  if (!state.board) await selectBoard(board.id);
   await finishPin(board, ids.length);
 }
 function openCanvas() {
@@ -186,15 +192,23 @@ async function sidebars() {
   document.body.classList.toggle("left-open", !left.hidden);
   document.body.classList.toggle("right-open", !right.hidden);
   if (state.left === "projects") mountProjectSidebar(left, ctx, newProject);
-  if (state.left === "chat") mountChat(left, ctx, "sidebar");
+  if (state.left === "chat") mountWorkspaceChat(left, "sidebar");
   if (state.left)
     $(".shut", left).onclick = () => {
       state.left = "";
       sidebars();
     };
   if (!right.hidden) mountCanvasDrawer(right, ctx);
-  if (!floating.hidden) mountChat(floating, ctx, "floating");
+  if (!floating.hidden) mountWorkspaceChat(floating, "floating");
   $("#float-chat").setAttribute("aria-expanded", String(state.chatFloat));
+}
+function mountWorkspaceChat(el, mode) {
+  if (state.board) return mountChat(el, ctx, mode);
+  el.innerHTML = `<header class="panel-head"><h2>${mode === "floating" ? "Ask Director" : "AI chat"}</h2><button class="icon-btn shut" aria-label="Close chat">${icon("close")}</button></header><p>Create or restore a project to start a conversation.</p>`;
+  if (mode === "floating") $(".shut", el).onclick = () => {
+    state.chatFloat = false;
+    sidebars();
+  };
 }
 $("#float-chat").onclick = guard(async () => {
   state.chatFloat = !state.chatFloat;
@@ -234,8 +248,10 @@ async function route() {
       await mountLibrary(mount, ctx);
     if (state.page === "discover") await mountDiscover(mount, ctx);
     if (state.page === "canvas") await mountCanvas(mount, ctx);
-    if (state.page === "film")
-      cleanupPage = mountProduction(mount, state.board, api);
+    if (state.page === "film") {
+      if (state.board) cleanupPage = mountProduction(mount, state.board, api);
+      else mount.innerHTML = '<header class="page-head"><h1>Production</h1></header><p>Create or restore a project from Projects to open production.</p>';
+    }
     if (state.page === "book") await mountKnowledge(mount, api);
     if (state.page === "feeds") await mountSources(mount, ctx);
   } catch (error) {

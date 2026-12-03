@@ -29,8 +29,8 @@ MAX_IMAGE = 16 * 1024 * 1024
 USER_AGENT = "Director/0.1 (+https://github.com/TheCrypDough/Director)"
 FIELDS = ("film", "year", "director", "cinematographer", "shot_size", "composition",
           "lighting", "time_of_day", "interior_exterior", "location", "aspect_ratio", "genre", "camera_angle", "lens", "camera", "movement")
-LIST_FIELDS = ("tags", "colors")
-FACET_FIELDS = {**{name: name for name in FIELDS + ("source_name",)}, "tag": "tags", "color": "colors"}
+LIST_FIELDS = ("tags", "colors", "shot_type")
+FACET_FIELDS = {**{name: name for name in FIELDS + ("source_name", "shot_type")}, "tag": "tags", "color": "colors"}
 DIRECTOR_ORIGINAL = "director_original"
 ORIGINALS_SOURCE = "Director originals"
 ORIGINALS_METADATA = "AI-generated with OpenAI ImageGen; cinematic metadata annotated for Director"
@@ -47,7 +47,17 @@ def clean(value, limit=4000):
     return html.unescape(re.sub(r"<[^>]*>", "", str(value or "")))[:limit].strip()
 
 
+def list_metadata(key, values):
+    if isinstance(values, str):
+        values = values.split(",")
+    if not isinstance(values, list):
+        raise ValueError(key + " must be an array or comma-separated text.")
+    cleaned = (clean(value, 80) for value in values)
+    return list(dict.fromkeys(value for value in cleaned if value))[:40]
+
+
 def visible_shot(shot):
+    shot.setdefault("shot_type", [])
     if shot.get("provenance_kind") == "shotdeck_reference":
         shot["subject_title"] = shot["title"]
         if shot["shot_size"]:
@@ -352,6 +362,8 @@ class Catalog:
                     for key in ("film", "year", "shot_size"):
                         if not shot.get(key) and not shot.get("metadata_edited_at"):
                             shot[key] = clean(payload.get(key), 300)
+                    if not shot.get("shot_type") and not shot.get("metadata_edited_at"):
+                        shot["shot_type"] = list_metadata("shot_type", payload.get("shot_type", []))
                     if not shot.get("title") or shot["title"] == "Untitled still":
                         shot["title"] = clean(payload.get("title"), 300) or shot["original_filename"]
                     db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
@@ -366,10 +378,7 @@ class Catalog:
             sid = "shot-" + digest[:20]
             shot = {key: clean(payload.get(key), 300) for key in FIELDS}
             for key in LIST_FIELDS:
-                values = payload.get(key, [])
-                if isinstance(values, str):
-                    values = values.split(",")
-                shot[key] = list(dict.fromkeys(clean(x, 80) for x in values if clean(x, 80)))[:40]
+                shot[key] = list_metadata(key, payload.get(key, []))
             shot.update(id=sid, title=clean(payload.get("title"), 300) or "Untitled still",
                         description=clean(payload.get("description")),
                         source_name=clean(payload.get("source_name"), 300) or "Personal import",
@@ -461,12 +470,7 @@ class Catalog:
                     shot[key] = clean(payload[key], 4000 if key == "description" else 2000 if key in rights_fields else 300)
             for key in LIST_FIELDS:
                 if key in payload:
-                    values = payload[key]
-                    if isinstance(values, str):
-                        values = values.split(",")
-                    if not isinstance(values, list):
-                        raise ValueError(key + " must be an array or comma-separated text.")
-                    shot[key] = list(dict.fromkeys(clean(v, 80) for v in values if clean(v, 80)))[:40]
+                    shot[key] = list_metadata(key, payload[key])
             if not shot.get("title"):
                 shot["title"] = "Untitled still"
             shot.setdefault("original_provenance", {key: shot.get(key, "") for key in rights_fields})

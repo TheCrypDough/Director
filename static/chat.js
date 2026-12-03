@@ -94,7 +94,7 @@ function mountChat(el, ctx, mode) {
     renderSeq.get(el) === rev &&
     !el.hidden &&
     el.contains(history) &&
-    ctx.state.board.id === b.id;
+    ctx.state.board?.id === b.id;
   function paint(turns) {
     if (!current()) return;
     history.innerHTML = turns.length

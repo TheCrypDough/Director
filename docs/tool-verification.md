@@ -1,12 +1,45 @@
 # REA and Craft Anything verification
 
-Version 2 · 2026-12-02 UTC. Canonical record of local tool runs against Director's public application assets and publisher-authored ShotDeck documentation. The ShotDeck runs used inert local HTML with outbound browser requests blocked. Application code, private accounts and the licensed catalog stayed outside the investigation.
+Version 3 · 2026-12-02. Canonical record of the member-screen walkthrough and local tool runs. The earlier REA runs on publisher documentation used inert local HTML with outbound requests blocked. The latest member observations come from the signed-in browser's visible controls. REA inspected Director separately on loopback.
 
 ## Scope and provenance
 
 ShotDeck's November 18, 2026 product announcement describes natural-language search with craft filters, clip trimming and MP4/GIF export, curated discovery, favorites and deck organization, PDF export, public links and mobile access. The Help Center article documents deck-level viewer and editor roles, a public view limited to 50 images, link rotation, and folder sharing with an independently copied folder structure. These are the publisher's workflow descriptions. [Product announcement](https://community.shotdeck.com/introducing-the-all-new-shotdeck/), [Help Center article](https://help.shotdeck.com/decks/share-you-decks/).
 
 The small [public-reference-workflow.js](evidence/public-reference-workflow.js) artifact is Director's earlier requirement model of the announcement. REA parsed it as a separate check. The newer document runs used the publisher's actual prose and heading structure, and the resulting workflow comparison is a manual assessment.
+
+## Signed-in screen inventory
+
+The paid walkthrough followed the main navigation and opened title, shot, deck, export, sharing, notifications and account surfaces. The descriptions below record behavior observed on December 2. Screen arrangements, graphics and publisher content belong to ShotDeck. Director implements its workflows in the contact-sheet, project and canvas interface described in [Director's design](../DESIGN.md).
+
+| Screen or state | Observed member behavior | Director coverage and gaps |
+| --- | --- | --- |
+| Discover | Images lead into current titles. Separate sections surface trending films and role-based filmmaker and performer lists. | Recent stills and craft shortcuts use the local library. Publisher trends and curation need a source. |
+| Titles | Search, poster, list and text views, multi-select, and filters for release year, genre, media type, time period, technical specifications and curated collections. | Grid and list modes, exact year and genre filters, key credits and combined browsing across selected local titles. Posters, editorial taxonomies and media type are outstanding. |
+| Title details | Credits and featured frames in a detail sheet. **See all shots** opens a title-filtered library with a synopsis and provider links. | Title details show locally supplied credits and open the filtered library. Synopses, watch providers and publisher-featured selections are outstanding. |
+| Shots | Search and visual-query button, active filters, several grid and list modes, a full-screen control, multi-select and release, popularity, recent and random sort choices. | Metadata and craft-phrase search, visual matching, multi-select, exact facets and sorting work locally. Several view modes, popularity and a number of advanced facets remain outstanding. |
+| Shot inspector | Large still, deck and favorite actions, color palette, tags, distinct frame size and shot classification, crew and timecode. Separate tabs show related compositions and more frames from the same title. Motion controls offer play, edit and download where available. | Still detail, canvas pinning, favorites, ownership labels, visual matching and owned-clip trimming. Separate classifications are editable, filterable and shown beneath framing. Rich publisher palettes, synchronized source timecode and related-shot detail views remain outstanding. |
+| Add to deck | A searchable picker carries the current single or multi-shot selection into one or more destinations. | Add a selection to a local project without leaving the active canvas. Adding to several destinations in one action remains outstanding. |
+| Decks and Favorites | Search deck names, create decks or folders, browse favorites, sort and select deck contents, and add an individual caption. | Projects, nested decks, favorites, sequence ordering and shot notes work locally. The project sidebar and canvas provide the workflow. |
+| Archive and Trash | Separate lists for folders, decks and shots. Deck actions include archive and trash; the Trash view exposes permanent emptying. | Reversible project and deck lifecycle with restore. Individual shot recovery and permanent purge are outside the current implementation. |
+| Export | The paid account offered full-size JPG ZIP or presentation PDF for the selected deck. | Private ShotDeck ZIP intake, Director still ZIPs, contact sheets and editable project files. Select multiple source ZIPs to import independently in order. |
+| Share | The dialog exposes account invitations with access roles and a view-only link. | Optional, revocable static snapshots with link replacement. Account invitations and live collaborative editing remain outstanding. |
+| Community | A separate public editorial site covers news, Tuesday Drops, articles, interviews and recreations. | The sources screen links to the publisher's drop announcements. Director's field guide contains local craft resources. |
+| Notifications and account menu | All/Unread views and routes to account, help, title suggestions and gifting. | Source and production statuses are local. Publisher notifications and account services have no Director counterpart. |
+
+### Paid deck import
+
+A new reference deck contained three selected frames from *The History of Sound*. The browser's official export produced a ZIP of three JPGs. Director's local import kept their filenames and served each image byte for byte. Replaying the ZIP added zero duplicates. Framing and classifications were checked against the three member inspector views. Director records the distributor's 2025 release year. These selected images live in the owner's workspace. Only code and documentation belong in the repository. [Export guide](https://help.shotdeck.com/decks/export-a-deck/) · [ShotDeck terms](https://crunch.shotdeck.com/welcome/terms) · [Distributor credits and release year](https://mubi.com/en/gb/films/the-history-of-sound)
+
+### REA browser measurements
+
+The official REA 7.0.0 `inspect-web-page` command ran against three states of a temporary Director workspace. Chromium was limited to that workspace's loopback origin. The title preview used a synthetic fixture still. The member account was observed separately using the in-app browser, and these tool records contain only local Director evidence.
+
+| Director screen | DOM nodes | Accessibility nodes | Verified controls |
+| --- | ---: | ---: | --- |
+| Deck ZIP picker | 241 | 52 | Accessible file input and import action. Playwright confirmed the input accepts more than one file. |
+| Titles | 271 | 163 | Title search, release year and browsing the selected titles. |
+| Projects | 311 | 199 | Archive and Trash views. |
 
 ## REA on the publisher's documents
 

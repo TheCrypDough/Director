@@ -36,7 +36,7 @@ Use **Projects → New folder** to organize projects and sub-decks. From a still
 
 Your workspace has a private feed of imported ShotDeck references. It lists the original images and their saved framing labels, and updates when another export arrives. [Private feed and pagination](docs/sources.md#private-shotdeck-feed)
 
-Save new personal deck ZIPs in `shotdeck-inbox` inside your Director data folder. Director checks the folder while open and imports new frames automatically. Running the native `--sync` command checks it with the interface closed. Repeat exports preserve your pins and framing edits. **New on ShotDeck** opens the publisher’s current releases. Other configured feeds refresh under **All references**. [Source settings and scheduling](docs/sources.md#refresh-with-the-interface-closed)
+Select one or more personal deck ZIPs in the import picker. Director keeps successful imports and lets you retry any files that fail. For automatic intake, save new ZIPs in `shotdeck-inbox` inside your Director data folder. Director checks the folder while open. Running the native `--sync` command checks it with the interface closed. Repeat exports preserve your pins and framing edits. **New on ShotDeck** opens the publisher’s current releases. Other configured feeds refresh under **All references**. [Source settings and scheduling](docs/sources.md#refresh-with-the-interface-closed)
 
 ## Field guide and skills
 
