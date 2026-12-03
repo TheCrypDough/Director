@@ -10,7 +10,7 @@ import unittest
 import urllib.request
 
 from director.server import LocalServer
-from media_fixtures import JPEG, deck
+from media_fixtures import JPEG, PATTERN_JPEG, deck
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,6 +56,68 @@ class ExportInboxFlowTests(unittest.TestCase):
         self.assertEqual(refreshed["status"], status)
         self.assertEqual(refreshed["sources"], [])
         return refreshed
+
+    def change_inbox(self, workspace, *command, expect_success=True):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "desktop_launcher.py"), *map(str, command), "--data-dir", str(workspace)],
+            cwd=ROOT, capture_output=True, text=True, timeout=20,
+        )
+        self.assertEqual(result.returncode, 0 if expect_success else 1, result.stderr)
+        return json.loads(result.stdout) if expect_success else result.stderr
+
+    def test_chosen_inbox_persists_and_waits_for_a_completed_export(self):
+        with TemporaryDirectory(prefix="director-export-inbox-") as directory:
+            root = Path(directory)
+            workspace = root / "workspace"
+            watched = root / "Private archive" / "Decks cinéma"
+            watched.mkdir(parents=True)
+            gallery = "/api/shots?collection=shotdeck"
+            with running_workspace(workspace) as origin:
+                default = request_json(origin, "/api/sources")["shotdeck_inbox"]
+                self.assertFalse(default["custom_folder"])
+                status = self.change_inbox(workspace, "--set-shotdeck-inbox", watched)
+                self.assertTrue(status["custom_folder"])
+                exposed = request_json(origin, "/api/sources")["shotdeck_inbox"]
+                self.assertEqual(exposed, {"folder": watched.name, "custom_folder": True,
+                                           "imported_decks": 0, "retrying": 0, "last_error": ""})
+
+            name = "Personal deck.zip"
+            default_archive = workspace / default["folder"] / name
+            default_archive.write_bytes(deck(("Default reference.jpg", PATTERN_JPEG)).getvalue())
+            watched_archive = watched / name
+            downloaded = watched_archive.with_suffix(".zip.crdownload")
+            contents = deck(("Watched reference.jpg", JPEG)).getvalue()
+            downloaded.write_bytes(contents)
+            self.assertEqual(self.refresh_closed_workspace(workspace)["imported"], 0)
+            downloaded.rename(watched_archive)
+            self.assertEqual(self.refresh_closed_workspace(workspace)["imported"], 1)
+            self.assertNotIn("shotdeck_inbox", self.refresh_closed_workspace(workspace))
+            self.assertEqual(watched_archive.read_bytes(), contents)
+
+            with running_workspace(workspace) as origin:
+                shot, = request_json(origin, gallery)["shots"]
+                self.assertEqual(shot["original_sha256"], sha256(JPEG).hexdigest())
+                request_json(origin, "/api/shots/" + shot["id"], {"subject_title": "Owner note"}, "PUT")
+
+            unavailable = watched.with_name("Shelf offline")
+            watched.rename(unavailable)
+            missing = self.refresh_closed_workspace(workspace, status="partial")["shotdeck_inbox"]
+            self.assertEqual((missing["custom_folder"], missing["folder"], missing["imported"]), (True, watched.name, 0))
+            self.assertTrue(missing["last_error"])
+            self.assertFalse(watched.exists())
+            self.assertTrue(self.change_inbox(workspace, "--set-shotdeck-inbox", watched, expect_success=False))
+            unavailable.rename(watched)
+            self.assertNotIn("shotdeck_inbox", self.refresh_closed_workspace(workspace))
+
+            reset = self.change_inbox(workspace, "--reset-shotdeck-inbox")
+            self.assertFalse(reset["custom_folder"])
+            self.assertEqual(self.refresh_closed_workspace(workspace)["imported"], 1)
+            with running_workspace(workspace) as origin:
+                retained = request_json(origin, "/api/shots/" + shot["id"])
+                self.assertEqual(retained["subject_title"], "Owner note")
+                self.assertEqual(request_json(origin, gallery)["total"], 2)
+                with fetch(origin, retained["image_url"]) as image:
+                    self.assertEqual(image.read(), JPEG)
 
     def test_open_gallery_observes_committed_metadata_at_the_same_count(self):
         with TemporaryDirectory(prefix="director-export-inbox-") as directory:

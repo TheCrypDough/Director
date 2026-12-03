@@ -4,12 +4,16 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
+import lzma
+import os
 from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
+import zipfile
 
 from director.catalog import Catalog
 from director.server import LocalServer
@@ -24,6 +28,57 @@ class ShotDeckImportTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.catalog = Catalog(self.root)
+
+    def test_inbox_continues_after_a_decoder_rejects_one_archive(self):
+        self.assert_inbox_continues_after_decoder_error(lzma.LZMAError)
+
+    def test_inbox_continues_after_a_zstd_decoder_error(self):
+        try:
+            from compression.zstd import ZstdError
+        except ImportError:
+            self.skipTest("This Python does not support Zstandard ZIP members.")
+        self.assert_inbox_continues_after_decoder_error(ZstdError)
+
+    def test_inbox_rejects_a_directory_replaced_during_enumeration(self):
+        root = self.root.resolve()
+        watched, replacement = root / "Chosen exports", root / "Different exports"
+        watched.mkdir()
+        replacement.mkdir()
+        (replacement / "Different export.zip").write_bytes(deck(("Different frame.jpg", JPEG)).getvalue())
+        self.catalog.set_shotdeck_inbox(watched)
+        scan = os.scandir
+
+        def replace_on_scan(path):
+            if Path(path) == watched:
+                watched.rename(root / "Original folder moved here")
+                replacement.rename(watched)
+            return scan(path)
+
+        with patch.object(os, "scandir", replace_on_scan):
+            result = self.catalog.sync()
+        self.assertEqual((result["status"], result["imported"]), ("partial", 0))
+        self.assertIn("inbox changed", result["shotdeck_inbox"]["last_error"])
+        self.assertEqual(self.catalog.search({"collection": "shotdeck"})["total"], 0)
+
+    def assert_inbox_continues_after_decoder_error(self, decoder_error):
+        inbox = self.catalog.shotdeck_inbox_path()
+        (inbox / "First.zip").write_bytes(deck(("Unreadable.jpg", JPEG)).getvalue())
+        (inbox / "Second.zip").write_bytes(deck(("Readable.jpg", PATTERN_JPEG)).getvalue())
+        read = zipfile.ZipFile.read
+
+        def decode(archive, member, *args, **kwargs):
+            if member.filename == "Unreadable.jpg":
+                raise decoder_error("Unreadable test member")
+            return read(archive, member, *args, **kwargs)
+
+        with patch.object(zipfile.ZipFile, "read", decode):
+            batch = self.catalog.sync()
+        self.assertEqual((batch["status"], batch["imported"]), ("partial", 1))
+        inbox_status = batch["shotdeck_inbox"]
+        self.assertEqual((inbox_status["attempted"], inbox_status["processed"], inbox_status["retrying"]), (2, 1, 1))
+        self.assertTrue(inbox_status["last_error"].startswith("First.zip:"))
+        shot, = self.catalog.search({"collection": "shotdeck"})["shots"]
+        self.assertEqual(self.catalog.media_path(shot["id"]).read_bytes(), PATTERN_JPEG)
 
     def test_exact_jpeg_and_scoped_facets_without_inferred_metadata(self):
         self.catalog.import_shot({"image_base64": base64.b64encode(PATTERN_JPEG).decode(), "film": "Synthetic local project"})

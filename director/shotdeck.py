@@ -1,8 +1,9 @@
 """Read an owner's JPEG deck export into the local reference library."""
 from contextlib import ExitStack, contextmanager
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import hashlib
 import json
+import lzma
 import os
 import re
 import stat
@@ -13,6 +14,14 @@ import zlib
 
 from . import browse_index
 from .framing import PHOTOSHOP_APP13, XMP_APP1, label, resolve_labels
+
+ZIP_READ_ERRORS = (zipfile.BadZipFile, NotImplementedError, EOFError, zlib.error, lzma.LZMAError)
+try:
+    from compression.zstd import ZstdError
+except ImportError:
+    pass
+else:
+    ZIP_READ_ERRORS += (ZstdError,)
 
 MAX_ARCHIVE = 256 * 1024 * 1024
 MAX_ENTRIES = 10000
@@ -278,7 +287,7 @@ def import_deck(catalog, archive, defaults=None, *, complete=None, deck_metadata
                     if complete:
                         complete(db)
                 rollback.pop_all()
-    except (zipfile.BadZipFile, NotImplementedError, EOFError, zlib.error) as error:
+    except ZIP_READ_ERRORS as error:
         raise ValueError("The file is not a complete, supported ShotDeck JPEG ZIP.") from error
     result = {"imported": imported, "total": len(images), "ids": list(ids)}
     if deck_metadata is not None:
@@ -301,13 +310,20 @@ def receive_deck(catalog, stream, size, defaults=None):
         return import_deck(catalog, archive, defaults)
 
 
+def inbox_location(catalog, db):
+    row = db.execute("SELECT folder FROM shotdeck_inbox_settings WHERE id=1").fetchone()
+    return (Path(row[0]), True) if row else (catalog.data_dir / INBOX_NAME, False)
+
+
 def inbox_status(catalog):
     with catalog._db() as db:
+        db.execute("BEGIN")
+        path, custom = inbox_location(catalog, db)
         done, retries = db.execute("SELECT count(*) FILTER (WHERE error=''), count(*) FILTER (WHERE error!='') FROM shotdeck_inbox").fetchone()
         folder = db.execute("SELECT error FROM shotdeck_inbox_status WHERE id=1").fetchone()
         failed = db.execute("SELECT name,error FROM shotdeck_inbox WHERE error!='' ORDER BY checked DESC LIMIT 1").fetchone()
     error = (folder[0] if folder else "") or (f"{failed[0]}: {failed[1]}" if failed else "")
-    return dict(folder=INBOX_NAME, imported_decks=done, retrying=retries, last_error=error)
+    return dict(folder=path.name, custom_folder=custom, imported_decks=done, retrying=retries, last_error=error)
 
 
 def file_signature(info):
@@ -318,11 +334,37 @@ def is_link(info):
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
 
 
-def inbox_files(folder):
-    folder.mkdir(exist_ok=True)
+def check_inbox_directory(folder, *, canonical=False, expected=None):
     info = folder.lstat()
     if is_link(info) or not stat.S_ISDIR(info.st_mode):
-        raise ValueError("The ShotDeck inbox must be a local workspace directory.")
+        raise ValueError("The ShotDeck inbox must be a regular local directory.")
+    if (canonical and folder.resolve(strict=True) != folder
+            or expected is not None and not os.path.samestat(expected, info)):
+        raise ValueError("The ShotDeck inbox changed during refresh and will be checked again.")
+    return info
+
+
+def custom_inbox_path(folder):
+    def check_local(path):
+        if not path.is_absolute() or path == Path(path.anchor) or str(path).startswith(("//", "\\\\")):
+            raise ValueError("Choose a local ShotDeck inbox folder with an absolute path below a drive or filesystem root.")
+
+    path = Path(folder)
+    check_local(path)
+    try:
+        check_inbox_directory(path)
+        path = path.resolve(strict=True)
+        check_local(path)
+        check_inbox_directory(path)
+    except (OSError, RuntimeError) as error:
+        raise ValueError("Choose an existing local ShotDeck inbox folder.") from error
+    return path
+
+
+def inbox_files(folder, *, custom=False):
+    if not custom:
+        folder.mkdir(exist_ok=True)
+    directory = check_inbox_directory(folder, canonical=custom)
     files = {}
     with os.scandir(folder) as entries:
         for index, entry in enumerate(entries):
@@ -341,7 +383,8 @@ def inbox_files(folder):
                 except FileNotFoundError:
                     sidecar = None
                 files[entry.name] = (file_signature(info), sidecar)
-    return files
+    check_inbox_directory(folder, canonical=custom, expected=directory)
+    return directory, files
 
 
 @contextmanager
@@ -376,8 +419,9 @@ def combined_signature(signatures):
     return archive if sidecar is None else archive + "|" + sidecar
 
 
-def import_inbox_file(catalog, folder, name, signatures, checked):
+def import_inbox_file(catalog, folder, name, signatures, checked, check_folder):
     archive, sidecar = signatures
+    check_folder()
     with ExitStack() as files:
         stream, check_zip = files.enter_context(inbox_stream(folder / name, archive, "ZIP"))
         metadata = None
@@ -387,6 +431,7 @@ def import_inbox_file(catalog, folder, name, signatures, checked):
             metadata = read_inbox_metadata(source)
 
         def complete(db):
+            check_folder()
             check_zip()
             if sidecar is not None:
                 check_sidecar()
@@ -397,11 +442,12 @@ def import_inbox_file(catalog, folder, name, signatures, checked):
 
 
 def refresh_inbox(catalog):
-    folder = catalog.data_dir / INBOX_NAME
+    with catalog._db() as db:
+        folder, custom = inbox_location(catalog, db)
     checked = time.time()
     result = dict(attempted=0, processed=0, imported=0, enriched=0, queued=0)
     try:
-        files = inbox_files(folder)
+        directory, files = inbox_files(folder, custom=custom)
     except (OSError, ValueError) as error:
         message = error.strerror if isinstance(error, OSError) else str(error)
         with catalog._db() as db:
@@ -419,10 +465,14 @@ def refresh_inbox(catalog):
         if previous != signature or (failures and retry_at <= checked):
             candidates.append((failures if previous == signature else 0, name, signatures))
     result["queued"] = max(0, len(candidates) - INBOX_BATCH)
+
+    def check_folder():
+        check_inbox_directory(folder, canonical=custom, expected=directory)
+
     for failures, name, signatures in sorted(candidates)[:INBOX_BATCH]:
         result["attempted"] += 1
         try:
-            batch = import_inbox_file(catalog, folder, name, signatures, checked)
+            batch = import_inbox_file(catalog, folder, name, signatures, checked, check_folder)
             result["imported"] += batch["imported"]
             result["enriched"] += batch.get("enriched", 0)
             result["processed"] += 1

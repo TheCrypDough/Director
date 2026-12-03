@@ -1252,6 +1252,10 @@ dialog.wide {
 .source-row h2 {
   font-size: 17px;
 }
+.source-row > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .source-row p,
 .source-row label {
   font-size: 13px;

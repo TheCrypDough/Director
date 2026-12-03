@@ -14,8 +14,11 @@ const root = path.resolve(__dirname, '..');
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'director-browser-smoke-'));
 const hosted = path.join(fixture, 'static-output');
 const workspace = path.join(fixture, 'private');
+const inbox = path.join(fixture, 'Decks cinéma');
 fs.mkdirSync(hosted);
+fs.mkdirSync(inbox);
 const python = process.env.PYTHON || 'python';
+execFileSync(python, ['desktop_launcher.py', '--set-shotdeck-inbox', inbox, '--data-dir', workspace], {cwd: root});
 const server = spawn(python, ['-m', 'director', '--port', '0', '--no-browser', '--data-dir', workspace], {
   cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
   env: {...process.env, DIRECTOR_SHARE_DIR: hosted, DIRECTOR_SHARE_BASE_URL: 'https://snapshot.example.invalid/'}
@@ -483,12 +486,11 @@ function writeDeck(file, images, stem) {
   const deck = path.join(fixture, 'synthetic-deck.zip');
   writeDeck(deck, fixtureImages.slice(0, 2), 'Synthetic frame');
   await page.getByRole('button', {name: 'Choose a deck ZIP', exact: true}).click();
-  await page.getByText('shotdeck-inbox', {exact: true}).waitFor();
+  await page.getByText(/save exported deck ZIPs to your ShotDeck inbox/).waitFor();
   const fileInput = page.getByLabel('ShotDeck deck ZIP', {exact: true});
   await fileInput.setInputFiles(deck);
   const arrival = path.join(fixture, 'inbox-fixture.zip');
   writeDeck(arrival, fixtureImages.slice(2), 'Inbox frame');
-  const inbox = path.join(workspace, 'shotdeck-inbox');
   fs.renameSync(arrival, path.join(inbox, path.basename(arrival)));
   const deadline = Date.now() + 20000;
   let inboxTotal = 0;
@@ -504,7 +506,7 @@ function writeDeck(file, images, stem) {
   await page.clock.fastForward(6000);
   const inboxCard = page.locator('.shot-card').filter({hasText: 'Inbox frame 1'});
   await inboxCard.getByRole('button', {name: 'Set shot type', exact: true}).waitFor({timeout: 5000});
-  check('the running inbox imports a new ZIP into the open library after its import dialog closes');
+  check('the scheduled refresh imports a ZIP from the chosen folder into the open library after its import dialog closes');
 
   const inboxShotId = await inboxCard.getAttribute('data-shot');
   const openLibrary = await page.locator('#library-body').elementHandle();
@@ -781,6 +783,8 @@ function writeDeck(file, images, stem) {
 
   await page.locator('a[href="#feeds"]').click();
   const inboxStatus = page.getByRole('region', {name: 'ShotDeck inbox', exact: true});
+  await inboxStatus.getByText('Decks cinéma', {exact: true}).waitFor();
+  assert(!(await inboxStatus.textContent()).includes(fixture));
   await inboxStatus.getByText('1 deck processed', {exact: true}).waitFor();
   fs.writeFileSync(path.join(inbox, 'retry-fixture.zip'), 'Incomplete ZIP');
   await page.getByRole('button', {name: 'Refresh now', exact: true}).click();
@@ -788,7 +792,7 @@ function writeDeck(file, images, stem) {
   await inboxStatus.getByText(/retry-fixture\.zip/).waitFor();
   await page.reload();
   await inboxStatus.getByText(/retry-fixture\.zip/).waitFor();
-  check('Shot sources shows the saved inbox import count and retry error after reload');
+  check('Shot sources shows the selected folder name, import count, and retry error after reload');
 
   const originalBytes = await page.evaluate(() => {
     const image = document.createElement('canvas');
