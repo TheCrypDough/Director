@@ -510,18 +510,20 @@ def import_inbox_clip(catalog, folder, name, signatures, checked, check_folder):
         payload = {"title": title, **metadata, **rights, "original_provenance": rights}
         check_sources()
         desk = Desk(catalog.data_dir, catalog)
-        shot = desk.import_clip_bytes(payload, raw, check=check_sources)
-        asset = desk.clip_path(shot["id"])
-        with catalog._db() as db:
-            db.execute("BEGIN IMMEDIATE")
-            check_sources()
-            if asset is None:
+
+        def complete(db, shot):
+            row = db.execute("SELECT asset FROM desk.clips WHERE shot=?", (shot["id"],)).fetchone()
+            asset = desk.file("/clips/" + row[0]) if row else None
+            if asset is None or asset.suffix != ".mp4":
                 raise ValueError("The imported MP4 is unavailable and will be retried.")
             info = asset.lstat()
             if is_link(info) or not stat.S_ISREG(info.st_mode) or not info.st_size:
                 raise ValueError("The imported MP4 is unavailable and will be retried.")
-            db.execute("INSERT OR REPLACE INTO shotdeck_inbox VALUES (?,?,?,0,0,'')",
+            check_sources()
+            db.execute("INSERT OR REPLACE INTO main.shotdeck_inbox VALUES (?,?,?,0,0,'')",
                        (name, combined_signature(signatures), checked))
+
+        desk.import_clip_bytes(payload, raw, check=check_sources, complete=complete, verify_full=True)
 
 
 def refresh_inbox(catalog):

@@ -107,7 +107,7 @@ class Desk:
         return pairs
 
     @staticmethod
-    def ffmpeg(args):
+    def ffmpeg(args, *, failure="FFmpeg could not read this clip or encode the chosen range."):
         binary = shutil.which("ffmpeg")
         if not binary:
             raise ValueError("Install FFmpeg and restart Director to work with clips.")
@@ -118,7 +118,7 @@ class Desk:
         except subprocess.TimeoutExpired as exc:
             raise ValueError("Video took too long to process. Try a shorter clip.") from exc
         if result.returncode:
-            raise ValueError("FFmpeg could not read this clip or encode the chosen range.")
+            raise ValueError(failure)
 
     def import_clip(self, payload):
         raw = base64.b64decode(payload.get("video_base64", ""), validate=True)
@@ -160,27 +160,34 @@ class Desk:
             return asset, poster_digest, poster
         return None
 
-    def _make_poster(self, raw, digest):
+    def _prepare_poster(self, raw, digest, poster, *, verify_full):
+        if poster is not None and not verify_full:
+            return poster
         with tempfile.TemporaryDirectory(dir=self.dir) as temp:
             original = Path(temp) / "input.mp4"
             original.write_bytes(raw)
+            video = ["-f", "mov", "-i", str(original), "-map", "0:v:0"]
+            if verify_full:
+                self.ffmpeg(["-xerror", "-abort_on", "empty_output", *video, "-f", "null", "-"],
+                            failure="FFmpeg could not decode the complete MP4.")
+            if poster is not None:
+                return poster
             cover = Path(temp) / "poster.jpg"
-            self.ffmpeg(["-f", "mov", "-i", str(original), "-map", "0:v:0", "-frames:v", "1",
-                         "-vf", "scale=960:-2", str(cover)])
+            self.ffmpeg([*video, "-frames:v", "1", "-vf", "scale=960:-2", str(cover)])
             # Embed the movie identity so clips starting on the same frame have distinct posters.
             image = cover.read_bytes()
             if not image.startswith(b"\xff\xd8\xff"):
                 raise ValueError("FFmpeg did not return a JPEG clip poster.")
             return POSTER_IDENTITY_MARKER + digest.encode("ascii") + image[2:]
 
-    def import_clip_bytes(self, payload, raw, *, check=None):
+    def import_clip_bytes(self, payload, raw, *, check=None, complete=None, verify_full=False):
         if len(raw) > MAX_CLIP_BYTES or raw[4:8] != b"ftyp":
             raise ValueError("Choose an MP4 under 32 MiB.")
         digest = hashlib.sha256(raw).hexdigest()
         with self.catalog._db() as db:
             db.execute("ATTACH DATABASE ? AS desk", (str(self.db),))
             saved = self._saved_clip(db, digest, len(raw))
-        poster = saved[2] if saved and saved[2] is not None else self._make_poster(raw, digest)
+        poster = self._prepare_poster(raw, digest, saved[2] if saved else None, verify_full=verify_full)
         retained = FIELDS + LIST_FIELDS + SOURCE_TIMECODE_FIELDS + (
             "title", "attribution", "license", "description", "source_name", "source_url", "license_url",
         )
@@ -215,6 +222,8 @@ class Desk:
                 shot, _ = self.catalog._store(metadata, poster, user_import=True, transaction=db, rollback=rollback)
                 db.execute("INSERT OR IGNORE INTO desk.clips VALUES (?,?)", (shot["id"], asset))
                 db.execute("INSERT OR IGNORE INTO desk.clip_identities VALUES (?,?)", (shot["id"], digest))
+                if complete is not None:
+                    complete(db, shot)
             rollback.pop_all()
         return shot
 

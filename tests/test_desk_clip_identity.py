@@ -42,21 +42,33 @@ class ClipIdentityTests(unittest.TestCase):
         self.assertEqual(self.catalog.get(original["id"])["source_url"], recovered["source_url"])
 
     def test_changed_source_and_failed_transaction_leave_no_clip_or_poster(self):
+        incomplete_shots = []
+
         def generate_poster(args):
             Path(args[-1]).write_bytes(JPEG)
 
         def changed():
             raise ValueError("changed during import")
 
+        def fail_completion(db, shot):
+            asset, = db.execute("SELECT asset FROM desk.clips WHERE shot=?", (shot["id"],)).fetchone()
+            self.assertEqual((self.desk.dir / asset).read_bytes(), CLIP)
+            incomplete_shots.append(shot["id"])
+            raise ValueError("receipt rejected")
+
         with patch.object(self.desk, "ffmpeg", side_effect=generate_poster):
             with self.assertRaisesRegex(ValueError, "changed during import"):
                 self.desk.import_clip_bytes({}, CLIP, check=changed)
+            with self.assertRaisesRegex(ValueError, "receipt rejected"):
+                self.desk.import_clip_bytes({}, CLIP, complete=fail_completion)
             with patch("director.catalog.browse_index.flush", side_effect=sqlite3.OperationalError("commit failed")):
                 with self.assertRaisesRegex(sqlite3.OperationalError, "commit failed"):
                     self.desk.import_clip_bytes({}, CLIP)
         self.assertEqual(list(self.desk.dir.iterdir()), [])
         self.assertEqual(list(self.catalog.media_dir.iterdir()), [])
         self.assertEqual(self.desk.handle("GET", "/api/desk/state", {})["clips"], {})
+        incomplete, = incomplete_shots
+        self.assertIsNone(self.catalog.get(incomplete))
 
     def test_simultaneous_imports_agree_when_renderer_posters_differ(self):
         second = Desk(self.catalog.data_dir, Catalog(self.catalog.data_dir))

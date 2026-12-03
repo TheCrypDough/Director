@@ -67,6 +67,35 @@ class ExportInboxFlowTests(unittest.TestCase):
         return json.loads(result.stdout) if expect_success else result.stderr
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional for browsing")
+    def test_truncated_motion_does_not_block_an_independent_export(self):
+        with TemporaryDirectory(prefix="director-motion-validation-") as directory:
+            root = Path(directory)
+            workspace = root / "workspace"
+            watched = root / "Watched clips"
+            watched.mkdir()
+            self.change_inbox(workspace, "--set-shotdeck-inbox", watched)
+            healthy = watched / "02 good.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                            "testsrc2=size=160x96:rate=12:duration=4", "-pix_fmt", "yuv420p",
+                            "-movflags", "+faststart", str(healthy)], check=True, timeout=20)
+            raw = healthy.read_bytes()
+            truncated = watched / "01 incomplete.mp4"
+            truncated.write_bytes(raw[:len(raw) * 2 // 3])
+            for path, source in ((truncated, "CRCFAIL1"), (healthy, "CRCOK001")):
+                path.with_name(path.name + ".metadata.json").write_text(json.dumps({
+                    "source_url": "https://shotdeck.com/shots?shotId=" + source,
+                    "original_sha256": sha256(path.read_bytes()).hexdigest(),
+                }), encoding="utf-8")
+            result = self.refresh_closed_workspace(workspace, "partial")["shotdeck_inbox"]
+            self.assertEqual((result["processed_clips"], result["retrying"]), (1, 1))
+            self.assertIn(truncated.name, result["last_error"])
+            with running_workspace(workspace) as origin:
+                clip_id, = request_json(origin, "/api/desk/state")["clips"].keys()
+                kept = request_json(origin, "/api/shots/" + clip_id)
+                self.assertEqual(kept["original_provenance"]["source_url"], "https://shotdeck.com/shots?shotId=CRCOK001")
+
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional for browsing")
     def test_watched_motion_retries_and_matches_an_original_still(self):
         with TemporaryDirectory(prefix="director-motion-inbox-") as directory:
             root = Path(directory)

@@ -58,7 +58,7 @@ Save the original ShotDeck MP4 and its metadata sidecar in the watched inbox. Fo
 }
 ```
 
-Use the hash of the original MP4 and the verified source link for that export. You can also provide `shotdeck_id`, `film`, and `year`. Director processes up to two export files per refresh. MP4s wait for a sidecar, and a corrected sidecar makes the pair eligible again. Director keeps the original clip bytes, applies the same private-reference controls as a manual import, and shows clips separately from deck counts. A still and its clip can arrive in either order. Open the still inspector after both have arrived to see **Matching motion**. FFmpeg is required to admit a new clip or restore its poster.
+Use the hash of the original MP4 and the verified source link for that export. You can also provide `shotdeck_id`, `film`, and `year`. Director processes up to two export files per refresh. MP4s wait for a sidecar, and a corrected sidecar makes the pair eligible again. Director uses FFmpeg to check the video, keeps the original bytes, and applies the same private-reference controls as a manual import. Shot sources counts clips separately from deck ZIPs. A still and its clip can arrive in either order. Open the still inspector after both have arrived to see **Matching motion**.
 
 ## Private ShotDeck feed
 
