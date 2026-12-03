@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import lzma
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -37,6 +38,27 @@ class ShotDeckImportTests(unittest.TestCase):
         except ImportError:
             self.skipTest("This Python does not support Zstandard ZIP members.")
         self.assert_inbox_continues_after_decoder_error(ZstdError)
+
+    def test_inbox_rejects_a_directory_replaced_during_enumeration(self):
+        root = self.root.resolve()
+        watched, replacement = root / "Chosen exports", root / "Different exports"
+        watched.mkdir()
+        replacement.mkdir()
+        (replacement / "Different export.zip").write_bytes(deck(("Different frame.jpg", JPEG)).getvalue())
+        self.catalog.set_shotdeck_inbox(watched)
+        scan = os.scandir
+
+        def replace_on_scan(path):
+            if Path(path) == watched:
+                watched.rename(root / "Original folder moved here")
+                replacement.rename(watched)
+            return scan(path)
+
+        with patch.object(os, "scandir", replace_on_scan):
+            result = self.catalog.sync()
+        self.assertEqual((result["status"], result["imported"]), ("partial", 0))
+        self.assertIn("inbox changed", result["shotdeck_inbox"]["last_error"])
+        self.assertEqual(self.catalog.search({"collection": "shotdeck"})["total"], 0)
 
     def assert_inbox_continues_after_decoder_error(self, decoder_error):
         inbox = self.catalog.shotdeck_inbox_path()

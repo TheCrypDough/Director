@@ -334,10 +334,14 @@ def is_link(info):
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
 
 
-def check_inbox_directory(folder):
+def check_inbox_directory(folder, *, canonical=False, expected=None):
     info = folder.lstat()
     if is_link(info) or not stat.S_ISDIR(info.st_mode):
         raise ValueError("The ShotDeck inbox must be a regular local directory.")
+    if (canonical and folder.resolve(strict=True) != folder
+            or expected is not None and not os.path.samestat(expected, info)):
+        raise ValueError("The ShotDeck inbox changed during refresh and will be checked again.")
+    return info
 
 
 def custom_inbox_path(folder):
@@ -360,9 +364,7 @@ def custom_inbox_path(folder):
 def inbox_files(folder, *, custom=False):
     if not custom:
         folder.mkdir(exist_ok=True)
-    check_inbox_directory(folder)
-    if custom and folder.resolve(strict=True) != folder:
-        raise ValueError("The selected ShotDeck inbox now points to a different folder.")
+    directory = check_inbox_directory(folder, canonical=custom)
     files = {}
     with os.scandir(folder) as entries:
         for index, entry in enumerate(entries):
@@ -381,7 +383,8 @@ def inbox_files(folder, *, custom=False):
                 except FileNotFoundError:
                     sidecar = None
                 files[entry.name] = (file_signature(info), sidecar)
-    return files
+    check_inbox_directory(folder, canonical=custom, expected=directory)
+    return directory, files
 
 
 @contextmanager
@@ -416,8 +419,9 @@ def combined_signature(signatures):
     return archive if sidecar is None else archive + "|" + sidecar
 
 
-def import_inbox_file(catalog, folder, name, signatures, checked):
+def import_inbox_file(catalog, folder, name, signatures, checked, check_folder):
     archive, sidecar = signatures
+    check_folder()
     with ExitStack() as files:
         stream, check_zip = files.enter_context(inbox_stream(folder / name, archive, "ZIP"))
         metadata = None
@@ -427,6 +431,7 @@ def import_inbox_file(catalog, folder, name, signatures, checked):
             metadata = read_inbox_metadata(source)
 
         def complete(db):
+            check_folder()
             check_zip()
             if sidecar is not None:
                 check_sidecar()
@@ -442,7 +447,7 @@ def refresh_inbox(catalog):
     checked = time.time()
     result = dict(attempted=0, processed=0, imported=0, enriched=0, queued=0)
     try:
-        files = inbox_files(folder, custom=custom)
+        directory, files = inbox_files(folder, custom=custom)
     except (OSError, ValueError) as error:
         message = error.strerror if isinstance(error, OSError) else str(error)
         with catalog._db() as db:
@@ -460,10 +465,14 @@ def refresh_inbox(catalog):
         if previous != signature or (failures and retry_at <= checked):
             candidates.append((failures if previous == signature else 0, name, signatures))
     result["queued"] = max(0, len(candidates) - INBOX_BATCH)
+
+    def check_folder():
+        check_inbox_directory(folder, canonical=custom, expected=directory)
+
     for failures, name, signatures in sorted(candidates)[:INBOX_BATCH]:
         result["attempted"] += 1
         try:
-            batch = import_inbox_file(catalog, folder, name, signatures, checked)
+            batch = import_inbox_file(catalog, folder, name, signatures, checked, check_folder)
             result["imported"] += batch["imported"]
             result["enriched"] += batch.get("enriched", 0)
             result["processed"] += 1
