@@ -1,4 +1,6 @@
 // Director production panel. No provider credentials enter this module.
+import { file64, toast } from './ui.js';
+
 const node = (tag, text, cls) => {
   const element = document.createElement(tag);
   if (text !== undefined) element.textContent = text;
@@ -17,7 +19,100 @@ const field = (label, input) => {
   return wrapper;
 };
 
-export function mountProduction(container, board, api) {
+function completedClipForm(board, api, refreshProductionClip, isMounted) {
+  const maxSize = 32 * 1024 * 1024;
+  const file = node('input');
+  file.type = 'file';
+  file.accept = '.mp4,video/mp4';
+  file.setAttribute('aria-describedby', 'production-clip-size');
+  const fileSize = node('p', 'Up to 32 MiB', 'production-clip-size muted');
+  fileSize.id = 'production-clip-size';
+  const fileField = field('MP4 from your computer', file);
+
+  const title = node('input');
+  title.type = 'text';
+  title.maxLength = 300;
+  title.placeholder = 'Use the file name';
+  const jobId = node('input');
+  jobId.type = 'text';
+  jobId.maxLength = 200;
+  const fields = node('div', undefined, 'production-clip-fields');
+  fields.append(field('Clip title (optional)', title), field('Higgsfield job ID (optional)', jobId));
+
+  const form = node('form');
+  const add = node('button', 'Add clip to project', 'primary');
+  add.type = 'submit';
+  const clear = button('Clear file', () => {
+    file.value = '';
+    chosenFile();
+    file.focus();
+  }, 'quiet');
+  const actions = node('div', undefined, 'production-clip-actions');
+  actions.append(add, clear);
+  const feedback = node('p', '', 'production-clip-feedback muted');
+  feedback.setAttribute('role', 'status');
+  const report = (text, error = false) => {
+    feedback.textContent = text;
+    feedback.classList.toggle('error', error);
+  };
+  const updateControls = (busy = false) => {
+    file.disabled = title.disabled = jobId.disabled = busy;
+    add.disabled = clear.disabled = busy || !file.files.length;
+    add.textContent = busy ? 'Adding clip…' : 'Add clip to project';
+  };
+  const chosenFile = () => {
+    const clip = file.files[0];
+    report('');
+    if (clip && (!/\.mp4$/i.test(clip.name) || !clip.size || clip.size > maxSize)) {
+      const error = clip.size > maxSize
+        ? 'This file exceeds 32 MiB. Choose a smaller MP4.'
+        : 'Choose a non-empty MP4 file.';
+      file.value = '';
+      report(error, true);
+    }
+    fileSize.textContent = file.files.length
+      ? `${Math.ceil(file.files[0].size / 1024).toLocaleString()} KiB selected · 32 MiB maximum`
+      : 'Up to 32 MiB';
+    updateControls();
+  };
+  file.addEventListener('change', chosenFile);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const clip = file.files[0];
+    if (add.disabled || !clip) return;
+    updateControls(true);
+    report('Adding the clip to your project…');
+    const path = `/api/studio/boards/${encodeURIComponent(board.id)}/import-clip`;
+    try {
+      const result = await api(path, {
+        video_base64: await file64(clip),
+        title: title.value.trim() || clip.name.replace(/\.mp4$/i, '').slice(0, 300),
+        higgsfield_job_id: jobId.value.trim(),
+      });
+      form.reset();
+      chosenFile();
+      const text = result.added ? `Clip added to ${result.board.title}.` : `This clip is already in ${result.board.title}.`;
+      if (isMounted()) report(text);
+      else toast(text);
+      await refreshProductionClip(result.board);
+    } catch (error) {
+      const text = error.status || error.message === 'Couldn’t read file.'
+        ? error.message
+        : 'Couldn’t confirm the clip was added. Try adding the same MP4 again.';
+      if (isMounted()) report(text, true);
+      else toast(text);
+    } finally {
+      updateControls();
+    }
+  });
+  updateControls();
+  form.append(fileField, fileSize, fields, actions, feedback);
+  const details = node('details', undefined, 'production-clip-return');
+  details.append(node('summary', 'Add completed MP4'), form);
+  return details;
+}
+
+export function mountProduction(container, board, {api, state, refreshProductionClip}) {
   container.replaceChildren();
   container.classList.add('production-panel');
   let alive = true;
@@ -34,8 +129,9 @@ export function mountProduction(container, board, api) {
     finally { if (alive) control.disabled = !enabled(); }
   };
   const save = async () => {
-    const response = await api(`/api/studio/boards/${board.id}`, {board, expected_revision: board.revision}, 'PUT');
-    Object.assign(board, response.board);
+    const current = state.board?.id === board.id ? state.board : board;
+    const response = await api(`/api/studio/boards/${board.id}`, {board: current, expected_revision: current.revision}, 'PUT');
+    Object.assign(current, response.board);
   };
   const showJob = async (id) => {
     if (!alive || !container.isConnected) return;
@@ -123,7 +219,7 @@ export function mountProduction(container, board, api) {
   setup.append(node('pre', 'Codex:\ncodex mcp add higgsfield --url https://mcp.higgsfield.ai/mcp\ncodex mcp login higgsfield\n\nClaude Code:\nclaude mcp add --transport http higgsfield https://mcp.higgsfield.ai/mcp\nThen open Claude Code and use /mcp to sign in.', 'production-plan'));
   const docs = node('a', 'Official Higgsfield connection guide');
   docs.href = 'https://higgsfield.ai/enterprise-help-center/platform/integrations'; docs.target = '_blank'; docs.rel = 'noreferrer'; setup.append(docs);
-  remote.append(copy, setup);
+  remote.append(copy, completedClipForm(board, api, refreshProductionClip, () => alive), setup);
 
   const advanced = node('details', undefined, 'production-setup');
   advanced.append(node('summary', 'Direct server-side MCP connection'));

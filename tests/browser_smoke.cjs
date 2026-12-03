@@ -61,11 +61,16 @@ function writeDeck(file, images, stem) {
   page.on('pageerror', error => errors.push(error.stack || error.message));
   const externalRequests = [];
   const chatSends = [];
+  const higgsfieldCalls = [];
   await context.route('**/*', route => {
     const request = route.request();
     const requestUrl = new URL(request.url());
     if (requestUrl.pathname.startsWith('/api/chat/') && request.method() === 'POST') {
       chatSends.push(requestUrl.pathname);
+      return route.abort();
+    }
+    if (requestUrl.pathname.startsWith('/api/studio/higgsfield/') && request.method() === 'POST') {
+      higgsfieldCalls.push(requestUrl.pathname);
       return route.abort();
     }
     if (requestUrl.origin === origin) return route.continue();
@@ -1811,9 +1816,62 @@ function writeDeck(file, images, stem) {
   await page.getByRole('combobox', {name: 'Sort shots', exact: true}).and(page.locator('select:enabled')).waitFor();
   check('Image content prompts for a model download, resumes indexing after a dialog closes, preserves facets and keeps visual text out of browser history');
 
+  const {board: clipBoard} = await api('/api/studio/boards', {title: 'Completed clip fixture'});
+  await page.setViewportSize({width: 1440, height: 1000});
+  await page.goto(origin + '/#film');
+  await page.reload();
+  const clipProject = page.locator(`[data-project="${clipBoard.id}"]`);
+  await page.getByRole('heading', {name: 'Make the cut', exact: true}).waitFor();
+  if (!(await clipProject.isVisible())) await page.getByRole('button', {name: 'Projects', exact: true}).click();
+  await clipProject.click();
+  await page.locator(`[data-project="${clipBoard.id}"].chosen`).waitFor();
+  await page.getByText('Add completed MP4', {exact: true}).click();
+  const completedMP4 = page.getByLabel('MP4 from your computer', {exact: true});
+  const addClip = page.getByRole('button', {name: 'Add clip to project', exact: true});
+  await completedMP4.setInputFiles(toneClip);
+  await page.getByLabel('Higgsfield job ID (optional)', {exact: true}).fill('fixture-pool-job');
+  await addClip.click();
+  await page.getByText('Clip added to Completed clip fixture.', {exact: true}).waitFor();
+
+  const clipBoardPath = '/api/studio/boards/' + clipBoard.id;
+  const {board: importedBoard} = await api(clipBoardPath);
+  assert.deepEqual(importedBoard.frames.map(frame => [frame.shot_id, frame.higgsfield_job_id]), [[soundShot.id, 'fixture-pool-job']]);
+  const importRoute = '**' + clipBoardPath + '/import-clip';
+  let releaseClipReceipt;
+  const holdClipReceipt = new Promise(resolve => { releaseClipReceipt = resolve; });
+  await page.route(importRoute, async route => {
+    const response = await route.fetch();
+    await holdClipReceipt;
+    await route.fulfill({response});
+  });
+  try {
+    await completedMP4.setInputFiles(toneClip);
+    const duplicateRequest = page.waitForRequest(request => request.url().endsWith('/import-clip'));
+    await addClip.click();
+    const pending = await duplicateRequest;
+    await page.getByRole('link', {name: 'Canvas', exact: true}).click();
+    await page.locator('#main .stage-frame').waitFor();
+    const stage = await page.locator('#main .stage').elementHandle();
+    const rail = await page.locator('#nav .rail-pages').elementHandle();
+    const clipReceipt = page.waitForResponse(response => response.request() === pending);
+    releaseClipReceipt();
+    const {added, board} = await (await clipReceipt).json();
+    assert.equal(added, 0);
+    assert.equal(board.revision, importedBoard.revision);
+    await page.waitForFunction(previous => !previous.isConnected, rail);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert(await stage.evaluate(element => element.isConnected), 'An unchanged board must preserve the open canvas stage');
+    assert.equal(new URL(page.url()).hash, '#canvas');
+  } finally {
+    releaseClipReceipt();
+    await page.unroute(importRoute);
+  }
+  check('a completed MP4 adds the local clip and a duplicate receipt preserves the canvas and project revision');
+
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');
   assert.deepEqual(chatSends, [], 'No chat send requests');
+  assert.deepEqual(higgsfieldCalls, [], 'No Higgsfield requests');
   if (process.env.DIRECTOR_SMOKE_OUTPUT) {
     fs.mkdirSync(process.env.DIRECTOR_SMOKE_OUTPUT, {recursive: true});
     await page.screenshot({path: path.join(process.env.DIRECTOR_SMOKE_OUTPUT, 'browser-smoke.png'), fullPage: true});

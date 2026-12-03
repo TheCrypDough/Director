@@ -1330,6 +1330,72 @@ dialog.wide {
   align-self: auto;
   margin: 0;
 }
+.production-clip-return {
+  max-width: 610px;
+  margin: 10px 0 14px;
+  border-block: 1px solid var(--edge-soft);
+}
+.production-clip-return summary {
+  padding: 10px 0;
+  cursor: pointer;
+  font-weight: 670;
+}
+.production-clip-return summary:hover {
+  color: var(--accent);
+}
+.production-clip-return form {
+  padding-bottom: 10px;
+}
+.production-clip-return input[type="file"] {
+  padding: 5px;
+  font-size: 0.875rem;
+}
+.production-clip-return input::file-selector-button {
+  padding: 6px 10px;
+  margin-inline-end: 8px;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  background: var(--pane);
+  color: var(--ink);
+  font: inherit;
+}
+.production-clip-return input:not(:disabled)::file-selector-button {
+  cursor: pointer;
+}
+.production-clip-return input:not(:disabled):hover::file-selector-button {
+  background: var(--raised);
+  border-color: var(--muted);
+}
+.production-clip-size {
+  margin-top: -5px;
+  font-size: 0.875rem;
+}
+.production-clip-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+.production-clip-fields .production-field {
+  flex: 1 1 225px;
+}
+.production-clip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+@media (max-width: 500px) {
+  .production-clip-actions {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+.production-clip-feedback {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+}
+.production-clip-feedback:empty {
+  margin: 0;
+}
 .production-plan,
 .production-setup pre {
   white-space: pre-wrap;

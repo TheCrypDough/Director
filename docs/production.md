@@ -1,6 +1,6 @@
 # Director production
 
-Current version: 1.0 · 2026-12-01. Canonical implementation: `director/studio.py`, `director/studio_mcp.py`, and `static/studio.js`.
+Applies to Director 0.3.20. The production implementation lives in `director/studio.py`, `director/studio_mcp.py`, and `static/studio.js`.
 
 ## Saved canvases
 
@@ -48,6 +48,14 @@ This real stdio MCP server implements initialize, ping, tools/list and tools/cal
 Higgsfield also publishes an official cross-platform CLI, installed through `npm install -g @higgsfield/cli`, with native `higgsfield auth login`, live `higgsfield model list`, and `higgsfield generate create`, `cost`, `get` and `wait` commands. Director does not install or authenticate this CLI automatically. [Official CLI source and command documentation](https://github.com/higgsfield-ai/cli).
 
 ShotDeck clip posters also return framing text when their stored source identifies ShotDeck. This applies to earlier imports with the original source in their catalog record and to clips transferred in an editable Director project.
+
+## Bring a finished clip back to the canvas
+
+Save the completed MP4 from your authorized production service. In the destination project, open **Production** and choose **Add completed MP4**. Pick the local file and optionally enter its title and Higgsfield job ID. Director validates the video and audio using FFmpeg on PATH, saves the original MP4 in the library, and adds it at the end of the canvas. The pin starts at its measured duration within the canvas limit of 30 seconds per shot. The library keeps the complete imported file.
+
+The MP4 limit is 32 MiB. Import runs entirely in Director and the optional job ID is your own record of the source job. Repeating the same file keeps one library clip and one pin on the destination canvas. Earlier timing and positioning edits keep their values. If the library saves the clip and the canvas save fails, retry the same file to finish pinning it.
+
+`POST /api/studio/boards/{id}/import-clip` accepts `video_base64`, optional `title`, and optional `higgsfield_job_id`. It returns `{board, shot, added}`, with `added` equal to `1` for a new pin or `0` for an existing one. The job ID travels with the canvas frame.
 
 ## Optional direct remote MCP
 

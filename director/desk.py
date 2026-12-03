@@ -10,7 +10,8 @@ import subprocess
 import tempfile
 import uuid
 from collections import defaultdict
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, nullcontext
+from fractions import Fraction
 from pathlib import Path
 
 from .catalog import (DIRECTOR_ORIGINAL, FIELDS, LIST_FIELDS, MAX_IMAGE, SOURCE_TIMECODE_FIELDS,
@@ -213,34 +214,68 @@ class Desk:
             return asset, poster_digest, poster
         return None
 
-    def _prepare_poster(self, raw, digest, poster, *, verify_full):
-        if poster is not None and not verify_full:
-            return poster
+    @staticmethod
+    def _decoded_video_duration(timestamps):
+        timebase = None
+        first_pts = end_pts = None
+        try:
+            with timestamps.open("rb") as records:
+                for record in records:
+                    if record.startswith(b"#tb 0: "):
+                        timebase = Fraction(record.removeprefix(b"#tb 0: ").decode().strip())
+                    elif record.startswith(b"0,"):
+                        _, _, pts, duration, _ = record.split(b",", 4)
+                        start = int(pts)
+                        end = start + int(duration)
+                        first_pts = start if first_pts is None else min(first_pts, start)
+                        end_pts = end if end_pts is None else max(end_pts, end)
+        except (ValueError, ZeroDivisionError) as error:
+            raise ValueError("FFmpeg could not measure this MP4's video duration.") from error
+        if not timebase or first_pts is None or end_pts <= first_pts:
+            raise ValueError("FFmpeg could not measure this MP4's video duration.")
+        return float((end_pts - first_pts) * timebase)
+
+    def _prepare_poster(self, raw, digest, poster, *, verify_full, measure_duration):
+        if poster is not None and not (verify_full or measure_duration):
+            return poster, None
         with tempfile.TemporaryDirectory(dir=self.dir) as temp:
             original = Path(temp) / "input.mp4"
             original.write_bytes(raw)
-            video = ["-f", "mov", "-i", str(original), "-map", "0:v:0"]
-            if verify_full:
+            video_stream = "0:V:0" if measure_duration else "0:v:0"
+            video = ["-f", "mov", "-i", str(original), "-map", video_stream]
+            duration = None
+            if measure_duration:
+                # Decode the complete video and audio once. Frame records retain
+                # the final frame's duration and keep the audio clock separate.
+                timestamps = Path(temp) / "timestamps.crc"
+                self.ffmpeg(["-xerror", "-abort_on", "empty_output", *video, "-map", "0:a?",
+                             "-c:v", "wrapped_avframe", "-fps_mode", "passthrough", "-enc_time_base:v", "demux",
+                             "-c:a", "pcm_s16le", "-f", "framecrc", str(timestamps)],
+                            failure="FFmpeg could not decode the complete MP4.")
+                duration = self._decoded_video_duration(timestamps)
+            elif verify_full:
                 self.ffmpeg(["-xerror", "-abort_on", "empty_output", *video, "-f", "null", "-"],
                             failure="FFmpeg could not decode the complete MP4.")
             if poster is not None:
-                return poster
+                return poster, duration
             cover = Path(temp) / "poster.jpg"
             self.ffmpeg([*video, "-frames:v", "1", "-vf", "scale=960:-2", str(cover)])
             # Embed the movie identity so clips starting on the same frame have distinct posters.
             image = cover.read_bytes()
             if not image.startswith(b"\xff\xd8\xff"):
                 raise ValueError("FFmpeg did not return a JPEG clip poster.")
-            return POSTER_IDENTITY_MARKER + digest.encode("ascii") + image[2:]
+            return POSTER_IDENTITY_MARKER + digest.encode("ascii") + image[2:], duration
 
-    def import_clip_bytes(self, payload, raw, *, check=None, complete=None, verify_full=False):
+    def import_clip_bytes(self, payload, raw, *, check=None, complete=None, verify_full=False,
+                          measure_duration=False, commit_scope=nullcontext):
         if len(raw) > MAX_CLIP_BYTES or raw[4:8] != b"ftyp":
             raise ValueError("Choose an MP4 under 32 MiB.")
         digest = hashlib.sha256(raw).hexdigest()
         with self.catalog._db() as db:
             db.execute("ATTACH DATABASE ? AS desk", (str(self.db),))
             saved = self._saved_clip(db, digest, len(raw))
-        poster = self._prepare_poster(raw, digest, saved[2] if saved else None, verify_full=verify_full)
+        poster, duration = self._prepare_poster(raw, digest, saved[2] if saved else None,
+                                               verify_full=verify_full, measure_duration=measure_duration)
         retained = FIELDS + LIST_FIELDS + SOURCE_TIMECODE_FIELDS + (
             "title", "attribution", "license", "description", "source_name", "source_url", "license_url",
         )
@@ -254,7 +289,7 @@ class Desk:
                 history = supplied
             if history:
                 metadata["original_provenance"] = history
-        with self.catalog._lock, ExitStack() as rollback:
+        with commit_scope(), self.catalog._lock, ExitStack() as rollback:
             with self.catalog._db() as db:
                 # Commit the catalog and playable asset record together, including concurrent imports.
                 db.execute("ATTACH DATABASE ? AS desk", (str(self.db),))
@@ -278,6 +313,8 @@ class Desk:
                 if complete is not None:
                     complete(db, shot)
             rollback.pop_all()
+        if duration is not None:
+            shot["clip_duration"] = duration
         return shot
 
     def trim(self, payload):
