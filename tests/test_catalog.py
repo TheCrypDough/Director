@@ -38,6 +38,30 @@ class CatalogTests(unittest.TestCase):
     def feed(self, catalog=None):
         return next(source for source in (catalog or self.catalog).source_status()["sources"] if source["id"] == "test")
 
+    def test_reimport_restores_missing_source_metadata_and_preserves_local_edits(self):
+        original = self.catalog.import_shot({"image_base64": base64.b64encode(self.image).decode()})
+        payload = {"image_base64": base64.b64encode(self.image).decode(),
+                   "media_type": "Movie", "source_timecode": "00:01:04:23", "source_timecode_fps": 24}
+        with self.assertRaisesRegex(ValueError, "source timecode"):
+            self.catalog.import_shot(dict(payload, source_timecode="00:01:04;23"))
+        restored = self.catalog.import_shot(payload)
+        self.assertEqual(restored["id"], original["id"])
+        self.assertEqual(self.catalog.get(original["id"])["source_timecode"], "00:01:04:23")
+        self.assertEqual(restored["source_timecode_fps"], 24)
+        self.assertEqual(restored["media_type"], "Movie")
+        self.catalog.update_shot(original["id"], {"media_type": "TV", "source_timecode": ""})
+        restored = self.catalog.import_shot(payload)
+        self.assertFalse(restored.get("source_timecode"))
+        self.assertEqual(restored["media_type"], "TV")
+        self.assertEqual(self.catalog.count(), 1)
+
+    def test_provider_timecode_in_an_unknown_format_does_not_block_feed_storage(self):
+        self.only_feed()
+        shot, imported = self.catalog._store(
+            dict(self.remote_row(), source_timecode="00:01:00;02"), self.image, source=self.feed())
+        self.assertTrue(imported)
+        self.assertFalse(shot.get("source_timecode"))
+
     def test_new_and_reopened_workspace_have_no_shots_or_remote_sources(self):
         for catalog in (self.catalog, Catalog(Path(self.tmp.name))):
             self.assertEqual(catalog.count(), 0)
@@ -152,6 +176,66 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(restored[key], edited[key])
         self.assertEqual(self.catalog.update_shot(reference["id"], {"shot_type": []})["title"], edited["title"])
         self.assertEqual(self.catalog.search({"shot_type": "Cutaway"})["total"], 0)
+
+    def test_media_type_filters_include_legacy_records_without_classifying_them(self):
+        movie, _ = self.catalog._store(dict(title="Street", film="Crossing", media_type=" movie "), self.image + b"movie")
+        tv, _ = self.catalog._store(dict(title="Station", film="crossing", media_type="TV"), self.image + b"tv")
+        self.catalog._store(dict(title="Launch", film="Other title", media_type="Commercial"), self.image + b"ad")
+        legacy, _ = self.catalog._store(dict(title="Old frame", film="Crossing"), self.image + b"legacy")
+        with self.catalog._db() as db:
+            db.execute("UPDATE shots SET payload=json_remove(payload, '$.media_type') WHERE id=?", (legacy["id"],))
+
+        def ids(**filters):
+            return {shot["id"] for shot in self.catalog.search(filters)["shots"]}
+
+        self.assertEqual(movie["media_type"], "Movie")
+        self.assertEqual(self.catalog.get(legacy["id"])["media_type"], "")
+        self.assertEqual(ids(film="Crossing"), {movie["id"], tv["id"], legacy["id"]})
+        self.assertEqual(ids(film="Crossing", media_type=["movie", "TV", "Commercial"]), {movie["id"], tv["id"]})
+        self.assertEqual(ids(film="Crossing", media_type="Unclassified"), {legacy["id"]})
+        self.assertEqual(self.catalog.search({})["facets"]["media_type"], [
+            {"value": value, "count": 1} for value in ("Commercial", "Movie", "TV", "Unclassified")
+        ])
+        with self.assertRaisesRegex(ValueError, "Media type"):
+            self.catalog.update_shot(movie["id"], {"media_type": "video/mp4"})
+        self.assertEqual(self.catalog.get(movie["id"])["media_type"], "Movie")
+
+    def test_title_media_variants_use_matching_covers_counts_and_credits(self):
+        movie, _ = self.catalog._store(dict(title="Arrival", film="Crossing", media_type="Movie",
+                                           year="1994", genre="Drama", director="First filmmaker"), self.image + b"movie")
+        tv, _ = self.catalog._store(dict(title="Station", film="crossing", media_type="TV",
+                                        year="2024", genre="Mystery", director="Second filmmaker"), self.image + b"tv")
+        self.catalog._store(dict(title="Back road", film="Crossing", media_type="Movie"), self.image + b"movie-two")
+        legacy, _ = self.catalog._store(dict(title="Old frame", film="Crossing"), self.image + b"legacy")
+
+        title, = self.catalog.titles()["titles"]
+        self.assertEqual((title["title"], title["count"], title["cover"]), ("Crossing", 4, legacy["thumbnail_url"]))
+        variants = title["by_media_type"]
+        self.assertEqual(set(variants), {"Movie", "TV", "Unclassified"})
+        self.assertEqual(variants["Movie"]["count"], 2)
+        self.assertEqual(variants["Movie"]["year"], "1994")
+        self.assertEqual(variants["Movie"]["genres"], ["Drama"])
+        self.assertEqual(variants["TV"]["count"], 1)
+        self.assertEqual(variants["TV"]["cover"], tv["thumbnail_url"])
+        self.assertEqual(variants["TV"]["directors"], ["Second filmmaker"])
+        self.assertLess(variants["TV"]["recent_order"], variants["Movie"]["recent_order"])
+        self.assertEqual(variants["Unclassified"]["count"], 1)
+        self.assertIn(movie["id"], {shot["id"] for shot in self.catalog.search({"film": title["title"], "media_type": "Movie"})["shots"]})
+
+    def test_edited_media_type_survives_portable_import_and_can_be_cleared(self):
+        image = base64.b64encode(self.image).decode()
+        original = self.catalog.import_shot(dict(title="Rain", film="Practice reel", image_base64=image,
+                                                 provenance_kind="director_original"))
+        self.assertEqual(original["media_type"], "")
+        edited = self.catalog.update_shot(original["id"], {"media_type": "music video"})
+        self.assertEqual(edited["media_type"], "Music video")
+        self.assertEqual(self.catalog.search({"collection": "director_originals", "media_type": "Music video"})["shots"], [edited])
+        portable = json.loads(json.dumps(dict(edited, data_url="data:image/jpeg;base64," + image)))
+        restored = Catalog(Path(self.tmp.name) / "restored").import_shot(portable)
+        self.assertEqual(restored["media_type"], "Music video")
+        self.assertEqual(restored["provenance_kind"], "director_original")
+        self.assertEqual(self.catalog.update_shot(original["id"], {"media_type": ""})["media_type"], "")
+        self.assertEqual(self.catalog.search({"media_type": "Unclassified"})["total"], 1)
 
     def test_wide_lens_search_requires_lens_specific_evidence(self):
         fixtures = [

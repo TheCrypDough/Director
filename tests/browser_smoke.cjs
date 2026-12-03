@@ -127,6 +127,9 @@ function writeDeck(file, images, stem) {
       image_base64: image, title, film, shot_size: shotSize, tags: ['Generated chart'],
       year: image === firstPersonal ? '2026' : '2025',
       genre: image === firstPersonal ? 'Documentary' : 'Drama, Mystery',
+      media_type: image === firstPersonal ? 'Movie' : 'Commercial',
+      source_timecode: image === firstPersonal ? '00:01:04' : '01:14:10',
+      colors: image === firstPersonal ? ['Navy', 'Warm white'] : ['Ochre', 'Warm white'],
       attribution: 'Generated browser fixture', license: 'CC0',
     }));
   }
@@ -151,6 +154,18 @@ function writeDeck(file, images, stem) {
   check('search finds film metadata and handles empty results');
   await page.locator('.shot-card').first().locator('[data-inspect]').first().click();
   await page.locator('#dialog[open]').waitFor();
+  const shotPalette = page.getByRole('region', {name: 'Still palette', exact: true});
+  assert.equal(await shotPalette.locator('[data-palette-swatches] li').count(), 0);
+  assert.equal(await page.locator('[data-source-timecode]').textContent(), detail.source_timecode);
+  const paletteReply = page.waitForResponse(response => new URL(response.url()).pathname === '/api/shot-palette' && response.ok());
+  await shotPalette.getByRole('button', {name: 'Calculate still palette', exact: true}).click();
+  const palette = (await (await paletteReply).json()).colors;
+  await shotPalette.getByText('Calculated from this still.', {exact: true}).waitFor();
+  assert(palette.length >= 2 && palette.length <= 5);
+  assert(palette.every(color => /^#[0-9A-F]{6}$/.test(color)));
+  assert.deepEqual(await shotPalette.locator('[data-palette-swatches] code').allTextContents(), palette);
+  assert(await shotPalette.getByText(/Catalog colors/).isVisible());
+  check('the inspector shows source timecode and opt-in image-derived swatches separately from catalog colors');
   if (await page.locator('#dialog [data-tag]').count()) {
     await page.locator('#dialog [data-tag]').first().click();
     await page.locator('.query-chips [data-clear]').first().waitFor();
@@ -407,7 +422,7 @@ function writeDeck(file, images, stem) {
   ]);
   await page.getByRole('heading', {name: 'No matching shots', exact: true}).waitFor();
   await page.locator('a[href="#titles"]').click();
-  await page.getByRole('button', {name: /Synthetic fixture film/}).waitFor();
+  await page.getByRole('button', {name: 'Synthetic fixture film 1 shot', exact: true}).waitFor();
   assert.equal(await page.locator('.film-tile').count(), 1);
   check('assigned framing appears immediately below the still, with scoped filters, search and title counts');
 
@@ -678,7 +693,7 @@ function writeDeck(file, images, stem) {
     ['Bright corridor edge', 'Hard light', 'Amber'],
   ].entries()) {
     await api('/api/shots', {image_base64: moreOriginals[index], provenance_kind: 'director_original', title,
-      film: 'The Lantern Room', lighting: light, colors: [color]});
+      film: 'The Lantern Room', lighting: light, colors: [color], media_type: index === 1 ? 'Movie' : ''});
   }
   await page.getByRole('link', {name: 'Shot library', exact: true}).click();
   const shotSearch = page.getByLabel('Search shots', {exact: true});
@@ -729,11 +744,11 @@ function writeDeck(file, images, stem) {
   await page.getByRole('heading', {name: 'Lantern in the corridor', exact: true}).waitFor();
   await page.getByRole('button', {name: 'More from this title', exact: true}).click();
   const sameTitle = page.locator('[data-inspection-results]');
-  await sameTitle.getByRole('button', {name: 'Inspect Bright corridor edge', exact: true}).waitFor();
+  await sameTitle.getByRole('button', {name: 'Inspect Silhouette at the gate', exact: true}).waitFor();
   assert.equal(await sameTitle.getByRole('button', {name: 'Inspect Lantern in the corridor', exact: true}).count(), 0);
-  assert.equal(await sameTitle.getByRole('button', {name: 'Inspect Silhouette at the gate', exact: true}).count(), 1);
-  await sameTitle.getByRole('button', {name: 'Inspect Bright corridor edge', exact: true}).click();
-  await page.getByRole('heading', {name: 'Bright corridor edge', exact: true}).waitFor();
+  assert.equal(await sameTitle.getByRole('button', {name: 'Inspect Bright corridor edge', exact: true}).count(), 0);
+  await sameTitle.getByRole('button', {name: 'Inspect Silhouette at the gate', exact: true}).click();
+  await page.getByRole('heading', {name: 'Silhouette at the gate', exact: true}).waitFor();
   await page.getByRole('button', {name: 'Back to inspected shot', exact: true}).click();
   await page.getByRole('heading', {name: 'Lantern in the corridor', exact: true}).waitFor();
   check('the shot inspector compares an exact-title peer and restores the original browsing context');
@@ -748,14 +763,20 @@ function writeDeck(file, images, stem) {
   const titleDetails = page.getByRole('dialog', {name: 'The Lantern Room', exact: true});
   await titleDetails.getByText('Dana Fuji', {exact: true}).waitFor();
   await titleDetails.getByRole('button', {name: 'Browse 3 shots', exact: true}).click();
+  await page.locator('[data-quick="media_type"]').selectOption('Movie');
+  await chip('Media type', 'Movie').waitFor();
   await page.getByRole('button', {name: 'Find by image', exact: true}).click();
   await page.getByLabel('Reference image', {exact: true}).setInputFiles({
     name: 'fixture.png', mimeType: 'image/png', buffer: Buffer.from(originalBytes, 'base64'),
   });
   await page.getByRole('button', {name: 'Find matches', exact: true}).click();
-  await visualResults.getByRole('button', {name: /Lantern in the corridor/}).waitFor();
+  await visualResults.getByRole('button', {name: /Lantern in the corridor/}).click();
   assert.equal((await api('/api/shots?collection=director_originals')).total, 3);
-  await matching.getByRole('button', {name: 'Close', exact: true}).click();
+  await page.getByRole('button', {name: 'More from this title', exact: true}).click();
+  await sameTitle.getByRole('button', {name: 'Inspect Silhouette at the gate', exact: true}).waitFor();
+  assert.equal(await sameTitle.getByRole('button', {name: 'Inspect Bright corridor edge', exact: true}).count(), 0);
+  await page.locator('#close-dialog').click();
+  await chip('Media type', 'Movie').click();
   await page.getByRole('button', {name: 'All references', exact: true}).click();
   await originalCard.getByRole('button', {name: 'Inspect Lantern in the corridor', exact: true}).click();
   const crossCollection = page.waitForRequest(request => new URL(request.url()).pathname === '/api/visual-search');
@@ -993,10 +1014,31 @@ function writeDeck(file, images, stem) {
   assert.equal(await page.getByRole('checkbox', {name: 'Select Synthetic lighting study', exact: true}).isChecked(), true);
   check('title facets and list view preserve multi-title selections across visits and open the combined shot library');
 
+  const mediaType = page.locator('#title-media-type');
+  await mediaType.selectOption('Commercial');
+  const commercialTitle = page.getByRole('checkbox', {name: 'Select Synthetic lighting study', exact: true});
+  await commercialTitle.waitFor();
+  assert.equal(await page.getByRole('checkbox', {name: 'Select Synthetic rehearsal', exact: true}).count(), 0);
+  assert.equal(await commercialTitle.isChecked(), false);
+  await commercialTitle.check();
+  const [mediaSelection] = await Promise.all([
+    libraryResponse(null, {film: ['Synthetic lighting study'], media_type: ['Commercial']}),
+    page.getByRole('button', {name: 'Browse selected', exact: true}).click(),
+  ]);
+  assert.deepEqual((await mediaSelection.json()).shots.map(shot => shot.media_type), ['Commercial']);
+  await page.goBack();
+  await commercialTitle.waitFor();
+  assert.equal(await mediaType.inputValue(), 'Commercial');
+  assert.equal(await commercialTitle.isChecked(), true);
+  check('a media type scopes title counts and selections and survives the trip to the shot library and back');
+
   const sample = await api('/api/desk/import-clip', {
     title: 'Rendered evidence clip',
+    media_type: 'Music video',
+    source_timecode: '00:01:04',
     video_base64: (await (await page.request.get(origin + filmSource)).body()).toString('base64')
   });
+  assert.equal(sample.source_timecode, '00:01:04');
   const clipPath = (await api('/api/desk/state')).clips[sample.id];
   const references = path.join(fixture, 'Evidence references');
   fs.mkdirSync(references);

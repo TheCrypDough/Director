@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from director.catalog import Catalog
+from director.desk import Desk
 from director.server import LocalServer
 from media_fixtures import JPEG, PATTERN_JPEG
 
@@ -128,6 +129,48 @@ class WorkspaceHTTP(unittest.TestCase):
         self.assertEqual(title["title"], "TIDE LINE")
         self.assertEqual(title["count"], self.fetch("/api/shots?film=Tide+Line")["total"])
         self.assertEqual(set(title["directors"]), {"Avery Hart", "Andrea West"})
+
+    def test_source_timecode_round_trips_with_the_original_still(self):
+        image = base64.b64encode(JPEG).decode()
+        shot = self.fetch("/api/shots", {"image_base64": image, "title": "Lantern",
+                                         "provenance_kind": "shotdeck_reference"})
+        self.assertNotIn("source_timecode", shot)
+        endpoint = "/api/shots/" + shot["id"]
+        edited = self.fetch(endpoint, {"source_timecode": "00:01:04"}, method="PUT")
+        self.assertEqual(edited.get("source_timecode"), "00:01:04")
+        self.assertNotIn("source_timecode_fps", edited)
+        self.assertEqual(edited["original_provenance"], shot["original_provenance"])
+        self.assertEqual(self.fetch(endpoint), edited)
+        self.assertEqual(self.fetch("/api/shots")["shots"], [edited])
+
+        framed = self.fetch(endpoint, {"source_timecode": "00:01:04:23", "source_timecode_fps": "24"},
+                            method="PUT")
+        restored = Catalog(Path(self.temp.name) / "portable")
+        copy = restored.import_shot(dict(framed, data_url="data:image/jpeg;base64," + image))
+        self.assertEqual(copy["id"], shot["id"])
+        self.assertEqual(copy.get("source_timecode"), "00:01:04:23")
+        self.assertEqual(copy.get("source_timecode_fps"), 24)
+        self.assertEqual(restored.media_path(copy["id"]).read_bytes(), JPEG)
+
+        seconds = self.fetch(endpoint, {"source_timecode": "00:01:05"}, method="PUT")
+        self.assertEqual(seconds.get("source_timecode"), "00:01:05")
+        self.assertNotIn("source_timecode_fps", seconds)
+        cleared = self.fetch(endpoint, {"source_timecode": ""}, method="PUT")
+        self.assertNotIn("source_timecode", cleared)
+
+    def test_source_timecode_rejects_unrepresentable_frame_numbers(self):
+        endpoint = "/api/shots/" + self.import_pin_shot()
+        saved = self.fetch(endpoint, {"source_timecode": "00:01:04"}, method="PUT")
+        for timecode, fps in [("00:60:04", None), ("00:01:60", None), ("00:01:04;01", 30),
+                              ("00:01:04:00", None), ("00:01:04:24", 24), ("00:01:04:00", 0),
+                              ("00:01:04:00", 101), ("00:01:04:12", 29.97), ("00:01:04:00", True),
+                              ("00:01:04", 24), ("", 24)]:
+            with self.subTest(timecode=timecode, fps=fps):
+                with self.assertRaises(urllib.error.HTTPError) as rejected:
+                    self.fetch(endpoint, {"source_timecode": timecode, "source_timecode_fps": fps}, method="PUT")
+                self.assertEqual(rejected.exception.code, 400)
+                rejected.exception.close()
+        self.assertEqual(self.fetch(endpoint), saved)
 
     def test_director_originals_scope_and_portable_provenance(self):
         scope = "/api/shots?collection=director_originals"
@@ -247,7 +290,13 @@ class WorkspaceHTTP(unittest.TestCase):
         path = Path(self.temp.name) / "sample.mp4"
         subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=size=128x96:rate=12",
                         "-t","1","-pix_fmt","yuv420p",str(path)],check=True)
-        shot = self.fetch("/api/desk/import-clip", {"video_base64":base64.b64encode(path.read_bytes()).decode(),"title":"Camera test"})
+        video = base64.b64encode(path.read_bytes()).decode()
+        shot = self.fetch("/api/desk/import-clip", {"video_base64": video, "title": "Camera test"})
+        self.assertNotIn("source_timecode", shot)
+        edited = self.fetch("/api/shots/" + shot["id"], {"source_timecode": "00:01:04"}, method="PUT")
+        portable = Path(self.temp.name) / "portable"
+        copy = Desk(portable, Catalog(portable)).import_clip(dict(edited, video_base64=video))
+        self.assertEqual(copy.get("source_timecode"), "00:01:04")
         url = self.fetch("/api/desk/state")["clips"][shot["id"]]
         request = urllib.request.Request(self.server.origin+url, headers={"Range":"bytes=0-11"})
         with urllib.request.urlopen(request) as response:

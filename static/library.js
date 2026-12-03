@@ -12,10 +12,12 @@ import {
   slug,
 } from "./ui.js";
 import {openVisualSearch} from "./visual-search.js";
+import {mountShotPalette} from "./shot-palette.js";
 import {mountTitles} from "./titles.js";
 
 const labels = {
   film: "Film",
+  media_type: "Media type",
   year: "Year",
   director: "Director",
   cinematographer: "Cinematographer",
@@ -40,11 +42,16 @@ const shotTypes = [
   "Extreme wide shot", "Wide shot", "Full shot", "Medium wide shot",
   "Medium shot", "Medium close-up", "Close-up", "Extreme close-up", "Insert shot",
 ];
+const mediaTypes = ["Movie", "TV", "Commercial", "Music video"];
 const shotDeckExportHelp = "https://help.shotdeck.com/decks/export-a-deck/";
 const shotDeckNewReleases = "https://community.shotdeck.com/tuesday-drops/";
 const originalsCollection = "director_originals";
-const quickFilters = { film: "All films", shot_size: "All shot types" };
+const quickFilters = { film: "All films", media_type: "All media types", shot_size: "All shot types" };
 const facetValues = value => Array.isArray(value) ? value : value ? [value] : [];
+function mediaTypeSelect(current = "") {
+  return `<select name="media_type"><option value="">Unclassified</option>${mediaTypes.map(type =>
+    `<option ${current === type ? "selected" : ""}>${h(type)}</option>`).join("")}</select>`;
+}
 function libraryFilterParams(filters) {
   const params = new URLSearchParams();
   for (const [field, value] of Object.entries(filters)) {
@@ -64,30 +71,6 @@ function readLibraryFilters(params) {
     }
   }
   return filters;
-}
-const colorNames = {
-  teal: "#447978",
-  black: "#242626",
-  gray: "#858784",
-  grey: "#858784",
-  blue: "#597898",
-  green: "#708653",
-  gold: "#c9a25e",
-  amber: "#bc854b",
-  red: "#a55246",
-  white: "#d9d8d0",
-  brown: "#825d4d",
-  orange: "#d38651",
-  purple: "#8f7195",
-};
-function swatches(shot) {
-  return (shot.colors || [])
-    .slice(0, 6)
-    .map(
-      (c) =>
-        `<i title="${h(c)}" style="background:${colorNames[c.toLowerCase()] || "#858784"}"></i>`,
-    )
-    .join("");
 }
 function safeLink(s) {
   try {
@@ -187,7 +170,14 @@ function mountInspectionReferences(el, shot, ctx, collection, inspect) {
   function matchFilters() {
     const [field, value] = choices.get(matchKind);
     const filters = {[field]: value};
-    if (matchKind === "title" && shot.year) filters.year = shot.year;
+    const inspectedType = shot.media_type || "Unclassified";
+    if (matchKind === "title") {
+      if (shot.year) filters.year = shot.year;
+      filters.media_type = inspectedType;
+    } else if (["library", "favorites"].includes(ctx.state.page)) {
+      const currentMedia = ctx.state.filters.media_type;
+      if ([currentMedia].flat().includes(inspectedType)) filters.media_type = currentMedia;
+    }
     return filters;
   }
   back.onclick = () => {
@@ -206,7 +196,7 @@ function mountInspectionReferences(el, shot, ctx, collection, inspect) {
     const originFocus = document.activeElement;
     const [field, value] = choices.get(matchKind);
     const scope = field === "film" ? value : `${labels[field]} · ${value}`;
-    const query = new URLSearchParams({collection, ...matchFilters(), page: targetPage, page_size: pageSize});
+    const query = libraryFilterParams({collection, ...matchFilters(), page: targetPage, page_size: pageSize});
     const isCurrent = () => key === request && panel.isConnected && dialog.open;
     loading = true;
     status.textContent = "Loading local shots…";
@@ -279,6 +269,7 @@ function renderShotDetail(shot, ctx, box) {
   const original = collectionForShot(shot) === originalsCollection;
   const media = $(".inspection-media", box);
   const info = $(".detail-info", box);
+  const sourceTimecode = shot.source_timecode ? `<div><dt>Source timecode</dt><dd data-source-timecode>${h(shot.source_timecode)}${shot.source_timecode_fps ? ` · ${h(shot.source_timecode_fps)} fps nominal` : ""}</dd></div>` : "";
   $("#dialog-title").textContent = shot.title;
   info.innerHTML = `<div class="row spread"><h3>${h(shot.film || (original ? shot.source_name : "Personal shot"))} ${h(shot.year || "")}</h3><button class="primary" data-add>${icon("plus")} Pin to canvas</button></div><p>${h(shot.description)}</p>${original ? `<p class="muted">${h(shot.metadata_origin)}</p>` : ""}<dl class="specs">${Object.entries(
       labels,
@@ -287,7 +278,7 @@ function renderShotDetail(shot, ctx, box) {
       .map(([k, n]) => `<div><dt>${h(n)}</dt><dd>${h(facetValues(shot[k]).join(" · "))}</dd></div>`)
       .join(
         "",
-      )}</dl><div class="chips">${(shot.tags || []).map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p>${shot.thumbnail_url ? `<a data-download-still download="${h(slug(shot.title))}" href="${h(shot.thumbnail_url)}">Download still</a>` : ""}${clip ? `<form id="trim"><h3>Export clip</h3><div class="form-grid"><label>Start (seconds)<input type="number" name="start" min="0" value="0" step=".1"></label><label>Duration (seconds)<input type="number" name="duration" min=".1" max="30" value="3" step=".1"></label><label>Format<select name="format"><option>mp4</option><option>gif</option></select></label></div><button>Trim & export</button><output></output></form>` : ""}`;
+      )}${sourceTimecode}</dl><div class="chips">${(shot.tags || []).map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p>${shot.thumbnail_url ? `<a data-download-still download="${h(slug(shot.title))}" href="${h(shot.thumbnail_url)}">Download still</a>` : ""}${clip ? `<form id="trim"><h3>Export clip</h3><div class="form-grid"><label>Clip start (seconds)<input type="number" name="start" min="0" value="0" step=".1"></label><label>Duration (seconds)<input type="number" name="duration" min=".1" max="30" value="3" step=".1"></label><label>Format<select name="format"><option>mp4</option><option>gif</option></select></label></div><button>Trim & export</button><output></output></form>` : ""}`;
   function showStill() {
     media.innerHTML = inspectionStill(shot);
     const still = $(".detail-image", media);
@@ -306,12 +297,7 @@ function renderShotDetail(shot, ctx, box) {
       if (video.isConnected) showStill();
     }, {once: true});
   } else showStill();
-  if (shot.colors?.length) {
-    const palette = document.createElement("p");
-    palette.className = "palette";
-    palette.innerHTML = swatches(shot) + " " + h(shot.colors.join(" / "));
-    $(".specs", box).before(palette);
-  }
+  mountShotPalette($(".specs", info), shot, ctx.api);
   const edit = document.createElement("button");
   edit.textContent = "Edit shot metadata";
   edit.onclick = () => editMetadata(shot, ctx);
@@ -427,21 +413,40 @@ function editMetadata(shot, ctx, framingOnly = false) {
     } : {}),
   };
   if (collectionForShot(shot) === originalsCollection) fields.film = "Project";
+  const sourceTimecodeFields = framingOnly ? "" : `
+    <div class="form-grid">
+      <label>Source timecode<input name="source_timecode" value="${h(shot.source_timecode)}" placeholder="00:01:04" pattern="[0-9]{2}:[0-5][0-9]:[0-5][0-9](:[0-9]{2})?" aria-describedby="source-timecode-format"></label>
+      <label>Nominal frame rate (fps)<input name="source_timecode_fps" value="${h(shot.source_timecode_fps)}" inputmode="numeric" pattern="[0-9]{1,3}" aria-describedby="source-timecode-format"></label>
+    </div>
+    <p class="muted" id="source-timecode-format">Use HH:MM:SS for an observed source position. Include frames only for non-drop-frame HH:MM:SS:FF with a known nominal frame rate.</p>`;
   const box = modal(
     framingOnly ? "Set shot type" : "Edit shot metadata",
     `<form class="stack"><div class="form-grid">${Object.entries(fields)
       .map(
         ([k, n]) => {
           const value = k === "title" ? (shot.subject_title ?? shot.title) : shot[k];
+          if (k === "media_type") return `<label>${h(n)}${mediaTypeSelect(value)}</label>`;
           const autocomplete = k === "shot_size" ? 'list="shot-type-options" placeholder="Choose or enter a shot type"' : "";
           return `<label>${h(n)}<input name="${h(k)}" value="${h(Array.isArray(value) ? value.join(", ") : value)}" ${autocomplete} ${k === "title" || (framingOnly && k === "shot_size") ? "required" : ""}></label>`;
         },
       )
       .join(
         "",
-      )}</div><datalist id="shot-type-options">${shotTypes.map((type) => `<option value="${type}"></option>`).join("")}</datalist>${framingOnly ? "" : `<label>Description<textarea name="description">${h(shot.description)}</textarea></label>`}<button class="primary">${framingOnly ? "Save shot type" : "Save metadata"}</button></form>`,
+      )}</div><datalist id="shot-type-options">${shotTypes.map((type) => `<option value="${type}"></option>`).join("")}</datalist>${sourceTimecodeFields}${framingOnly ? "" : `<label>Description<textarea name="description">${h(shot.description)}</textarea></label>`}<button class="primary">${framingOnly ? "Save shot type" : "Save metadata"}</button></form>`,
   );
-  $("form", box).onsubmit = guard(async (e) => {
+  const form = $("form", box);
+  if (!framingOnly) {
+    const timecode = form.elements.source_timecode;
+    const rate = form.elements.source_timecode_fps;
+    const syncFrameRate = () => {
+      const hasFrames = /^[0-9]{2}:[0-9]{2}:[0-9]{2}:/.test(timecode.value);
+      rate.disabled = !hasFrames;
+      rate.required = hasFrames;
+    };
+    timecode.oninput = syncFrameRate;
+    syncFrameRate();
+  }
+  form.onsubmit = guard(async (e) => {
     e.preventDefault();
     const values = formValues(e.target);
     if (!framingOnly) {
@@ -476,7 +481,7 @@ async function mountLibrary(el, ctx) {
   }
   let f = state.filters;
   if (kind === "titles") {
-    return mountTitles(el, ctx, collection(), isOriginals() ? "project" : "film", isCurrent);
+    return mountTitles(el, ctx, collection(), isOriginals() ? "project" : "title", isCurrent);
   }
   el.innerHTML = `<header class="page-head"><div><h1>${isFav ? "Favorites" : "Shot library"}</h1>${isFav ? '<p class="subhead">References you’ve marked for another look.</p>' : ""}</div></header>
   ${isFav ? "" : `<div class="reference-toolbar">
@@ -881,7 +886,7 @@ function importShotDeck(ctx) {
 function importShot(ctx) {
   const box = modal(
     "Import a shot",
-    `<form class="stack"><label>Reference image or clip<input name="file" type="file" accept="image/jpeg,image/png,image/webp,video/mp4" required></label><label>Shot title<input name="title" placeholder="Give the frame a name" required maxlength="180"></label><div class="form-grid"><label>Film or project<input name="film"></label><label>Credit<input name="attribution"></label></div><label>License or usage permission<input name="license" placeholder="Personal reference"></label><label>Tags<input name="tags" placeholder="Night, close-up, street"></label><label>Notes<textarea name="description" rows="2"></textarea></label><p class="muted">Images up to 16 MiB. MP4 clips up to 32 MiB.</p><button class="primary">Import into library</button><output></output></form>`,
+    `<form class="stack"><label>Reference image or clip<input name="file" type="file" accept="image/jpeg,image/png,image/webp,video/mp4" required></label><label>Shot title<input name="title" placeholder="Give the frame a name" required maxlength="180"></label><div class="form-grid"><label>Film or project<input name="film"></label><label>Media type${mediaTypeSelect()}</label></div><label>Credit<input name="attribution"></label><label>License or usage permission<input name="license" placeholder="Personal reference"></label><label>Tags<input name="tags" placeholder="Night, close-up, street"></label><label>Notes<textarea name="description" rows="2"></textarea></label><p class="muted">Images up to 16 MiB. MP4 clips up to 32 MiB.</p><button class="primary">Import into library</button><output></output></form>`,
   );
   const form = $("form", box);
   form.file.onchange = () => {

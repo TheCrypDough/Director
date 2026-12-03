@@ -1,4 +1,4 @@
-"""Find visually similar local stills using pixel distributions and spatial layout."""
+"""Analyze local stills for visual similarity and representative colors."""
 import base64
 import heapq
 import math
@@ -6,6 +6,7 @@ import re
 import stat
 import subprocess
 import threading
+from collections import OrderedDict
 
 from .catalog import MAX_IMAGE, image_extension
 from .studio import ffmpeg_path
@@ -26,9 +27,10 @@ class DecodeTimeout(ValueError):
 COLOR_LENGTH = 96
 SIGNATURE_LENGTH = COLOR_LENGTH + 64
 VERSION = 1
+PALETTE_CACHE_SIZE = 64
 
 
-def descriptor(binary, data):
+def _decode_still(binary, data, pixel_format, channels):
     if not 0 < len(data) <= MAX_IMAGE:
         raise ValueError("Choose a still image up to 16 MiB.")
     codec = {".jpg": "mjpeg", ".png": "png", ".webp": "webp"}[image_extension(data)]
@@ -37,7 +39,7 @@ def descriptor(binary, data):
         "-max_alloc", "134217728", "-max_pixels", "40000000", "-threads", "1",
         "-f", "image2pipe", "-c:v", codec, "-i", "pipe:0",
         "-filter_threads", "1", "-vf", "scale=32:32:flags=area", "-frames:v", "1",
-        "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+        "-threads", "1", "-pix_fmt", pixel_format, "-f", "rawvideo", "pipe:1",
     ]
     try:
         result = subprocess.run(command, input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -46,9 +48,13 @@ def descriptor(binary, data):
         raise DecodeTimeout("This still took too long to decode.") from None
     except OSError:
         raise VisualSearchError("Director could not start the local FFmpeg decoder.", 503) from None
-    pixels = result.stdout
-    if result.returncode or len(pixels) != 32 * 32 * 3:
+    if result.returncode or len(result.stdout) != 32 * 32 * channels:
         raise ValueError("Director could not decode this still. Choose a PNG, JPEG, or WebP up to 40 megapixels.")
+    return result.stdout
+
+
+def descriptor(binary, data):
+    pixels = _decode_still(binary, data, "rgb24", 3)
     color = bytearray()
     channels = [pixels[channel::3] for channel in range(3)]
     # Opponent channels distinguish e.g. red/blue from black/magenta, which
@@ -71,6 +77,48 @@ def descriptor(binary, data):
     return bytes(color)
 
 
+def _representative_colors(pixels):
+    # Group samples in small RGB bins, weighted by alpha. Merge neighboring
+    # colors so a dominant hue with slight variations doesn't fill the palette.
+    bins = {}
+    for offset in range(0, len(pixels), 4):
+        red, green, blue, alpha = pixels[offset:offset + 4]
+        if alpha:
+            key = (red >> 4, green >> 4, blue >> 4)
+            totals = bins.setdefault(key, [0, 0, 0, 0])
+            totals[0] += alpha
+            totals[1] += red * alpha
+            totals[2] += green * alpha
+            totals[3] += blue * alpha
+
+    samples = [(weight, tuple(round(channel / weight) for channel in channels))
+               for weight, *channels in bins.values()]
+    samples.sort(reverse=True)
+    total_weight = sum(weight for weight, _ in samples)
+    colors = []
+    while samples and len(colors) < 5:
+        best_weight, best_cluster = 0, set()
+        # Compare neighborhoods around the most populated bins, then omit
+        # clusters covering less than 2% of the visible samples.
+        for _, (red, green, blue) in samples[:24]:
+            cluster = {index for index, (_, (r, g, b)) in enumerate(samples)
+                       if (red - r) ** 2 + (green - g) ** 2 + (blue - b) ** 2 <= 36 ** 2}
+            weight = sum(samples[index][0] for index in cluster)
+            if weight > best_weight:
+                best_weight, best_cluster = weight, cluster
+        if best_weight * 50 < total_weight:
+            break
+        totals = [0, 0, 0]
+        for index in best_cluster:
+            weight, color = samples[index]
+            for channel in range(3):
+                totals[channel] += weight * color[channel]
+        red, green, blue = (round(total / best_weight) for total in totals)
+        colors.append(f"#{red:02X}{green:02X}{blue:02X}")
+        samples = [sample for index, sample in enumerate(samples) if index not in best_cluster]
+    return colors
+
+
 def similarity(left, right):
     def score(a, b, scale):
         distance = math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)) / len(a))
@@ -86,25 +134,31 @@ class VisualSearch:
     def __init__(self, catalog):
         self.catalog = catalog
         self.lock = threading.Lock()
+        self.palette_lock = threading.Lock()
+        self.palette_cache = OrderedDict()
         with catalog._db() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS visual_signatures (
                 id TEXT PRIMARY KEY, version INTEGER NOT NULL, size INTEGER NOT NULL,
                 modified INTEGER NOT NULL, signature BLOB NOT NULL)""")
 
-    def _stored(self, binary, row, updates):
-        sid, media, version, size, modified, cached = row
+    def _still_file(self, sid, media):
         if media.startswith("seed:"):
             path = self.catalog.media_path(sid)
         elif re.fullmatch(r"shot-[0-9a-f]{20}\.(?:png|jpg|webp)", media):
             path = self.catalog.media_dir / media
         else:
             return None
+        info = path.lstat() if path is not None else None
+        if info is not None and stat.S_ISREG(info.st_mode) and 0 < info.st_size <= MAX_IMAGE:
+            return path, info
+
+    def _stored(self, binary, row, updates):
+        sid, media, version, size, modified, cached = row
         try:
-            if path is None or path.is_symlink():
+            still = self._still_file(sid, media)
+            if still is None:
                 return None
-            info = path.stat()
-            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_IMAGE:
-                return None
+            path, info = still
             if (version, size, modified) == (VERSION, info.st_size, info.st_mtime_ns):
                 if cached == b"" or len(cached) == SIGNATURE_LENGTH:
                     return cached or None
@@ -128,6 +182,41 @@ class VisualSearch:
         if updates:
             with self.catalog._db() as db:
                 db.executemany("INSERT OR REPLACE INTO visual_signatures VALUES (?,?,?,?,?)", updates)
+
+    def palette(self, params):
+        shot_id = params.get("shot_id")
+        if set(params) != {"shot_id"} or not isinstance(shot_id, str) or not re.fullmatch(r"shot-[0-9a-f]{20}", shot_id):
+            raise ValueError("Choose a library shot.")
+        with self.catalog._db() as db:
+            row = db.execute("SELECT media FROM shots WHERE id=?", (shot_id,)).fetchone()
+        if not row:
+            raise VisualSearchError("Shot not found.", 404)
+        if not self.palette_lock.acquire(blocking=False):
+            raise VisualSearchError("A still palette is being calculated. Try again in a moment.", 409)
+        try:
+            try:
+                still = self._still_file(shot_id, row[0])
+                if still is None:
+                    raise VisualSearchError("A local still is unavailable for this shot.", 404)
+                path, info = still
+                cache_key = (path, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                if cache_key in self.palette_cache:
+                    self.palette_cache.move_to_end(cache_key)
+                    return {"colors": self.palette_cache[cache_key], "origin": "local_still"}
+                binary = ffmpeg_path()
+                if not binary:
+                    raise VisualSearchError("Still palettes need local FFmpeg.", 503)
+                with path.open("rb") as source:
+                    data = source.read(MAX_IMAGE + 1)
+            except OSError:
+                raise VisualSearchError("A local still is unavailable for this shot.", 404) from None
+            colors = _representative_colors(_decode_still(binary, data, "rgba", 4))
+            self.palette_cache[cache_key] = colors
+            if len(self.palette_cache) > PALETTE_CACHE_SIZE:
+                self.palette_cache.popitem(last=False)
+            return {"colors": colors, "origin": "local_still"}
+        finally:
+            self.palette_lock.release()
 
     def search(self, params):
         shot_id = params.get("shot_id")
