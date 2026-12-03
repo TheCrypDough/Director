@@ -112,16 +112,16 @@ Page positions advance after processing completes. If a request fails, committed
 
 ## Refresh with the interface closed
 
-Run the native executable with `--sync` for a single refresh without opening a window or browser. Use your OS scheduler if you want it to repeat. The packaged command uses Director's bundled Python. Use the same data folder shown by **Open my data folder** in the native window. Omit `--data-dir` to use the native default or the scheduler's `DIRECTOR_DATA_DIR` environment value.
+Run the native executable with `--sync` for a single refresh without opening a window or browser. For repeated runs with your OS scheduler, use `--sync --due-only` to check the inbox every time and refresh enabled remote feeds only when they are due. The packaged command uses Director's bundled Python. Use the same data folder shown by **Open my data folder** in the native window. Omit `--data-dir` to use the native default or the scheduler's `DIRECTOR_DATA_DIR` environment value.
 
 | Installation | Program or script | Arguments |
 | --- | --- | --- |
-| Windows Task Scheduler | `C:\Apps\Director\Director-MCP.exe` | `--sync --data-dir "C:\Director workspace"` |
-| macOS launchd | `/Applications/Director.app/Contents/MacOS/Director-MCP` | `--sync`, `--data-dir`, `/path/to/Director workspace` as separate `ProgramArguments` entries after the executable |
-| Linux cron or systemd | `/opt/director/Director/Director` | `--sync --data-dir "/path/to/Director workspace"` |
-| Python source installation | Your Python executable with the repository as its working directory | `-m director --sync --data-dir "/path/to/Director workspace"` |
+| Windows Task Scheduler | `C:\Apps\Director\Director-MCP.exe` | `--sync --due-only --data-dir "C:\Director workspace"` |
+| macOS launchd | `/Applications/Director.app/Contents/MacOS/Director-MCP` | `--sync`, `--due-only`, `--data-dir`, `/path/to/Director workspace` as separate `ProgramArguments` entries after the executable |
+| Linux cron or systemd | `/opt/director/Director/Director` | `--sync --due-only --data-dir "/path/to/Director workspace"` |
+| Python source installation | Your Python executable with the repository as its working directory | `-m director --sync --due-only --data-dir "/path/to/Director workspace"` |
 
-Each command checks enabled sources and respects retry delays. A single process lock coordinates the app's scheduler, manual refresh and the headless command for each data folder. If another refresh owns the lock, the command reports `already_running` and leaves that refresh in progress. The native executable exits `0` for a completed check or a lock skip, `1` for an incomplete refresh or startup failure, and `2` for invalid arguments. It writes the result as JSON when a console stream is available. On Windows Task Scheduler, inspect **Last Run Result** for the exit code. Director's **Sources** view shows the saved per-source status and retry information.
+Use plain `--sync` or **Refresh now** to check enabled feeds ahead of their normal schedule. Both scheduled and manual refreshes respect retry delays. A single process lock coordinates the app's scheduler, manual refresh and the headless command for each data folder. If another refresh owns the lock, the command reports `already_running` and leaves that refresh in progress. The native executable exits `0` for a completed check or a lock skip, `1` for an incomplete refresh or startup failure, and `2` for invalid arguments. It writes the result as JSON when a console stream is available. On Windows Task Scheduler, inspect **Last Run Result** for the exit code. Director's **Sources** view shows the saved per-source status and retry information.
 
 ## Optional JSON feeds
 
