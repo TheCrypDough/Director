@@ -21,7 +21,8 @@ const python = process.env.PYTHON || 'python';
 execFileSync(python, ['desktop_launcher.py', '--set-shotdeck-inbox', inbox, '--data-dir', workspace], {cwd: root});
 const server = spawn(python, ['-m', 'director', '--port', '0', '--no-browser', '--data-dir', workspace], {
   cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
-  env: {...process.env, DIRECTOR_SHARE_DIR: hosted, DIRECTOR_SHARE_BASE_URL: 'https://snapshot.example.invalid/'}
+  env: {...process.env, HIGGSFIELD_MCP_ACCESS_TOKEN: '', DIRECTOR_SHARE_DIR: hosted,
+    DIRECTOR_SHARE_BASE_URL: 'https://snapshot.example.invalid/'}
 });
 const errors = [];
 let stderr = '';
@@ -69,7 +70,8 @@ function writeDeck(file, images, stem) {
       chatSends.push(requestUrl.pathname);
       return route.abort();
     }
-    if (requestUrl.pathname.startsWith('/api/studio/higgsfield/') && request.method() === 'POST') {
+    if ((requestUrl.pathname.startsWith('/api/studio/higgsfield/') ||
+        requestUrl.pathname.endsWith('/import-higgsfield-clip')) && request.method() === 'POST') {
       higgsfieldCalls.push(requestUrl.pathname);
       return route.abort();
     }
@@ -1826,6 +1828,7 @@ function writeDeck(file, images, stem) {
   await clipProject.click();
   await page.locator(`[data-project="${clipBoard.id}"].chosen`).waitFor();
   await page.getByText('Add completed MP4', {exact: true}).click();
+  assert.equal(await page.getByRole('combobox', {name: 'Clip source', exact: true}).count(), 0);
   const completedMP4 = page.getByLabel('MP4 from your computer', {exact: true});
   const addClip = page.getByRole('button', {name: 'Add clip to project', exact: true});
   await completedMP4.setInputFiles(toneClip);
@@ -1965,6 +1968,59 @@ function writeDeck(file, images, stem) {
   assert(retainedTake.ok());
   assert.deepEqual(await retainedTake.body(), fs.readFileSync(toneClip));
   check('Production links one saved shot, keeps its plan through retries and a portable round trip, and unlinks without deleting the clip');
+
+  const providerImportRequests = [];
+  const providerJob = 'fixture-completed-video';
+  const providerStatusRoute = '**/api/studio/production/status?*';
+  const providerImportRoute = `**${takeBoardPath}/import-higgsfield-clip`;
+  const providerTakeBoard = structuredClone(unlinkedTakeBoard);
+  providerTakeBoard.revision += 1;
+  providerTakeBoard.frames[0].production_take = {shot_id: soundShot.id, higgsfield_job_id: providerJob};
+  await page.route(providerStatusRoute, route => route.fulfill({json: {
+    ffmpeg_available: true, hosts: {}, jobs: [], higgsfield: {remote_token_configured: true},
+  }}));
+  await page.route(providerImportRoute, route => {
+    const payload = route.request().postDataJSON();
+    providerImportRequests.push(payload);
+    if (!payload.frame_id) return route.fulfill({status: 409, json: {error: 'This Higgsfield job is still in progress.'}});
+    return route.fulfill({json: {board: providerTakeBoard, shot: soundShot, added: 0, linked: true}});
+  });
+  try {
+    await page.reload();
+    await page.getByRole('heading', {name: 'Make the cut', exact: true}).waitFor();
+    if (!(await takeProject.isVisible())) await page.getByRole('button', {name: 'Projects', exact: true}).click();
+    await takeProject.click();
+    await page.locator(`[data-project="${takeBoard.id}"].chosen`).waitFor();
+    await page.getByText('Add completed MP4', {exact: true}).click();
+    const clipSource = page.getByRole('combobox', {name: 'Clip source', exact: true});
+    await clipSource.waitFor();
+    assert.equal(await clipSource.inputValue(), 'file');
+    assert(await completedMP4.isVisible());
+    await clipSource.selectOption({label: 'Completed Higgsfield job'});
+    assert.equal(await completedMP4.isVisible(), false);
+    const providerJobId = page.getByLabel('Higgsfield job ID', {exact: true});
+    const importProviderClip = page.getByRole('button', {name: 'Import completed Higgsfield clip', exact: true});
+    assert(await importProviderClip.isDisabled());
+    await providerJobId.fill(` ${providerJob} `);
+    await page.getByLabel('Clip title (optional)', {exact: true}).fill(' Courtyard rushes ');
+    await importProviderClip.click();
+    await page.getByText('This Higgsfield job is still in progress.', {exact: true}).waitFor();
+    await takeTarget.selectOption({label: '1. Planned courtyard shot'});
+    await page.getByRole('button', {name: 'Link completed Higgsfield take', exact: true}).click();
+    await page.getByText('Take linked to Planned courtyard shot.', {exact: true}).waitFor();
+    assert.deepEqual(providerImportRequests, [
+      {title: 'Courtyard rushes', higgsfield_job_id: providerJob},
+      {title: 'Courtyard rushes', higgsfield_job_id: providerJob,
+        frame_id: plannedFrameId, expected_revision: unlinkedTakeBoard.revision},
+    ]);
+    await takeTarget.locator('option').filter({hasText: '1. Planned courtyard shot · Take linked'}).waitFor({state: 'attached'});
+    await clipSource.selectOption({label: 'Local MP4'});
+    assert(await completedMP4.isVisible());
+  } finally {
+    await page.unroute(providerImportRoute);
+    await page.unroute(providerStatusRoute);
+  }
+  check('Completed Higgsfield import sends only the chosen job ID and clip destination, handles a pending job, and keeps local MP4 import available');
 
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');

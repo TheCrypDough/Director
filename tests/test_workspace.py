@@ -33,10 +33,12 @@ class WorkspaceHTTP(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.token = self.fetch("/api/session")["token"]
 
-    def fetch(self, path, data=None, method=None):
+    def fetch(self, path, data=None, method=None, *, origin=None):
         headers = {}
         if data is not None:
             headers = {"Content-Type": "application/json", "X-Director-Token": self.token}
+        if origin is not None:
+            headers["Origin"] = origin
         request = urllib.request.Request(self.server.origin + path,
                                          data=None if data is None else json.dumps(data).encode(),
                                          method=method, headers=headers)
@@ -765,6 +767,74 @@ class WorkspaceHTTP(unittest.TestCase):
         with failure.exception as response:
             self.assertEqual(response.code, 400)
             self.assertIn("linked take is missing", json.load(response)["error"])
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional for browsing")
+    def test_completed_higgsfield_job_imports_exact_mp4_into_one_planned_shot(self):
+        raw = self.production_clip()
+        still = self.fetch("/api/shots", {"image_base64": base64.b64encode(JPEG).decode(), "title": "Plan"})
+        board = self.fetch("/api/studio/boards", {"title": "Film", "frames": [
+            {"id": "planned", "shot_id": still["id"], "notes": "Hold after the turn", "duration": 2.5},
+        ]})["board"]
+        route = "/api/studio/boards/" + board["id"]
+        endpoint = route + "/import-higgsfield-clip"
+        payload = {"title": "Completed take", "higgsfield_job_id": "finished-1", "frame_id": "planned",
+                   "expected_revision": board["revision"]}
+        url = "https://example.org/clip.mp4?Signature=private-fixture"
+        job = {"index": 0, "job_id": "finished-1", "status": "completed", "result_url": url}
+
+        with patch.object(self.server.studio.mcp, "call", return_value={"structuredContent": {"jobs": [job]}}) as status, \
+                patch("director.studio.fetch_completed_mp4", return_value=raw) as download:
+            for invalid, origin, code in ((payload, None, 403), (dict(payload, result_url=url), self.server.origin, 400)):
+                with self.assertRaises(urllib.error.HTTPError) as failure:
+                    self.fetch(endpoint, invalid, origin=origin)
+                with failure.exception as response:
+                    self.assertEqual(response.code, code)
+            status.assert_not_called()
+            download.assert_not_called()
+            imported = self.fetch(endpoint, payload, origin=self.server.origin)
+            status.assert_called_once_with("jobs_wait", {"jobs": [{"index": 0, "job_id": "finished-1"}], "timeout_seconds": 0})
+            download.assert_called_once_with(url)
+            self.assertEqual(imported["added"], 0)
+            self.assertTrue(imported["linked"])
+            shot = imported["shot"]
+            self.assertEqual(shot["source_name"], "Higgsfield")
+            self.assertEqual(shot["source_url"], "")
+            self.assertNotIn("private-fixture", json.dumps(imported))
+            expected = dict(board["frames"][0], production_take={"shot_id": shot["id"], "higgsfield_job_id": "finished-1"})
+            self.assertEqual(imported["board"]["frames"], [expected])
+            self.assertEqual(self.server.desk.clip_path(shot["id"]).read_bytes(), raw)
+            retry = self.fetch(endpoint, payload, origin=self.server.origin)
+            self.assertFalse(retry["linked"])
+            self.assertEqual(retry["board"], imported["board"])
+        self.assertEqual(self.fetch("/api/shots?motion=clip")["total"], 1)
+
+    def test_higgsfield_jobs_that_do_not_identify_a_completed_video_leave_the_library_unchanged(self):
+        board = self.fetch("/api/studio/boards")["boards"][0]
+        route = "/api/studio/boards/" + board["id"]
+        endpoint = route + "/import-higgsfield-clip"
+        payload = {"higgsfield_job_id": "finished-1"}
+        job = {"index": 0, "job_id": "finished-1", "status": "completed", "type": "video",
+               "result_url": "https://example.org/clip.mp4?Signature=private-fixture"}
+        cases = (
+            ({"jobs": [dict(job, status="in_progress")]}, 409),
+            ({"jobs": [dict(job, job_id="another-job")]}, 502),
+            ({"jobs": [dict(job, type="image")]}, 400),
+            ({"jobs": [dict(job, exr_url="https://example.org/output.zip")]}, 400),
+            ({"jobs": [dict(job, result_url=None)]}, 400),
+            ({"jobs": [job, job]}, 502),
+        )
+        with patch("director.studio.fetch_completed_mp4") as download:
+            for result, code in cases:
+                mcp_result = {"content": [{"type": "text", "text": json.dumps(result)}]}
+                with patch.object(self.server.studio.mcp, "call", return_value=mcp_result):
+                    with self.assertRaises(urllib.error.HTTPError) as failure:
+                        self.fetch(endpoint, payload, origin=self.server.origin)
+                    with failure.exception as response:
+                        self.assertEqual(response.code, code)
+                        self.assertNotIn("private-fixture", response.read().decode())
+            download.assert_not_called()
+        self.assertEqual(self.fetch(route)["board"], board)
+        self.assertEqual(self.fetch("/api/shots?motion=clip")["total"], 0)
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional for browsing")
     def test_production_clip_requires_complete_decode_and_active_destination(self):

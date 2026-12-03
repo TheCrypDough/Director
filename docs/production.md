@@ -57,7 +57,11 @@ Under **Use clip for**, select a planned shot and choose **Link take to shot**. 
 
 The MP4 limit is 32 MiB. Import runs locally, and the optional job ID is recorded as supplied. Repeating the same file reuses the library clip. If the library saves the clip and the canvas save fails, retry with the same MP4 and select the same shot.
 
+With the direct server-side MCP connection configured, set **Clip source** to **Completed Higgsfield job** and enter the job ID. Use the same **Use clip for** selection to link the take or append it. Director checks the job through the authenticated Higgsfield account, fetches a completed MP4 from its public HTTPS media address, and uses the same FFmpeg and canvas validation as a local file. A job still running, a non-video result, or an EXR export needs a separate finished MP4. The 32 MiB limit applies. The media address stays in memory and account credentials go only to the MCP endpoint. This action neither creates a job nor spends generation credits.
+
 `POST /api/studio/boards/{id}/import-clip` accepts `video_base64`, optional `title`, and optional `higgsfield_job_id`. The append result is `{board, shot, added}` and `added` is `1` for a new pin. Supply `frame_id` and `expected_revision` to link a take to a specific frame. This returns `added: 0` and `linked` indicating whether the selected frame changed. The frame’s `production_take` holds the clip’s `shot_id` and its optional `higgsfield_job_id`. Render manifests credit the take and record its reference ID.
+
+`POST /api/studio/boards/{id}/import-higgsfield-clip` uses the same response and destination fields. Send a nonempty `higgsfield_job_id` in place of `video_base64`. The browser uses the current local Director origin. Verification used the current `jobs_wait` schema and a synthetic completed job with real MP4 bytes. A live completed-video transfer requires an authorized job and direct server connection.
 
 ## Optional direct remote MCP
 
