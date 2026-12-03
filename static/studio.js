@@ -19,7 +19,7 @@ const field = (label, input) => {
   return wrapper;
 };
 
-function completedClipForm(board, api, refreshProductionClip, isMounted) {
+function completedClipForm(board, {api, state, refreshProductionClip}, isMounted) {
   const maxSize = 32 * 1024 * 1024;
   const file = node('input');
   file.type = 'file';
@@ -39,6 +39,23 @@ function completedClipForm(board, api, refreshProductionClip, isMounted) {
   const fields = node('div', undefined, 'production-clip-fields');
   fields.append(field('Clip title (optional)', title), field('Higgsfield job ID (optional)', jobId));
 
+  const destination = node('select');
+  const destinationField = field('Use clip for', destination);
+  const preview = node('a', 'Play linked take');
+  preview.target = '_blank';
+  preview.rel = 'noopener';
+  const selected = () => board.frames.find(frame => frame.id === destination.value);
+  const updateDestinations = (keep = destination.value) => {
+    destination.replaceChildren(new Option('Add as new shot', ''));
+    board.frames.forEach((frame, index) => {
+      if (frame.type === 'note' || !frame.shot_id) return;
+      const label = `${index + 1}. ${frame.title || 'Untitled shot'}`;
+      destination.add(new Option(label + (frame.production_take ? ' · Take linked' : ''), frame.id));
+    });
+    if ([...destination.options].some(option => option.value === keep)) destination.value = keep;
+    destinationField.hidden = destination.length === 1;
+  };
+
   const form = node('form');
   const add = node('button', 'Add clip to project', 'primary');
   add.type = 'submit';
@@ -48,7 +65,27 @@ function completedClipForm(board, api, refreshProductionClip, isMounted) {
     file.focus();
   }, 'quiet');
   const actions = node('div', undefined, 'production-clip-actions');
-  actions.append(add, clear);
+  const unlink = button('Unlink take', async () => {
+    const frame = selected();
+    if (!frame?.production_take) return;
+    const updated = structuredClone(board);
+    delete updated.frames.find(item => item.id === frame.id).production_take;
+    updateControls(true);
+    try {
+      const result = await api(`/api/studio/boards/${encodeURIComponent(board.id)}`, {
+        board: updated, expected_revision: board.revision,
+      }, 'PUT');
+      board = result.board;
+      updateDestinations(frame.id);
+      report('Take unlinked. Its MP4 is still in All references.');
+      await refreshProductionClip(board);
+    } catch (error) {
+      report(error.message, true);
+    } finally {
+      updateControls();
+    }
+  }, 'quiet');
+  actions.append(add, clear, unlink, preview);
   const feedback = node('p', '', 'production-clip-feedback muted');
   feedback.setAttribute('role', 'status');
   const report = (text, error = false) => {
@@ -56,9 +93,15 @@ function completedClipForm(board, api, refreshProductionClip, isMounted) {
     feedback.classList.toggle('error', error);
   };
   const updateControls = (busy = false) => {
-    file.disabled = title.disabled = jobId.disabled = busy;
+    const frame = selected();
+    file.disabled = title.disabled = jobId.disabled = destination.disabled = unlink.disabled = busy;
     add.disabled = clear.disabled = busy || !file.files.length;
-    add.textContent = busy ? 'Adding clip…' : 'Add clip to project';
+    add.textContent = busy ? 'Saving clip…' : frame ? 'Link take to shot' : 'Add clip to project';
+    unlink.hidden = !frame?.production_take;
+    const clipUrl = state.desk.clips[frame?.production_take?.shot_id];
+    preview.hidden = !clipUrl;
+    if (clipUrl) preview.href = clipUrl;
+    else preview.removeAttribute('href');
   };
   const chosenFile = () => {
     const clip = file.files[0];
@@ -76,22 +119,32 @@ function completedClipForm(board, api, refreshProductionClip, isMounted) {
     updateControls();
   };
   file.addEventListener('change', chosenFile);
+  destination.addEventListener('change', () => {
+    report('');
+    updateControls();
+  });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const clip = file.files[0];
     if (add.disabled || !clip) return;
+    const frame = selected();
     updateControls(true);
-    report('Adding the clip to your project…');
+    report(frame ? 'Linking the take to your shot…' : 'Adding the clip to your project…');
     const path = `/api/studio/boards/${encodeURIComponent(board.id)}/import-clip`;
     try {
       const result = await api(path, {
         video_base64: await file64(clip),
         title: title.value.trim() || clip.name.replace(/\.mp4$/i, '').slice(0, 300),
         higgsfield_job_id: jobId.value.trim(),
+        ...(frame && {frame_id: frame.id, expected_revision: board.revision}),
       });
+      board = result.board;
       form.reset();
+      updateDestinations(frame?.id || '');
       chosenFile();
-      const text = result.added ? `Clip added to ${result.board.title}.` : `This clip is already in ${result.board.title}.`;
+      const text = frame
+        ? (result.linked ? `Take linked to ${frame.title || 'your shot'}.` : 'This take is already linked to your shot.')
+        : (result.added ? `Clip added to ${board.title}.` : `This clip is already in ${board.title}.`);
       if (isMounted()) report(text);
       else toast(text);
       await refreshProductionClip(result.board);
@@ -105,8 +158,9 @@ function completedClipForm(board, api, refreshProductionClip, isMounted) {
       updateControls();
     }
   });
+  updateDestinations();
   updateControls();
-  form.append(fileField, fileSize, fields, actions, feedback);
+  form.append(fileField, fileSize, destinationField, fields, actions, feedback);
   const details = node('details', undefined, 'production-clip-return');
   details.append(node('summary', 'Add completed MP4'), form);
   return details;
@@ -219,7 +273,7 @@ export function mountProduction(container, board, {api, state, refreshProduction
   setup.append(node('pre', 'Codex:\ncodex mcp add higgsfield --url https://mcp.higgsfield.ai/mcp\ncodex mcp login higgsfield\n\nClaude Code:\nclaude mcp add --transport http higgsfield https://mcp.higgsfield.ai/mcp\nThen open Claude Code and use /mcp to sign in.', 'production-plan'));
   const docs = node('a', 'Official Higgsfield connection guide');
   docs.href = 'https://higgsfield.ai/enterprise-help-center/platform/integrations'; docs.target = '_blank'; docs.rel = 'noreferrer'; setup.append(docs);
-  remote.append(copy, completedClipForm(board, api, refreshProductionClip, () => alive), setup);
+  remote.append(copy, completedClipForm(board, {api, state, refreshProductionClip}, () => alive), setup);
 
   const advanced = node('details', undefined, 'production-setup');
   advanced.append(node('summary', 'Direct server-side MCP connection'));

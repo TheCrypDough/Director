@@ -73,10 +73,21 @@ function frameEditor(ctx, id) {
   const index = board.frames.findIndex((f) => f.id === id);
   if (index < 0) return;
   const f = board.frames[index];
+  const linkedClip = ctx.state.desk.clips[f.production_take?.shot_id];
   const box = modal(
     f.type === "note" ? "Canvas note" : "Shot direction",
     `<form class="stack">${source(f) ? `<img class="edit-still" src="${h(source(f))}" alt="">` : ""}<label>Title<input name="title" required value="${h(f.title)}"></label><label>Direction<textarea name="notes" rows="3">${h(f.notes)}</textarea></label>${f.type !== "note" ? `<label>Motion prompt<textarea name="prompt" rows="2">${h(f.prompt)}</textarea></label><div class="form-grid"><label>Duration (seconds)<input type="number" name="duration" value="${h(f.duration)}" min=".1" max="30" step=".1" required></label><label>Sequence position<input type="number" min="1" max="${board.frames.length}" name="position" value="${index + 1}"></label></div>` : ""}<div class="form-grid"><label>Canvas X<input type="number" name="x" value="${h(f.x)}" min="0" max="10000"></label><label>Canvas Y<input type="number" name="y" value="${h(f.y)}" min="0" max="10000"></label></div><div class="row spread"><button type="button" class="quiet" data-remove>Unpin</button><button class="primary">Save changes</button></div></form>`,
   );
+  if (f.production_take) {
+    const link = document.createElement(linkedClip ? "a" : "p");
+    link.textContent = linkedClip ? "Play linked take" : "Linked take unavailable. Open Production to unlink it.";
+    if (linkedClip) {
+      link.href = linkedClip;
+      link.target = "_blank";
+      link.rel = "noopener";
+    }
+    $(".edit-still", box)?.after(link);
+  }
   $("form", box).onsubmit = guard(async (e) => {
     e.preventDefault();
     const v = formValues(e.target);
@@ -205,7 +216,11 @@ async function portable(ctx, b, includeClips) {
     mediaBytes += blob.size;
     if (mediaBytes > 210 * 1024 * 1024) throw Error("This project is too large for a portable file. Back up the workspace or export a smaller sequence.");
   }
-  for (const id of new Set(b.frames.map((f) => f.shot_id).filter(Boolean))) {
+  const linkedIds = new Set(includeClips
+    ? b.frames.map(frame => frame.production_take?.shot_id).filter(Boolean)
+    : []);
+  const ids = new Set([...b.frames.map(frame => frame.shot_id).filter(Boolean), ...linkedIds]);
+  for (const id of ids) {
     const shot = await ctx.api("/api/shots/" + encodeURIComponent(id));
     const response = await fetch("/media/" + encodeURIComponent(id));
     if (!response.ok) throw Error("An image is missing.");
@@ -216,6 +231,7 @@ async function portable(ctx, b, includeClips) {
       data_url: `data:${blob.type};base64,${await file64(blob)}`,
     };
     const clipUrl = ctx.state.desk.clips[id];
+    if (linkedIds.has(id) && !clipUrl) throw Error("A linked production take is missing. Restore it or unlink it before exporting the project.");
     if (includeClips && clipUrl) {
       const video = await fetch(clipUrl);
       if (!video.ok) throw Error("An original clip is missing.");
@@ -291,8 +307,13 @@ function importProject(ctx) {
     )
       throw Error("Choose a Director project file.");
     const ids = new Map();
-    if (pack.shots && (!Array.isArray(pack.shots) || pack.shots.length > 200))
+    if (pack.shots && (!Array.isArray(pack.shots) || pack.shots.length > 400))
       throw Error("Invalid project images.");
+    if (pack.format === "director-portable-canvas") {
+      const embedded = new Set((pack.shots || []).filter(shot => shot && typeof shot.video_base64 === "string" && shot.video_base64).map(shot => shot.id));
+      if (pack.board.frames.some(frame => frame?.production_take && !embedded.has(frame.production_take.shot_id)))
+        throw Error("The project file is missing an embedded production take.");
+    }
     for (const s of pack.shots || []) {
       const { id, image_url, thumbnail_url, origin, data_url, video_base64, ...meta } = s;
       if (meta.provenance_kind === "shotdeck_reference" && video_base64) {
@@ -305,6 +326,7 @@ function importProject(ctx) {
     }
     for (const f of pack.board.frames) {
       if (ids.has(f.shot_id)) f.shot_id = ids.get(f.shot_id);
+      if (ids.has(f.production_take?.shot_id)) f.production_take.shot_id = ids.get(f.production_take.shot_id);
       if (f.shot_id) f.image_url = source(f);
     }
     const { board, parent_path, ancestry, project_id } = pack;

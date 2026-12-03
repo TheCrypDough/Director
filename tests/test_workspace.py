@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.parse
@@ -717,6 +718,55 @@ class WorkspaceHTTP(unittest.TestCase):
         self.assertEqual(self.fetch("/api/shots?motion=clip")["total"], 1)
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional for browsing")
+    def test_linked_take_retains_reference_and_renders_motion(self):
+        still = self.fetch("/api/shots", {"image_base64": base64.b64encode(JPEG).decode(), "title": "Planned shot"})
+        board = self.fetch("/api/studio/boards", {"title": "Source sequence", "frames": [
+            {"id": "planned-1", "shot_id": still["id"], "title": "Opening", "notes": "Cut on the turn",
+             "prompt": "Track slowly", "x": 72, "y": 96, "duration": 1.5},
+            {"id": "director-note", "type": "note", "title": "Hold"},
+        ]})["board"]
+        route = "/api/studio/boards/" + board["id"]
+        raw = self.production_clip()
+        payload = {"video_base64": base64.b64encode(raw).decode(), "frame_id": "planned-1",
+                   "expected_revision": board["revision"], "higgsfield_job_id": "take-job-1"}
+        linked = self.fetch(route + "/import-clip", payload)
+        take_id = linked["shot"]["id"]
+        take = {"shot_id": take_id, "higgsfield_job_id": "take-job-1"}
+        self.assertEqual(linked["board"]["frames"], [dict(board["frames"][0], production_take=take), board["frames"][1]])
+        self.assertTrue(linked["linked"])
+        self.assertEqual(self.server.desk.clip_path(take_id).read_bytes(), raw)
+        replay = self.fetch(route + "/import-clip", payload)
+        self.assertFalse(replay["linked"])
+        self.assertEqual(replay["board"], linked["board"])
+        for invalid, status in ((dict(payload, higgsfield_job_id="another-job"), 409),
+                                (dict(payload, frame_id="director-note", expected_revision=linked["board"]["revision"]), 404)):
+            with self.assertRaises(urllib.error.HTTPError) as failure:
+                self.fetch(route + "/import-clip", invalid)
+            with failure.exception as response:
+                self.assertEqual(response.code, status)
+        self.assertEqual(self.fetch("/api/shots?motion=clip")["total"], 1)
+        self.assertEqual(self.fetch(route)["board"], linked["board"])
+
+        job = self.fetch(route + "/render", {"width": 160, "height": 90, "fps": 12})["job"]
+        for _ in range(160):
+            result = self.fetch("/api/studio/jobs/" + job["id"])["job"]
+            if result["status"] not in ("queued", "running"):
+                break
+            time.sleep(.05)
+        self.assertEqual(result["status"], "completed", result.get("error"))
+        movie = result["result"]
+        self.assertAlmostEqual(movie["duration"], 1.5)
+        self.assertEqual([(row["shot_id"], row["reference_shot_id"], row["higgsfield_job_id"], row["source_type"])
+                          for row in movie["credits"]], [(take_id, still["id"], "take-job-1", "imported video clip")])
+        self.assertTrue(self.server.studio.file(movie["url"]).is_file())
+        self.server.desk.clip_path(take_id).unlink()
+        with self.assertRaises(urllib.error.HTTPError) as failure:
+            self.fetch(route + "/render", {})
+        with failure.exception as response:
+            self.assertEqual(response.code, 400)
+            self.assertIn("linked take is missing", json.load(response)["error"])
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional for browsing")
     def test_production_clip_requires_complete_decode_and_active_destination(self):
         raw = self.production_clip()
         active = self.fetch("/api/studio/boards")["boards"][0]
@@ -783,6 +833,30 @@ class WorkspaceHTTP(unittest.TestCase):
         saved = self.fetch(route)["board"]
         self.assertEqual(saved["lifecycle"], "trashed")
         self.assertEqual(saved["frames"], [])
+        self.assertEqual(self.fetch("/api/shots?motion=clip")["total"], 0)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional for browsing")
+    def test_production_take_does_not_link_after_a_concurrent_edit(self):
+        shot = self.fetch("/api/shots", {"image_base64": base64.b64encode(JPEG).decode(), "title": "Plan"})
+        board = self.fetch("/api/studio/boards", {"title": "Editable", "frames": [{"id": "planned", "shot_id": shot["id"]}]})["board"]
+        route = "/api/studio/boards/" + board["id"]
+        payload = {"video_base64": base64.b64encode(self.production_clip()).decode(),
+                   "frame_id": "planned", "expected_revision": board["revision"]}
+        prepare = self.server.desk._prepare_poster
+        latest = []
+
+        def edit_after_decode(*args, **kwargs):
+            decoded = prepare(*args, **kwargs)
+            updated = dict(board, frames=[dict(board["frames"][0], notes="Revised timing", duration=2)])
+            latest.append(self.fetch(route, {"board": updated, "expected_revision": board["revision"]}, method="PUT")["board"])
+            return decoded
+
+        with patch.object(self.server.desk, "_prepare_poster", side_effect=edit_after_decode):
+            with self.assertRaises(urllib.error.HTTPError) as failure:
+                self.fetch(route + "/import-clip", payload)
+            with failure.exception as response:
+                self.assertEqual(response.code, 409)
+        self.assertEqual(self.fetch(route)["board"], latest[0])
         self.assertEqual(self.fetch("/api/shots?motion=clip")["total"], 0)
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional for browsing")
