@@ -1501,6 +1501,57 @@ function writeDeck(file, images, stem) {
   assert.equal(audioManifest.board.id, soundBoard.id);
   check('an imported clip with sound renders from Production and records its source audio in the manifest');
 
+  const soundtrackPath = path.join(fixture, 'synthetic-soundtrack.wav');
+  execFileSync(renderer, ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i',
+    'sine=frequency=660:sample_rate=48000:duration=0.75', '-c:a', 'pcm_s16le', soundtrackPath]);
+  const localPicture = page.locator('.production-section').filter({
+    has: page.getByRole('heading', {name: 'Local motion picture', exact: true}),
+  });
+  await localPicture.getByText('Add a soundtrack', {exact: true}).click();
+  const soundtrackFile = localPicture.getByLabel('Soundtrack file', {exact: true});
+  await soundtrackFile.setInputFiles(soundtrackPath);
+  await localPicture.getByRole('button', {name: 'Remove soundtrack', exact: true}).click();
+  assert.equal(await soundtrackFile.inputValue(), '');
+  await soundtrackFile.setInputFiles(soundtrackPath);
+  await localPicture.getByRole('slider', {name: 'Soundtrack level', exact: true}).fill('35');
+  const [soundtrackRequest] = await Promise.all([
+    page.waitForRequest(request => request.method() === 'POST' &&
+      new URL(request.url()).pathname === `/api/studio/boards/${soundBoard.id}/render`),
+    localRender.click(),
+  ]);
+  const soundtrackInput = soundtrackRequest.postDataJSON();
+  assert.equal(soundtrackInput.include_clip_audio, true);
+  assert.equal(soundtrackInput.soundtrack_name, path.basename(soundtrackPath));
+  assert.equal(soundtrackInput.soundtrack_volume, 0.35);
+  assert.equal(soundtrackInput.soundtrack_base64, fs.readFileSync(soundtrackPath).toString('base64'));
+  await page.getByText(/Soundtrack and clip audio included/).waitFor({timeout: 60000});
+  const mixedManifestPath = await page.getByRole('link', {name: 'Render manifest', exact: true}).getAttribute('href');
+  assert.notEqual(mixedManifestPath, exportedManifest);
+  const mixedManifestResponse = await page.request.get(origin + mixedManifestPath);
+  assert(mixedManifestResponse.ok());
+  const mixedManifest = await mixedManifestResponse.json();
+  assert.equal(mixedManifest.board.id, soundBoard.id);
+  assert.equal(mixedManifest.audio, 'mixed');
+  assert.equal(mixedManifest.clips_with_audio, 1);
+  assert.deepEqual(mixedManifest.soundtrack, {name: path.basename(soundtrackPath), volume: 0.35});
+  const mixedPlayer = page.locator('.production-video');
+  assert(await mixedPlayer.evaluate(async video => {
+    video.muted = true;
+    await video.play();
+    return video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+  }));
+  await mixedPlayer.evaluate(video => video.pause());
+  const [soundtrackDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('link', {name: 'Download MP4', exact: true}).click(),
+  ]);
+  const downloadedFilm = await fs.promises.readFile(await soundtrackDownload.path());
+  const mixedFilmPath = await mixedPlayer.getAttribute('src');
+  const playedFilm = await page.request.get(origin + mixedFilmPath);
+  assert(playedFilm.ok());
+  assert.deepEqual(downloadedFilm, await playedFilm.body());
+  check('a local WAV can be removed and reattached, mixed with source audio, played, and downloaded from Production');
+
   const craftFilm = 'Synthetic craft exclusion study';
   const craftRows = [
     {title: 'Mug on a shelf', shot_size: 'Close-up', time_of_day: 'Night', movement: 'Static', colors: ['Amber']},

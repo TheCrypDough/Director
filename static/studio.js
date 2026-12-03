@@ -395,6 +395,8 @@ export function mountProduction(container, board, {api, pin, state, rememberBoar
         const audio = {
           'source-clips': 'Clip audio included',
           'silence-track': 'No source audio available',
+          soundtrack: 'Soundtrack included',
+          mixed: 'Soundtrack and clip audio included',
         }[job.result.audio] ?? 'Silent export';
         output.append(video, node('p', `${job.result.duration.toFixed(1)} seconds · ${job.result.width} × ${job.result.height} · ${audio}`, 'muted'));
       }
@@ -424,14 +426,55 @@ export function mountProduction(container, board, {api, pin, state, rememberBoar
   clipAudio.type = 'checkbox';
   const audioLabel = node('label', undefined, 'production-field production-check');
   audioLabel.append(clipAudio, node('span', 'Include audio from clips'));
+  const soundtrack = node('details', undefined, 'production-soundtrack');
+  const soundtrackFile = node('input');
+  soundtrackFile.type = 'file';
+  soundtrackFile.accept = '.wav,.mp3,.m4a,.aac,.flac,.ogg,.opus';
+  const soundtrackGain = node('input');
+  soundtrackGain.type = 'range';
+  soundtrackGain.min = '0';
+  soundtrackGain.max = '100';
+  soundtrackGain.value = '60';
+  const gainField = field('Soundtrack level', soundtrackGain);
+  gainField.classList.add('production-soundtrack-level');
+  const gainValue = node('output');
+  gainValue.setAttribute('aria-hidden', 'true');
+  gainField.append(gainValue);
+  const soundtrackControls = node('div');
+  const updateGain = () => {
+    gainValue.value = `${soundtrackGain.value}%`;
+    soundtrackGain.setAttribute('aria-valuetext', `${soundtrackGain.value} percent`);
+  };
+  soundtrackGain.addEventListener('input', updateGain);
+  soundtrackFile.addEventListener('change', () => {
+    soundtrackControls.hidden = !soundtrackFile.files.length;
+  });
+  soundtrackControls.append(gainField, button('Remove soundtrack', () => {
+    soundtrackFile.value = '';
+    soundtrackGain.value = '60';
+    updateGain();
+    soundtrackControls.hidden = true;
+    soundtrackFile.focus();
+  }, 'quiet'));
+  soundtrackControls.hidden = true;
+  updateGain();
+  soundtrack.append(node('summary', 'Add a soundtrack'), field('Soundtrack file', soundtrackFile),
+    node('p', 'Audio up to 24 MiB. Starts at the first frame.', 'muted'), soundtrackControls);
   const render = button('Render local MP4', () => run(render, async () => {
     const [width, height] = resolution.value.split('x').map(Number);
-    const include_clip_audio = clipAudio.checked;
+    const settings = {width, height, fps: 24, include_clip_audio: clipAudio.checked};
+    const track = soundtrackFile.files[0];
+    if (track) {
+      if (!track.size || track.size > 24 * 1024 * 1024) throw new Error('Choose a soundtrack file up to 24 MiB.');
+      settings.soundtrack_name = track.name;
+      settings.soundtrack_volume = Number(soundtrackGain.value) / 100;
+      settings.soundtrack_base64 = await file64(track);
+    }
     await save();
-    const {job} = await api(`/api/studio/boards/${board.id}/render`, {width, height, fps: 24, include_clip_audio});
+    const {job} = await api(`/api/studio/boards/${board.id}/render`, settings);
     await showJob(job.id);
   }), 'primary');
-  local.append(field('Format', resolution), audioLabel, render);
+  local.append(field('Format', resolution), audioLabel, soundtrack, render);
 
   const subscription = node('section', undefined, 'production-section');
   subscription.append(node('h3', 'Bring your subscription'), node('p', 'Use your own signed-in Codex or Claude. The local planner sends this board to your selected host and returns a text plan; your account’s usage terms apply.', 'muted'));
