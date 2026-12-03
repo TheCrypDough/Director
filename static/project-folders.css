@@ -107,3 +107,80 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+.project-picker fieldset {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.project-picker-existing {
+  display: grid;
+  gap: 10px;
+}
+
+.project-picker-list {
+  background: var(--shade);
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  display: grid;
+  gap: 2px;
+  list-style: none;
+  margin: 0;
+  max-height: min(20rem, 40vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+
+.project-picker .project-picker-choice {
+  align-items: center;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--ink);
+  cursor: pointer;
+  display: grid;
+  gap: 11px;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  padding: 6px 9px;
+}
+
+.project-picker-choice input {
+  margin: 0;
+}
+
+.project-picker-choice small {
+  color: var(--muted);
+  display: block;
+}
+
+.project-picker-choice #project-picker-active {
+  color: var(--accent);
+}
+
+.project-picker-choice:has(input:checked) {
+  background: var(--raised);
+  border-color: var(--edge);
+}
+
+.project-picker-toggle {
+  justify-self: start;
+}
+
+.project-picker-status,
+.project-picker-error {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0;
+}
+
+.project-picker-error {
+  color: var(--issue);
+}
+
+.project-picker-error:empty {
+  position: absolute;
+}

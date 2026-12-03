@@ -110,54 +110,202 @@ function card(shot, ctx) {
   const classifications = shot.shot_type?.length ? `<p>${h(shot.shot_type.join(" · "))}</p>` : "";
   return `<article class="shot-card${selected ? " selected" : ""}" draggable="true" data-shot="${h(shot.id)}"><div class="still"><button data-inspect aria-label="Inspect ${h(shot.title)}"><img src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}" loading="lazy"></button><label class="select-shot"><input type="checkbox" aria-label="Select ${h(shot.title)}" ${selected ? "checked" : ""}></label><button class="pin" data-pin title="Pin to canvas" aria-label="Pin ${h(shot.title)} to canvas">${icon("plus")}</button></div><div class="caption"><div><button class="bare shot-type${shot.shot_size ? "" : " missing-type"}" data-edit-type>${h(shot.shot_size || "Set shot type")}</button>${classifications}${subject ? `<button class="bare shot-title" data-inspect>${h(subject)}</button>` : ""}<p>${h(shot.film || shot.source_name)}${shot.year ? ` <span>(${h(shot.year)})</span>` : ""}${showSource ? ` · ${h(shot.source_name)}` : ""}</p></div><button class="icon-btn favorite ${saved ? "active" : ""}" aria-pressed="${saved}" data-fave aria-label="Favorite ${h(shot.title)}">${icon("star")}</button></div></article>`;
 }
-function detail(shot, ctx, sequence = [], index = -1) {
+function revealMissingStill(media, onMissing) {
+  const image = $("img", media);
+  if (!image) return;
+  function missing() {
+    if (!image.isConnected) return;
+    image.hidden = true;
+    $("[data-still-unavailable]", media).hidden = false;
+    onMissing?.();
+  }
+  image.addEventListener("error", missing, {once: true});
+  if (image.complete && !image.naturalWidth) missing();
+}
+
+function inspectionStill(shot, thumbnail = false) {
+  return `${shot.thumbnail_url ? `<img${thumbnail ? ' loading="lazy"' : ' class="detail-image"'}
+    src="${h(shot.thumbnail_url)}" alt="${thumbnail ? "" : h(shot.description || shot.title)}">` : ""}
+    <span class="inspection-still-unavailable" data-still-unavailable ${shot.thumbnail_url ? "hidden" : ""}>Still unavailable</span>`;
+}
+
+function relatedFacet(shot) {
+  if (shot.composition) return ["composition", shot.composition];
+  if (shot.shot_size) return ["shot_size", shot.shot_size];
+  if (shot.tags?.length) return ["tag", shot.tags[0]];
+  return null;
+}
+
+function mountInspectionReferences(el, shot, ctx, collection, inspect) {
+  const choices = new Map();
+  if (shot.film) choices.set("title", ["film", shot.film]);
+  const related = relatedFacet(shot);
+  if (related) choices.set("related", related);
+  el.hidden = !choices.size;
+  if (!choices.size) return;
+  el.innerHTML = `<div class="row inspection-reference-controls">
+    ${choices.has("title") ? '<button type="button" data-inspection-ref="title" aria-expanded="false" aria-controls="inspection-references">More from this title</button>' : ""}
+    ${choices.has("related") ? '<button type="button" data-inspection-ref="related" aria-expanded="false" aria-controls="inspection-references">Find related shots</button>' : ""}
+    <button type="button" data-inspection-return hidden>Back to inspected shot</button>
+  </div><div id="inspection-references" hidden>
+    <div class="row spread inspection-reference-summary">
+      <p role="status" data-inspection-status></p>
+      <button type="button" class="quiet" data-inspection-library>Browse in library</button>
+    </div>
+    <div class="inspection-thumbnails" data-inspection-results></div>
+    <nav class="row inspection-reference-pages" aria-label="Browse inspector matches" hidden>
+      <button type="button" data-inspection-page="-1">Previous results</button>
+      <button type="button" data-inspection-page="1">Next results</button>
+    </nav>
+  </div>`;
+  const panel = $("#inspection-references", el);
+  const status = $("[data-inspection-status]", panel);
+  const results = $("[data-inspection-results]", panel);
+  const pages = $(".inspection-reference-pages", panel);
+  const controls = $$("[data-inspection-ref]", el);
+  const back = $("[data-inspection-return]", el);
+  const dialog = el.closest("dialog");
+  const pageSize = 12;
+  let matchKind = null;
+  let currentId = shot.id;
+  let request = 0;
+  let page = 1;
+  let loading = false;
+
+  function setCurrent(id) {
+    currentId = id;
+    back.hidden = id === shot.id;
+    for (const button of $$("[data-inspection-match]", results)) {
+      if (button.dataset.inspectionMatch === id) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
+    }
+  }
+  function show(match) {
+    inspect(match);
+    setCurrent(match.id);
+  }
+  function matchFilters() {
+    const [field, value] = choices.get(matchKind);
+    const filters = {[field]: value};
+    if (matchKind === "title" && shot.year) filters.year = shot.year;
+    return filters;
+  }
+  back.onclick = () => {
+    show(shot);
+    (controls.find(button => button.dataset.inspectionRef === matchKind) || controls[0]).focus();
+  };
+  $("[data-inspection-library]", panel).onclick = () => {
+    ctx.state.libraryCollection = collection;
+    ctx.state.filters = matchFilters();
+    closeModal();
+    ctx.go("library");
+  };
+
+  async function load(targetPage, focusResults = false) {
+    const key = ++request;
+    const originFocus = document.activeElement;
+    const [field, value] = choices.get(matchKind);
+    const scope = field === "film" ? value : `${labels[field]} · ${value}`;
+    const query = new URLSearchParams({collection, ...matchFilters(), page: targetPage, page_size: pageSize});
+    const isCurrent = () => key === request && panel.isConnected && dialog.open;
+    loading = true;
+    status.textContent = "Loading local shots…";
+    results.replaceChildren();
+    try {
+      const {shots, pages: totalPages} = await ctx.api("/api/shots?" + query);
+      if (!isCurrent()) return;
+      if (!shots.length && targetPage > 1) {
+        await load(Math.max(1, totalPages), focusResults);
+        return;
+      }
+      page = targetPage;
+      const matches = shots.filter(match => match.id !== shot.id);
+      const count = matches.length;
+      const summary = totalPages > 1
+        ? `${count ? "" : "No other shots on this page · "}Page ${page} of ${totalPages}`
+        : count ? `${count} local ${count === 1 ? "shot" : "shots"}` : "No other local shots";
+      status.textContent = `${scope} · ${summary}`;
+      results.innerHTML = matches.map(match => {
+        const title = match.subject_title || match.title;
+        return `<button type="button" data-inspection-match="${h(match.id)}" aria-label="Inspect ${h(title)}">
+          <span class="inspection-thumbnail">${inspectionStill(match, true)}</span>
+          <span class="inspection-thumbnail-title">${h(title)}</span>
+        </button>`;
+      }).join("");
+      for (const [position, button] of $$("[data-inspection-match]", results).entries()) {
+        const match = matches[position];
+        revealMissingStill(button);
+        button.onclick = () => show(match);
+      }
+      setCurrent(currentId);
+      pages.hidden = totalPages <= 1;
+      $("[data-inspection-page='-1']", pages).disabled = page <= 1;
+      $("[data-inspection-page='1']", pages).disabled = page >= totalPages;
+    } catch {
+      if (!isCurrent()) return;
+      status.textContent = `${scope} · Couldn’t load local shots.`;
+      results.innerHTML = '<button type="button">Try again</button>';
+      $("button", results).onclick = () => load(targetPage, true);
+      pages.hidden = true;
+    } finally {
+      if (isCurrent()) {
+        loading = false;
+        if (focusResults && [originFocus, document.body].includes(document.activeElement)) {
+          ($("button", results) || controls.find(button => button.dataset.inspectionRef === matchKind))?.focus();
+        }
+      }
+    }
+  }
+  for (const button of controls) {
+    button.onclick = () => {
+      matchKind = matchKind === button.dataset.inspectionRef ? null : button.dataset.inspectionRef;
+      request++;
+      for (const control of controls) control.setAttribute("aria-expanded", String(control.dataset.inspectionRef === matchKind));
+      panel.hidden = !matchKind;
+      pages.hidden = true;
+      if (matchKind) load(1);
+    };
+  }
+  for (const button of $$("[data-inspection-page]", pages)) {
+    button.onclick = () => {
+      if (!loading) load(page + Number(button.dataset.inspectionPage), true);
+    };
+  }
+}
+
+function renderShotDetail(shot, ctx, box) {
   const clip = ctx.state.desk.clips[shot.id];
   const link = safeLink(shot.source_url);
   const original = collectionForShot(shot) === originalsCollection;
-  const box = modal(
-    shot.title,
-    `<div class="detail-view">${clip ? `<video controls preload="metadata" src="${h(clip)}"></video>` : `<img class="detail-image" src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}">`}<div class="detail-info"><div class="row spread"><h3>${h(shot.film || (original ? shot.source_name : "Personal shot"))} ${h(shot.year || "")}</h3><button class="primary" data-add>${icon("plus")} Pin to canvas</button></div><p>${h(shot.description)}</p>${original ? `<p class="muted">${h(shot.metadata_origin)}</p>` : ""}<dl class="specs">${Object.entries(
+  const media = $(".inspection-media", box);
+  const info = $(".detail-info", box);
+  $("#dialog-title").textContent = shot.title;
+  info.innerHTML = `<div class="row spread"><h3>${h(shot.film || (original ? shot.source_name : "Personal shot"))} ${h(shot.year || "")}</h3><button class="primary" data-add>${icon("plus")} Pin to canvas</button></div><p>${h(shot.description)}</p>${original ? `<p class="muted">${h(shot.metadata_origin)}</p>` : ""}<dl class="specs">${Object.entries(
       labels,
     )
       .filter(([k]) => k !== "film" && facetValues(shot[k]).length)
       .map(([k, n]) => `<div><dt>${h(n)}</dt><dd>${h(facetValues(shot[k]).join(" · "))}</dd></div>`)
       .join(
         "",
-      )}</dl><div class="chips">${(shot.tags || []).map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p><a download="${h(slug(shot.title))}" href="${h(shot.thumbnail_url)}">Download still</a>${clip ? `<form id="trim"><h3>Export clip</h3><div class="form-grid"><label>Start (seconds)<input type="number" name="start" min="0" value="0" step=".1"></label><label>Duration (seconds)<input type="number" name="duration" min=".1" max="30" value="3" step=".1"></label><label>Format<select name="format"><option>mp4</option><option>gif</option></select></label></div><button>Trim & export</button><output></output></form>` : ""}</div></div>`,
-    true,
-  );
-  if (sequence.length > 1 && index >= 0) {
-    const browse = document.createElement("nav");
-    browse.setAttribute("aria-label", "Browse shots");
-    browse.className = "shot-inspection-nav";
-    browse.innerHTML = `<button type="button" data-step="-1" ${index === 0 ? "disabled" : ""}>Previous shot</button>
-      <span>${index + 1} of ${sequence.length}</span>
-      <button type="button" data-step="1" ${index + 1 === sequence.length ? "disabled" : ""}>Next shot</button>`;
-    $(".detail-view", box).before(browse);
-    function step(offset) {
-      const next = index + offset;
-      if (!sequence[next]) return;
-      const body = detail(sequence[next], ctx, sequence, next);
-      const button = $("[data-step='" + offset + "']:enabled", body) || $("[data-step]:enabled", body);
-      button?.focus();
-    }
-    for (const button of $$("[data-step]", browse)) {
-      button.onclick = () => step(Number(button.dataset.step));
-    }
-    browse.onkeydown = event => {
-      if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
-      event.preventDefault();
-      step(event.key === "ArrowLeft" ? -1 : 1);
-    };
-  }
-  const still = $(".detail-image", box);
-  if (still) {
+      )}</dl><div class="chips">${(shot.tags || []).map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p>${shot.thumbnail_url ? `<a data-download-still download="${h(slug(shot.title))}" href="${h(shot.thumbnail_url)}">Download still</a>` : ""}${clip ? `<form id="trim"><h3>Export clip</h3><div class="form-grid"><label>Start (seconds)<input type="number" name="start" min="0" value="0" step=".1"></label><label>Duration (seconds)<input type="number" name="duration" min=".1" max="30" value="3" step=".1"></label><label>Format<select name="format"><option>mp4</option><option>gif</option></select></label></div><button>Trim & export</button><output></output></form>` : ""}`;
+  function showStill() {
+    media.innerHTML = inspectionStill(shot);
+    const still = $(".detail-image", media);
+    if (!still) return;
     still.draggable = true;
     still.ondragstart = event => {
       event.dataTransfer.setData("application/x-director-shot", shot.id);
       event.dataTransfer.effectAllowed = "copy";
     };
+    revealMissingStill(media, () => $("[data-download-still]", info).hidden = true);
   }
+  if (clip) {
+    media.innerHTML = `<video controls preload="metadata" src="${h(clip)}"></video>`;
+    const video = $("video", media);
+    video.addEventListener("error", () => {
+      if (video.isConnected) showStill();
+    }, {once: true});
+  } else showStill();
   if (shot.colors?.length) {
     const palette = document.createElement("p");
     palette.className = "palette";
@@ -167,20 +315,7 @@ function detail(shot, ctx, sequence = [], index = -1) {
   const edit = document.createElement("button");
   edit.textContent = "Edit shot metadata";
   edit.onclick = () => editMetadata(shot, ctx);
-  $(".detail-info", box).append(edit);
-  const related = document.createElement("button");
-  related.textContent = "Find related shots";
-  related.onclick = () => {
-    if (ctx.state.page === "favorites") ctx.state.libraryCollection = collectionForShot(shot);
-    ctx.state.filters = shot.shot_size
-      ? { shot_size: shot.shot_size }
-      : shot.tags?.length
-        ? { tag: shot.tags[0] }
-        : { film: shot.film };
-    closeModal();
-    ctx.go("library");
-  };
-  edit.after(related);
+  info.append(edit);
   const similar = document.createElement("button");
   similar.type = "button";
   similar.textContent = "Find visually similar stills";
@@ -188,7 +323,7 @@ function detail(shot, ctx, sequence = [], index = -1) {
     ctx, ctx.state.page === "favorites" ? "all" : ctx.state.libraryCollection,
     (match, matches, position) => detail(match, ctx, matches, position), shot,
   );
-  related.after(similar);
+  edit.after(similar);
   const addElsewhere = document.createElement("button");
   addElsewhere.type = "button";
   addElsewhere.textContent = "Add to project…";
@@ -224,6 +359,55 @@ function detail(shot, ctx, sequence = [], index = -1) {
         out.textContent = err.message;
       }
     });
+}
+
+function detail(shot, ctx, sequence = [], index = -1) {
+  const box = modal(
+    shot.title,
+    `<nav class="shot-inspection-nav" aria-label="Browse shots" hidden>
+      <button type="button" data-step="-1">Previous shot</button>
+      <span data-inspection-position></span>
+      <button type="button" data-step="1">Next shot</button>
+    </nav><div class="detail-view"><div class="inspection-media"></div>
+      <section class="inspection-references" aria-label="Compare local shots"></section>
+      <div class="detail-info"></div></div>`,
+    true,
+  );
+  const dialog = box.closest("dialog");
+  dialog.classList.add("shot-inspector");
+  $("#dialog-title", dialog).setAttribute("aria-live", "polite");
+  const browse = $(".shot-inspection-nav", box);
+  const references = $(".inspection-references", box);
+  const inspect = match => renderShotDetail(match, ctx, box);
+  let position = index;
+  function render(source) {
+    inspect(source);
+    const collection = ["library", "discover", "titles"].includes(ctx.state.page)
+      ? ctx.state.libraryCollection : collectionForShot(source);
+    // Replacing the shelf also invalidates any in-flight lookups for the previous shot.
+    references.replaceChildren();
+    mountInspectionReferences(references, source, ctx, collection, inspect);
+    if (!browse.hidden) {
+      $("[data-inspection-position]", browse).textContent = `${position + 1} of ${sequence.length}`;
+      $("[data-step='-1']", browse).disabled = position === 0;
+      $("[data-step='1']", browse).disabled = position + 1 === sequence.length;
+    }
+  }
+  function step(offset) {
+    if (!sequence[position + offset]) return;
+    position += offset;
+    render(sequence[position]);
+    const button = $(`[data-step="${offset}"]:enabled`, browse) || $("[data-step]:enabled", browse);
+    button?.focus();
+  }
+  browse.hidden = sequence.length < 2 || index < 0;
+  for (const button of $$("[data-step]", browse)) button.onclick = () => step(Number(button.dataset.step));
+  browse.onkeydown = event => {
+    if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    step(event.key === "ArrowLeft" ? -1 : 1);
+  };
+  render(shot);
   return box;
 }
 function editMetadata(shot, ctx, framingOnly = false) {
@@ -499,19 +683,21 @@ async function mountLibrary(el, ctx) {
       if (!selection) state.selected.clear();
       await load();
     });
+    async function finishSelection() {
+      state.selected.clear();
+      selection = false;
+      await load();
+      $("#multi", body)?.focus();
+    }
     $("#pin-many", body).onclick = guard(async () => {
       if (!state.selected.size) return toast("Select a shot first");
       await ctx.pin([...state.selected]);
       ctx.openCanvas();
-      selection = false;
-      await load();
+      await finishSelection();
     });
     $("#add-many", body).onclick = () => {
       if (!state.selected.size) return toast("Select a shot first");
-      ctx.addToProject([...state.selected], () => {
-        selection = false;
-        return load();
-      });
+      ctx.addToProject([...state.selected], finishSelection);
     };
     $$("[data-page]", body).forEach(
       (b) =>

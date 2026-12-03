@@ -26,7 +26,7 @@ The server listens on loopback. Programs running on your computer can read the f
 
 ## Director originals
 
-**Director originals** contains AI-generated frames staged for fictional projects. The generated origin stays attached when you edit craft labels, pin a frame or restore an editable project. **Titles** groups the frames by project. When there are originals in the workspace, the library opens to this collection.
+**Director originals** contains AI-generated frames staged for fictional projects. The generated origin stays attached when you edit craft labels, pin a frame or restore an editable project. **Titles** groups the frames by project. If the ShotDeck collection is empty, the library opens to this collection when it has frames.
 
 Authenticated local imports can set `provenance_kind` to `director_original` on `POST /api/shots`. Include a title, a fictional project in `film`, the framing in `shot_size`, and any visually verified craft metadata. Search this collection using `collection=director_originals`. Supply repeated query keys for multiple choices. A shot can match any value within the same facet and must match each active facet.
 

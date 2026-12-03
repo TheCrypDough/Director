@@ -957,6 +957,116 @@ dialog.wide {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+.shot-inspector .dialog-head {
+  position: sticky;
+  inset-block-start: 0;
+}
+.shot-inspector .dialog-head h2 {
+  margin-inline-end: auto;
+  overflow-wrap: anywhere;
+}
+.inspection-media .inspection-still-unavailable {
+  min-height: clamp(120px, 26vw, 240px);
+}
+.detail-view:has([data-inspection-ref][aria-expanded="true"]) .inspection-media :is(.detail-image, video) {
+  max-height: 40vh;
+}
+.inspection-still-unavailable {
+  display: grid;
+  place-content: center;
+  padding: 8px;
+  background: var(--shade);
+  color: var(--muted);
+  text-align: center;
+}
+.inspection-references {
+  margin-top: 14px;
+  border-bottom: 1px solid var(--edge-soft);
+  padding-bottom: 12px;
+}
+.inspection-reference-controls,
+.inspection-reference-pages {
+  gap: 8px;
+}
+.inspection-reference-controls button[aria-expanded="true"],
+.inspection-thumbnails button[aria-current="true"] {
+  border-color: var(--accent);
+}
+.inspection-reference-controls [data-inspection-return] {
+  margin-inline-start: auto;
+}
+.inspection-reference-summary {
+  gap: 4px 12px;
+  margin-top: 8px;
+}
+.inspection-reference-summary p {
+  margin: 4px 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.inspection-reference-summary button {
+  padding-inline: 8px;
+}
+.inspection-thumbnails {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: clamp(124px, 24%, 172px);
+  align-items: start;
+  justify-content: start;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 5px;
+  margin-inline: -5px;
+}
+.inspection-thumbnails:empty {
+  display: none;
+}
+.inspection-thumbnails button[data-inspection-match] {
+  display: block;
+  width: 100%;
+  padding: 0;
+  text-align: start;
+  overflow: hidden;
+}
+.inspection-thumbnail {
+  display: block;
+  background: var(--shade);
+  aspect-ratio: 16 / 9;
+}
+.inspection-thumbnail img,
+.inspection-thumbnail .inspection-still-unavailable {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.inspection-thumbnail-title {
+  display: block;
+  overflow: hidden;
+  padding: 5px 8px;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inspection-reference-pages {
+  justify-content: end;
+  margin-top: 8px;
+}
+@media (max-width: 650px) {
+  .shot-inspector .dialog-head {
+    gap: 8px;
+    padding: 12px 16px;
+  }
+  .shot-inspector .dialog-head h2 {
+    font-size: clamp(21px, 5vw, 30px);
+  }
+  .inspection-reference-controls button {
+    padding-inline: 10px;
+  }
+  .inspection-reference-controls [data-inspection-return] {
+    margin-inline-start: 0;
+  }
+}
 .visual-query {
   max-width: 28rem;
 }

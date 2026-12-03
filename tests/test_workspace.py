@@ -49,6 +49,74 @@ class WorkspaceHTTP(unittest.TestCase):
         self.fetch("/api/desk/search", {"saved": True, "query": "q=teal"})
         self.assertIn("q=teal", self.fetch("/api/desk/state")["searches"])
 
+    def import_pin_shot(self, image=JPEG, title="Lantern", shot_size="Wide shot"):
+        return self.fetch("/api/shots", {"image_base64": base64.b64encode(image).decode(),
+                                        "title": title, "shot_size": shot_size})["id"]
+
+    def test_pin_selected_shots_to_multiple_projects_without_switching_the_active_board(self):
+        active = self.fetch("/api/studio/boards")["boards"][0]
+        first = self.fetch("/api/studio/boards", {"title": "Scouting"})["board"]
+        wide = self.import_pin_shot()
+        close = self.import_pin_shot(PATTERN_JPEG, "Close-up · Red door", "Close-up")
+        second = self.fetch("/api/studio/boards", {"title": "Lighting", "parent_id": first["id"], "frames": [
+            {"shot_id": wide, "notes": "Preserve this direction"},
+            {"shot_id": wide, "x": 333, "y": 225, "notes": "Intentional repeated reference"},
+        ]})["board"]
+        payload = {"project_ids": [second["id"], first["id"], second["id"]], "shot_ids": [wide, close, wide]}
+        result = self.fetch("/api/studio/boards/pin", payload)
+        self.assertEqual(result["added"], 3)
+        self.assertEqual([board["id"] for board in result["boards"]], [second["id"], first["id"]])
+        self.assertEqual([frame["shot_id"] for frame in result["boards"][0]["frames"]], [wide, wide, close])
+        self.assertEqual([frame["shot_id"] for frame in result["boards"][1]["frames"]], [wide, close])
+        self.assertEqual(result["boards"][0]["frames"][:2], second["frames"])
+        for board in result["boards"]:
+            self.assertEqual(board["frames"][-1]["title"], "Close-up · Red door")
+        new_frame = result["boards"][1]["frames"][0]
+        self.assertEqual(new_frame["title"], "Wide shot · Lantern")
+        self.assertEqual((new_frame["x"], new_frame["y"], new_frame["image_url"]), (40, 40, "/media/" + wide))
+
+        self.assertEqual(self.fetch("/api/studio/boards/pin", payload), {"boards": result["boards"], "added": 0})
+        listing = self.fetch("/api/studio/boards")
+        self.assertEqual(listing["active_board_id"], active["id"])
+        self.assertEqual(listing["boards"], [active, *reversed(result["boards"])])
+        saved = json.loads(self.server.studio.path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["boards"], listing["boards"])
+
+    def test_pin_selection_rolls_back_for_ineligible_destinations(self):
+        active = self.fetch("/api/studio/boards")["active_board_id"]
+        archived = self.fetch("/api/studio/boards", {"title": "Archived"})["board"]
+        subdeck = self.fetch("/api/studio/boards", {"title": "Subdeck", "parent_id": archived["id"]})["board"]
+        trashed = self.fetch("/api/studio/boards", {"title": "Trashed"})["board"]
+        full = self.fetch("/api/studio/boards", {"title": "Full", "frames": [{"type": "note"} for _ in range(200)]})["board"]
+        self.fetch(f"/api/studio/boards/{archived['id']}/lifecycle", {"status": "archived"})
+        self.fetch(f"/api/studio/boards/{trashed['id']}/lifecycle", {"status": "trashed"})
+        saved = self.fetch("/api/studio/boards")
+        shot_id = self.import_pin_shot()
+
+        for target, status in [("missing", 404), (archived["id"], 409), (subdeck["id"], 409),
+                               (trashed["id"], 409), (full["id"], 400)]:
+            with self.subTest(target=target):
+                with self.assertRaises(urllib.error.HTTPError) as rejected:
+                    self.fetch("/api/studio/boards/pin", {"project_ids": [active, target], "shot_ids": [shot_id]})
+                self.assertEqual(rejected.exception.code, status)
+                rejected.exception.close()
+                self.assertEqual(self.fetch("/api/studio/boards"), saved)
+                self.assertEqual(json.loads(self.server.studio.path.read_text(encoding="utf-8"))["boards"], saved["boards"])
+
+    def test_pin_selection_rejects_unknown_shots_and_invalid_selections(self):
+        listing = self.fetch("/api/studio/boards")
+        active = listing["active_board_id"]
+        shot_id = self.import_pin_shot()
+        for projects, shots, status in [([active], [shot_id, "shot-missing"], 404),
+                                         ([], [shot_id], 400), ([active], [], 400),
+                                         (active, [shot_id], 400), ([active], [None], 400)]:
+            with self.subTest(projects=projects, shots=shots):
+                with self.assertRaises(urllib.error.HTTPError) as rejected:
+                    self.fetch("/api/studio/boards/pin", {"project_ids": projects, "shot_ids": shots})
+                self.assertEqual(rejected.exception.code, status)
+                rejected.exception.close()
+                self.assertEqual(self.fetch("/api/studio/boards"), listing)
+
     def test_title_index_uses_the_same_case_matching_as_the_library(self):
         for data, film, director in [(JPEG, "Tide Line", "Andrea West"),
                                      (PATTERN_JPEG, "TIDE LINE", "Avery Hart")]:
