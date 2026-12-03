@@ -348,9 +348,108 @@ function completedClipForm({api, pin, state, refreshProductionClip}, isActive) {
     details,
     updateBoard,
     updateControls,
-    enableHiggsfieldImport() {
-      source.add(new Option('Completed Higgsfield job', 'higgsfield'));
+    setHiggsfieldImportEnabled(enabled) {
+      const option = [...source.options].find(item => item.value === 'higgsfield');
+      if (enabled && !option) source.add(new Option('Completed Higgsfield job', 'higgsfield'));
+      if (!enabled && option) {
+        const selectedHiggsfield = fromHiggsfield();
+        option.remove();
+        if (selectedHiggsfield) {
+          source.value = 'file';
+          source.dispatchEvent(new Event('change'));
+        }
+      }
     },
+  };
+}
+
+function higgsfieldAccount(api, setConnected) {
+  const element = node('div', undefined, 'production-account');
+  const feedback = node('p', '', 'muted');
+  feedback.setAttribute('role', 'status');
+  const actions = node('div', undefined, 'production-account-actions');
+  const next = node('a', 'Continue on Higgsfield');
+  next.target = '_blank';
+  next.rel = 'noopener noreferrer';
+  next.hidden = true;
+  const route = '/api/studio/higgsfield/oauth';
+  const messages = {
+    idle: 'Connect your account to discover models and import completed jobs here.',
+    pending: 'Finish signing in on Higgsfield.',
+    connected: 'Connected to Higgsfield.',
+    failed: 'Sign-in did not complete. Try connecting again.',
+    'configuration-error': 'The local Higgsfield connection needs to be configured.',
+  };
+  let revision = 0;
+  let timer;
+  let authorization = null;
+  let busy = false;
+  let disposed = false;
+  let status = {configured: false};
+  const update = (replacement, error = '') => {
+    clearTimeout(timer);
+    status = replacement;
+    element.hidden = !status.configured;
+    const connected = status.state === 'connected';
+    const pending = status.state === 'pending';
+    setConnected(status.configured && connected);
+    if (!pending) authorization = null;
+    if (authorization) next.href = authorization;
+    else next.removeAttribute('href');
+    next.hidden = !authorization;
+    signIn.hidden = connected || (pending && Boolean(authorization)) || status.state === 'configuration-error';
+    disconnect.hidden = !connected && !pending;
+    disconnect.textContent = pending ? 'Cancel sign-in' : 'Disconnect Director';
+    signIn.disabled = disconnect.disabled = busy;
+    feedback.textContent = error || status.message || messages[status.state] || '';
+    feedback.classList.toggle('error', Boolean(error) || ['failed', 'configuration-error'].includes(status.state));
+    if (pending && !busy) timer = setTimeout(poll, 1200);
+  };
+  const poll = async () => {
+    const current = revision;
+    try {
+      const result = await api(route + '/status');
+      if (!disposed && current === revision) update(result.status);
+    } catch {
+      if (!disposed && current === revision) update(status, 'Couldn’t check the sign-in. Trying again…');
+    }
+  };
+  const action = async (work, restoreFocus) => {
+    if (busy || disposed) return;
+    const current = ++revision;
+    busy = true;
+    update(status);
+    try {
+      const result = await work();
+      if (disposed || current !== revision) return;
+      if (result.authorization_url) {
+        const url = new URL(result.authorization_url);
+        if (url.origin !== 'https://higgsfield.ai' || url.pathname !== '/_clerk/oauth/authorize'
+            || url.username || url.password) throw new Error('Director could not confirm the Higgsfield sign-in address.');
+        authorization = url.href;
+      }
+      busy = false;
+      update(result.status || result);
+      if (restoreFocus) {
+        const focusTarget = authorization ? next : signIn;
+        if (!focusTarget.hidden) focusTarget.focus();
+      }
+    } catch (error) {
+      if (!disposed && current === revision) {
+        busy = false;
+        update(status, error.message);
+      }
+    }
+  };
+  const signIn = button('Sign in to Higgsfield', () => action(() => api(route + '/start', {}), true), 'quiet');
+  const disconnect = button('Disconnect Director', () => action(() => api(route + '/disconnect', {}), true), 'quiet');
+  actions.append(signIn, next, disconnect);
+  element.append(node('h4', 'Higgsfield account'), feedback, actions);
+  element.hidden = true;
+  return {
+    element,
+    update,
+    dispose() { disposed = true; revision += 1; clearTimeout(timer); },
   };
 }
 
@@ -506,11 +605,11 @@ export function mountProduction(container, board, {api, pin, state, rememberBoar
   const docs = node('a', 'Official Higgsfield connection guide');
   docs.href = 'https://higgsfield.ai/enterprise-help-center/platform/integrations'; docs.target = '_blank'; docs.rel = 'noreferrer'; setup.append(docs);
   const clipForm = completedClipForm({api, pin, state, refreshProductionClip}, isActive);
-  remote.append(copy, clipForm.details, setup);
 
   const advanced = node('details', undefined, 'production-setup');
   advanced.append(node('summary', 'Direct server-side MCP connection'));
-  advanced.append(node('p', 'Optional: an administrator can set HIGGSFIELD_MCP_ACCESS_TOKEN in the local server environment. Credentials stay off this page. Most people should use their connected OAuth host above.', 'muted'));
+  const directInstructions = node('p', 'Optional: an administrator can set HIGGSFIELD_MCP_ACCESS_TOKEN in the local server environment. Credentials stay off this page. Most people should use their connected OAuth host above.', 'muted');
+  advanced.append(directInstructions);
   const args = node('textarea'); args.rows = 8; args.spellcheck = false;
   args.value = JSON.stringify({params: {model: '', prompt: '', duration: 5, aspect_ratio: '16:9'}}, null, 2);
   const raw = node('pre', '', 'production-plan');
@@ -559,11 +658,27 @@ export function mountProduction(container, board, {api, pin, state, rememberBoar
     showRaw(await api('/api/studio/higgsfield/call', {name: 'jobs_wait', arguments: {jobs: [{index: 0, job_id: jobId.value.trim()}], timeout_seconds: 0}}));
   }));
   advanced.append(discover, field('Video parameters · use the live schema and model IDs', args), importLabel, quoteButton, quoteReview, approveLabel, submit, field('Existing video job', jobId), status, raw);
-  remote.append(advanced);
+  const account = higgsfieldAccount(api, connected => {
+    clipForm.setHiggsfieldImportEnabled(connected);
+    advanced.hidden = !connected;
+    if (!connected) {
+      argumentsRevision += 1;
+      quote = null;
+      submit.disabled = true;
+      approval.checked = importConsent.checked = false;
+      quoteReview.textContent = raw.textContent = '';
+    }
+  });
+  remote.append(copy, account.element, clipForm.details, setup, advanced);
   container.append(local, subscription, remote, output);
   api(`/api/studio/production/status?board_id=${encodeURIComponent(board.id)}`).then(result => {
     if (!alive) return;
-    if (result.higgsfield?.remote_token_configured === true) clipForm.enableHiggsfieldImport();
+    if (result.higgsfield?.oauth?.configured) {
+      directInstructions.textContent = 'Use your connected Higgsfield account for model discovery, existing jobs, and quoted generation.';
+      account.update(result.higgsfield.oauth);
+    } else {
+      clipForm.setHiggsfieldImportEnabled(result.higgsfield?.remote_token_configured === true);
+    }
     if (!result.ffmpeg_available) { render.disabled = true; local.append(node('p', 'Install FFmpeg on PATH to enable local MP4 export.', 'muted')); }
     for (const option of host.options) option.disabled = !result.hosts[option.value];
     const installed = [...host.options].find(option => !option.disabled);
@@ -573,6 +688,6 @@ export function mountProduction(container, board, {api, pin, state, rememberBoar
   return {
     updateBoard() { if (isActive()) clipForm.updateBoard(); },
     refreshClips() { if (isActive()) clipForm.updateControls(); },
-    dispose() { alive = false; clearTimeout(timer); },
+    dispose() { alive = false; clearTimeout(timer); account.dispose(); },
   };
 }

@@ -28,6 +28,7 @@ from contextlib import contextmanager, nullcontext
 from .catalog import MAX_IMAGE, image_extension
 from .desk import MAX_CLIP_BYTES
 from .higgsfield_media import fetch_completed_mp4
+from .higgsfield_oauth import HiggsfieldOAuth, OAuthError
 
 
 MCP_URL = "https://mcp.higgsfield.ai/mcp"
@@ -161,20 +162,24 @@ class RejectRedirects(urllib.request.HTTPRedirectHandler):
 
 
 class RemoteMCP:
-    """Streamable HTTP JSON/SSE client; uses official bearer-header transport.
-
-    This optional path intentionally does not invent an OAuth client identity.
-    Use a current OAuth-capable Codex/Claude host for interactive sign-in.
-    """
-    def __init__(self):
+    """Streamable HTTP JSON/SSE for the fixed Higgsfield MCP endpoint."""
+    def __init__(self, access_token=None):
         self.session = None
         self.tools = {}
+        self._access_token = access_token
+        self._before_dispatch = None
         self._lock = threading.RLock()
         self._counter = 0
         self._opener = urllib.request.build_opener(RejectRedirects())
 
+    def _check_dispatch(self):
+        if self._before_dispatch is not None:
+            self._before_dispatch()
+
     def _rpc(self, method, params=None, notification=False):
-        token = os.environ.get("HIGGSFIELD_MCP_ACCESS_TOKEN")
+        token = self._access_token
+        if token is None:
+            token = os.environ.get("HIGGSFIELD_MCP_ACCESS_TOKEN")
         if not token:
             raise StudioError("Connect Higgsfield in your MCP host, or configure the server-side HIGGSFIELD_MCP_ACCESS_TOKEN environment variable. Never paste a token here.", 409)
         self._counter += 1
@@ -185,6 +190,7 @@ class RemoteMCP:
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         req = urllib.request.Request(MCP_URL, json.dumps(request).encode(), headers, method="POST")
+        self._check_dispatch()
         try:
             with self._opener.open(req, timeout=45) as response:
                 if response.headers.get("Mcp-Session-Id"):
@@ -226,12 +232,23 @@ class RemoteMCP:
                     raise StudioError("Higgsfield MCP returned an unmatched response", 502)
         except urllib.error.HTTPError as error:
             # Do not expose provider response bodies that might echo credentials.
+            if self._access_token is not None and error.code in {401, 404}:
+                self.session = None
+                self.tools = {}
+                recovery = ("Reconnect the direct connection in Director."
+                            if error.code == 401 else "Open the direct connection again before sending a new request.")
+                raise StudioError(f"Higgsfield MCP returned HTTP {error.code}. {recovery}", 502) from None
             raise StudioError(f"Higgsfield MCP returned HTTP {error.code}; reconnect in your host if authorization expired.", 502) from None
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
             raise StudioError(f"Higgsfield MCP connection failed ({type(error).__name__}). A generation timeout has an unknown outcome; check status before retrying.", 502) from None
         if "error" in body:
+            if self._access_token is not None:
+                raise StudioError("Higgsfield MCP reported an error. Check the request and direct connection.", 502)
             raise StudioError("Higgsfield MCP error: " + str(body["error"].get("message", "unknown error"))[:800], 502)
-        return body.get("result", {})
+        result = body.get("result", {})
+        if self._access_token is not None and token in json.dumps(result, ensure_ascii=False):
+            raise StudioError("Higgsfield MCP returned an invalid credential-bearing response.", 502)
+        return result
 
     def discover(self):
         with self._lock:
@@ -249,12 +266,15 @@ class RemoteMCP:
             self.tools = {tool["name"]: tool for tool in found}
             return {"endpoint": MCP_URL, "tools": found}
 
-    def call(self, name, arguments):
+    def call(self, name, arguments, *, deadline=None):
         with self._lock:
             if not self.tools:
                 self.discover()
             if name not in self.tools:
                 raise StudioError("Discover live tools and choose a returned tool name")
+            self._check_dispatch()
+            if deadline is not None and time.monotonic() >= deadline:
+                raise StudioError("The Higgsfield quote expired before submission. Request a new quote.", 409)
             return self._rpc("tools/call", {"name": name, "arguments": arguments})
 
 
@@ -269,9 +289,12 @@ class Studio:
         self.clip_path = lambda shot_id: None
         self.lock = threading.RLock()
         self.retired = False
+        self._oauth_close_started = False
         self.render_lock = threading.Lock()
         self.deck_export_lock = threading.Lock()
         self.mcp = RemoteMCP()
+        self.oauth = HiggsfieldOAuth()
+        self._native_mcp = None
         self.quote_lock = threading.Lock()
         self.quotes = {}
         self.state = {"version": 1, "boards": [], "jobs": []}
@@ -678,7 +701,8 @@ class Studio:
         if not job_id:
             raise StudioError("Enter the completed Higgsfield video job ID.")
         try:
-            result = self.mcp.call("jobs_wait", {"jobs": [{"index": 0, "job_id": job_id}], "timeout_seconds": 0})
+            with self._higgsfield_client() as (client, _):
+                result = client.call("jobs_wait", {"jobs": [{"index": 0, "job_id": job_id}], "timeout_seconds": 0})
         except StudioError as error:
             raise StudioError("Could not check the Higgsfield job. Verify the direct server connection and job ID.", error.status) from None
         if not isinstance(result, dict) or result.get("isError"):
@@ -792,6 +816,8 @@ class Studio:
             raise StudioError("Request body must be an object")
         method = method.upper()
         parts = path.rstrip("/").split("/")[3:]
+        if parts == ["production", "status"] and method == "GET":
+            return self._production_status(payload)
         with self.lock:
             if self.retired:
                 raise StudioError("This Director workspace has closed.", 409)
@@ -809,11 +835,6 @@ class Studio:
             if parts == ["import"] and method == "POST":
                 data = payload.get("board", payload)
                 return self._create_board(data, import_packet=payload)
-            if parts == ["production", "status"] and method == "GET":
-                jobs = self.state["jobs"]
-                if payload.get("board_id"):
-                    jobs = [job for job in jobs if job.get("board_id") == payload["board_id"]]
-                return {"ffmpeg_available": bool(ffmpeg_path()), "hosts": {name: bool(executable(name)) for name in ("codex", "claude", "higgsfield")}, "higgsfield": {"endpoint": MCP_URL, "remote_token_configured": bool(os.environ.get("HIGGSFIELD_MCP_ACCESS_TOKEN")), "oauth_owner": "your connected MCP host"}, "jobs": copy.deepcopy(jobs[-20:])}
             if len(parts) == 2 and parts[0] == "jobs" and method == "GET":
                 job = next((item for item in self.state["jobs"] if item["id"] == parts[1]), None)
                 if not job:
@@ -884,11 +905,97 @@ class Studio:
                     snapshot = copy.deepcopy(board)
                     return self._job("subscription-chat", lambda job: self._host_run(snapshot, payload, job), snapshot["id"])
         # Never hold the persistence lock during network IO.
+        if parts == ["higgsfield", "oauth", "status"] and method == "GET":
+            return {"status": self.oauth.status()}
+        if parts == ["higgsfield", "oauth", "start"] and method == "POST":
+            try:
+                return self.oauth.begin()
+            except OAuthError as error:
+                raise StudioError(str(error), error.status) from None
+        if parts == ["higgsfield", "oauth", "disconnect"] and method == "POST":
+            with self.oauth.lock:
+                status = self.oauth.disconnect()
+                self._clear_native_higgsfield()
+            return {"status": status}
         if parts == ["higgsfield", "discover"] and method == "POST":
-            return self.mcp.discover()
+            with self._higgsfield_client() as (client, _):
+                return client.discover()
         if parts == ["higgsfield", "call"] and method == "POST":
             return self._mcp_call(payload)
         raise StudioError("Studio route not found", 404)
+
+    def _production_status(self, payload):
+        with self.lock:
+            if self.retired:
+                raise StudioError("This Director workspace has closed.", 409)
+            jobs = self.state["jobs"]
+            if payload.get("board_id"):
+                jobs = [job for job in jobs if job.get("board_id") == payload["board_id"]]
+            jobs = copy.deepcopy(jobs[-20:])
+        oauth = self.oauth.status()
+        return {
+            "ffmpeg_available": bool(ffmpeg_path()),
+            "hosts": {name: bool(executable(name)) for name in ("codex", "claude", "higgsfield")},
+            "higgsfield": {"endpoint": MCP_URL,
+                          "remote_token_configured": not oauth["configured"] and bool(os.environ.get("HIGGSFIELD_MCP_ACCESS_TOKEN")),
+                          "oauth_owner": "your connected MCP host", "oauth": oauth},
+            "jobs": jobs,
+        }
+
+    def _clear_native_higgsfield(self):
+        self._native_mcp = None
+        with self.quote_lock:
+            self.quotes = {key: quote for key, quote in self.quotes.items() if quote["connection"][0] != "oauth"}
+
+    def close_oauth(self):
+        with self.lock:
+            self.retired = True
+            if self._oauth_close_started:
+                return
+            self._oauth_close_started = True
+        if self.oauth.lock.acquire(blocking=False):
+            try:
+                self._finish_oauth_close()
+            finally:
+                self.oauth.lock.release()
+        else:
+            threading.Thread(target=self._finish_oauth_close, name="director-oauth-close", daemon=True).start()
+
+    def _finish_oauth_close(self):
+        with self.oauth.lock:
+            try:
+                self.oauth.close()
+            finally:
+                self._clear_native_higgsfield()
+
+    def _require_open_workspace(self):
+        if self.retired:
+            raise StudioError("This Director workspace has closed.", 409)
+
+    @contextmanager
+    def _higgsfield_client(self):
+        if not self.oauth.status()["configured"]:
+            token = os.environ.get("HIGGSFIELD_MCP_ACCESS_TOKEN", "")
+            yield self.mcp, ("bearer", hashlib.sha256(token.encode()).digest())
+            return
+        # A native call, quote issuance, or spend must stay on the same account
+        # through dispatch. The workspace persistence lock is independent.
+        with self.oauth.lock:
+            self._require_open_workspace()
+            try:
+                epoch, token = self.oauth.connection()
+            except OAuthError as error:
+                if self.oauth.epoch() is None:
+                    self._clear_native_higgsfield()
+                raise StudioError(str(error), error.status) from None
+            identity = (epoch, hashlib.sha256(token.encode()).digest())
+            if self._native_mcp is None or self._native_mcp[0] != identity:
+                if self._native_mcp is not None and self._native_mcp[0][0] != epoch:
+                    self._clear_native_higgsfield()
+                client = RemoteMCP(access_token=token)
+                client._before_dispatch = self._require_open_workspace
+                self._native_mcp = (identity, client)
+            yield self._native_mcp[1], ("oauth", epoch)
 
     def file(self, path: str):
         if not path.startswith("/exports/"):
@@ -1263,7 +1370,13 @@ class Studio:
                     raise StudioError("Quote expired, was used or parameters changed; quote again before spending")
                 # Consume under the same lock as validation, before network IO.
                 del self.quotes[quote_id]
-            result = self.mcp.call(name, quote["arguments"])
+            with self._higgsfield_client() as (client, connection):
+                if quote["connection"] != connection or quote["expires_at"] <= time.monotonic():
+                    raise StudioError("The selected Higgsfield connection or quote expired; request a new quote.", 409)
+                if connection[0] == "oauth":
+                    result = client.call(name, quote["arguments"], deadline=quote["expires_at"])
+                else:
+                    result = client.call(name, quote["arguments"])
             return {"result": result, "submission": "provider_response", "note": "Only returned provider job IDs establish submission; errors/unlim_choice may mean no job was submitted."}
         if name == "estimate_video_cost":
             params = arguments.get("params")
@@ -1271,21 +1384,23 @@ class Studio:
             if isinstance(medias, list) and any(isinstance(media, dict) and isinstance(media.get("value"), str) and media["value"].strip().lower().startswith("https://") for media in medias):
                 if payload.get("confirm_reference_upload") is not True:
                     raise StudioError("Confirm that Higgsfield may import the HTTPS media references before quoting")
-        result = self.mcp.call(name, arguments)
-        response = {"result": result}
-        body = tool_body(result)
-        cost = body.get("cost")
-        credits = cost.get("credits") if isinstance(cost, dict) else None
-        quote_ref = body.get("quote_ref")
-        if name == "estimate_video_cost" and not result.get("isError") and not body.get("error") and type(credits) in (int, float) and 0 <= credits < math.inf and isinstance(quote_ref, str) and quote_ref.strip():
-            quote_id = uuid.uuid4().hex
-            generation_arguments = {"params": {"ref": quote_ref}}
-            with self.quote_lock:
-                current = time.monotonic()
-                self.quotes = {key: value for key, value in self.quotes.items() if value["expires_at"] > current}
-                self.quotes[quote_id] = {"arguments": copy.deepcopy(generation_arguments), "expires_at": current + 600}
-            response["quote_id"] = quote_id
-            response["generation_arguments"] = generation_arguments
-            response["credits"] = credits
-            response["expires_in_seconds"] = 600
-        return response
+        with self._higgsfield_client() as (client, connection):
+            result = client.call(name, arguments)
+            response = {"result": result}
+            body = tool_body(result)
+            cost = body.get("cost")
+            credits = cost.get("credits") if isinstance(cost, dict) else None
+            quote_ref = body.get("quote_ref")
+            if name == "estimate_video_cost" and not result.get("isError") and not body.get("error") and type(credits) in (int, float) and 0 <= credits < math.inf and isinstance(quote_ref, str) and quote_ref.strip():
+                quote_id = uuid.uuid4().hex
+                generation_arguments = {"params": {"ref": quote_ref}}
+                with self.quote_lock:
+                    current = time.monotonic()
+                    self.quotes = {key: value for key, value in self.quotes.items() if value["expires_at"] > current}
+                    self.quotes[quote_id] = {"arguments": generation_arguments, "expires_at": current + 600,
+                                             "connection": connection}
+                response["quote_id"] = quote_id
+                response["generation_arguments"] = copy.deepcopy(generation_arguments)
+                response["credits"] = credits
+                response["expires_in_seconds"] = 600
+            return response

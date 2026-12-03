@@ -21,7 +21,8 @@ const python = process.env.PYTHON || 'python';
 execFileSync(python, ['desktop_launcher.py', '--set-shotdeck-inbox', inbox, '--data-dir', workspace], {cwd: root});
 const server = spawn(python, ['-m', 'director', '--port', '0', '--no-browser', '--data-dir', workspace], {
   cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
-  env: {...process.env, HIGGSFIELD_MCP_ACCESS_TOKEN: '', DIRECTOR_SHARE_DIR: hosted,
+  env: {...process.env, HIGGSFIELD_MCP_ACCESS_TOKEN: '', DIRECTOR_HIGGSFIELD_CLIENT_ID: '',
+    DIRECTOR_HIGGSFIELD_REDIRECT_URI: '', DIRECTOR_SHARE_DIR: hosted,
     DIRECTOR_SHARE_BASE_URL: 'https://snapshot.example.invalid/'}
 });
 const errors = [];
@@ -2116,6 +2117,96 @@ function writeDeck(file, images, stem) {
     await page.unroute(providerStatusRoute);
   }
   check('Completed Higgsfield import sends only the chosen job ID and clip destination, handles a pending job, and keeps local MP4 import available');
+
+  const oauthPrefix = '/api/studio/higgsfield/oauth/';
+  const oauthRoute = url => url.origin === origin && url.pathname.startsWith(oauthPrefix);
+  const authorizationUrl = 'https://higgsfield.ai/_clerk/oauth/authorize?response_type=code&state=director-smoke';
+  const oauthCalls = [];
+  let oauthState = 'idle';
+  const oauthStatus = () => ({configured: true, state: oauthState});
+  await page.route(providerStatusRoute, route => route.fulfill({json: {
+    ffmpeg_available: true, hosts: {}, jobs: [],
+    higgsfield: {remote_token_configured: false, oauth: oauthStatus()},
+  }}));
+  await page.route(oauthRoute, route => {
+    const request = route.request();
+    const action = new URL(request.url()).pathname.slice(oauthPrefix.length);
+    const call = `${request.method()} ${action}`;
+    oauthCalls.push(call);
+    if (call === 'GET status') return route.fulfill({json: {status: oauthStatus()}});
+    if (call === 'POST start' && oauthState === 'idle') {
+      oauthState = 'pending';
+      return route.fulfill({json: {authorization_url: authorizationUrl, status: oauthStatus()}});
+    }
+    if (call === 'POST disconnect' && oauthState === 'connected') {
+      oauthState = 'idle';
+      return route.fulfill({json: {status: oauthStatus()}});
+    }
+    return route.fulfill({status: 409, json: {error: 'Unexpected fixture sign-in action.'}});
+  });
+  try {
+    await page.reload();
+    await page.getByRole('heading', {name: 'Higgsfield account', exact: true}).waitFor();
+    const signIn = page.getByRole('button', {name: 'Sign in to Higgsfield', exact: true});
+    const continueSignIn = page.getByRole('link', {name: 'Continue on Higgsfield', exact: true});
+    const directPanel = page.getByText('Direct server-side MCP connection', {exact: true});
+    const remoteClipOption = clipSource.locator('option').filter({hasText: /^Completed Higgsfield job$/});
+    await page.getByText('Add completed MP4', {exact: true}).click();
+    assert.equal(await remoteClipOption.count(), 0);
+    assert.equal(await directPanel.isVisible(), false);
+    assert(await completedMP4.isVisible());
+
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+    try {
+      const initialTabs = context.pages().length;
+      await signIn.click();
+      await continueSignIn.waitFor();
+      assert.equal(await continueSignIn.getAttribute('href'), authorizationUrl);
+      assert.equal(context.pages().length, initialTabs);
+      await page.getByRole('button', {name: 'Cancel sign-in', exact: true}).waitFor();
+      assert.equal(await remoteClipOption.count(), 0);
+      assert.equal(await directPanel.isVisible(), false);
+      assert.deepEqual(oauthCalls, ['POST start']);
+
+      const poll = async () => {
+        const [response] = await Promise.all([
+          page.waitForResponse(response => new URL(response.url()).pathname === oauthPrefix + 'status' &&
+            response.request().method() === 'GET'),
+          page.clock.runFor(1500),
+        ]);
+        assert(response.ok());
+        assert.deepEqual((await response.json()).status, oauthStatus());
+      };
+      await poll();
+      assert(await continueSignIn.isVisible());
+      oauthState = 'connected';
+      await poll();
+      await page.getByText('Connected to Higgsfield.', {exact: true}).waitFor();
+      await continueSignIn.waitFor({state: 'hidden'});
+      await clipSource.selectOption({label: 'Completed Higgsfield job'});
+      await page.getByLabel('Higgsfield job ID', {exact: true}).waitFor();
+      assert.equal(await completedMP4.isVisible(), false);
+      await directPanel.click();
+      await page.getByRole('button', {name: 'Discover live video models', exact: true}).waitFor();
+      await page.getByRole('button', {name: 'Quote these video parameters', exact: true}).waitFor();
+
+      await page.getByRole('button', {name: 'Disconnect Director', exact: true}).click();
+      await signIn.waitFor();
+      assert.equal(await clipSource.inputValue(), 'file');
+      assert.equal(await remoteClipOption.count(), 0);
+      assert(await completedMP4.isVisible());
+      assert.equal(await directPanel.isVisible(), false);
+      await page.clock.runFor(2400);
+      assert.deepEqual(oauthCalls, ['POST start', 'GET status', 'GET status', 'POST disconnect']);
+      assert.equal(context.pages().length, initialTabs);
+    } finally {
+      await page.clock.resume();
+    }
+  } finally {
+    await page.unroute(oauthRoute);
+    await page.unroute(providerStatusRoute);
+  }
+  check('opt-in Higgsfield sign-in polls locally, unlocks account tools only when connected, and restores Local MP4 on disconnect');
 
   const allLibraryClips = url => url.pathname === '/api/shots' && url.searchParams.get('collection') === 'all' &&
     url.searchParams.get('motion') === 'clip' && url.searchParams.get('q') === '';

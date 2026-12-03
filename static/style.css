@@ -1417,6 +1417,24 @@ dialog.wide {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+.production-account {
+  max-width: 610px;
+  margin: 14px 0;
+  padding-block: 12px;
+  border-block: 1px solid var(--edge-soft);
+}
+.production-account h4 {
+  margin: 0 0 4px;
+}
+.production-account p {
+  margin: 0;
+}
+.production-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 12px;
+}
 .production-clip-return {
   max-width: 610px;
   margin: 10px 0 14px;
