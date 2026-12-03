@@ -39,8 +39,10 @@ if sys.platform == "linux" and (dpkg := shutil.which("dpkg-query")):
     if system_libraries:
         ownership = subprocess.run([dpkg, "--search", *("*/" + name for name in sorted(system_libraries))],
                                    capture_output=True, text=True).stdout
+        # dpkg-query also prints diversion notices, whose prefixes are not package names.
         packages = sorted({package for line in ownership.splitlines() if ": " in line
-                           for package in line.split(": ", 1)[0].split(", ")})
+                           for package in line.split(": ", 1)[0].split(", ")
+                           if re.fullmatch(r"[a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?", package)})
         if packages:
             fields = "${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n"
             versions = subprocess.check_output([dpkg, "--show", "--showformat=" + fields, *packages], text=True)
