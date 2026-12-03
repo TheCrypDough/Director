@@ -542,6 +542,21 @@ class StudioTests(unittest.TestCase):
             self.studio.handle("GET", "/api/studio/jobs/job-b", {"board_id": self.board["id"]})
         self.assertEqual(error.exception.status, 404)
 
+    def test_subscription_status_selects_board_plans_before_the_recent_job_limit(self):
+        second = self.studio.handle("POST", "/api/studio/boards", {"title": "Other project"})["board"]
+        self.studio.state["jobs"] = [
+            {"id": "first-plan", "board_id": self.board["id"], "kind": "subscription-host", "status": "completed"},
+            {"id": "other-plan", "board_id": second["id"], "kind": "subscription-host", "status": "completed"},
+            *[{"id": f"film-{i}", "board_id": self.board["id"], "kind": "local-film", "status": "completed"}
+              for i in range(20)],
+        ]
+        status_path = "/api/studio/production/status"
+        scope = {"board_id": self.board["id"]}
+        recent = self.studio.handle("GET", status_path, scope)["jobs"]
+        plans = self.studio.handle("GET", status_path, dict(scope, job_kind="subscription-host"))["jobs"]
+        self.assertEqual([job["id"] for job in recent], [f"film-{i}" for i in range(20)])
+        self.assertEqual([job["id"] for job in plans], ["first-plan"])
+
     @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
     def test_mixed_clip_and_still_keeps_actual_motion_and_credits(self):
         movie = self.root / "owned-motion.mp4"

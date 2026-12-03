@@ -931,6 +931,8 @@ class Studio:
             jobs = self.state["jobs"]
             if payload.get("board_id"):
                 jobs = [job for job in jobs if job.get("board_id") == payload["board_id"]]
+            if payload.get("job_kind") == "subscription-host":
+                jobs = [job for job in jobs if job.get("kind") == "subscription-host"]
             jobs = copy.deepcopy(jobs[-20:])
         oauth = self.oauth.status()
         return {

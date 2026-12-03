@@ -3,7 +3,7 @@ import { $, closeModal, modal } from "./ui.js";
 export async function useReplyInProduction(ctx, boardId, reply) {
   const path = "/api/studio/boards/" + encodeURIComponent(boardId);
   const { board } = await ctx.api(path);
-  if (ctx.state.board.id !== boardId) return;
+  if (ctx.state.board?.id !== boardId) return;
 
   const panel = modal("Use in production", `
     <form class="stack">
@@ -35,6 +35,11 @@ export async function useReplyInProduction(ctx, boardId, reply) {
   form.onsubmit = async (event) => {
     event.preventDefault();
     error.hidden = true;
+    if (ctx.state.board?.id !== boardId) {
+      error.textContent = "Return to this project to save the reviewed text.";
+      error.hidden = false;
+      return;
+    }
     const target = Number(destination.value);
     const text = previews[target];
     if (!text.trim()) {
@@ -51,7 +56,7 @@ export async function useReplyInProduction(ctx, boardId, reply) {
     submit.disabled = destination.disabled = reviewed.readOnly = true;
     try {
       const { board: saved } = await ctx.api(path, { board: proposed, expected_revision: board.revision }, "PUT");
-      if (ctx.state.board.id !== boardId) return;
+      if (ctx.state.board?.id !== boardId) return;
       if (ctx.state.board.revision <= saved.revision) ctx.state.board = saved;
       if (form.isConnected && form.closest("dialog").open) {
         closeModal();
