@@ -257,7 +257,10 @@ dt,
   color: var(--ink);
 }
 .dragging-pin #unpin-drop { display: block; }
-.mini-frame[draggable="true"], .drawer-map [draggable="true"] { cursor: grab; }
+.mini-frame[draggable="true"],
+.drawer-map [draggable="true"],
+.study-card[draggable="true"],
+[data-inspection-match][draggable="true"] { cursor: grab; }
 .dialog-head h2 { margin-right: auto; }
 dialog.with-canvas[open] {
   display: grid;
@@ -878,9 +881,6 @@ dialog.with-canvas > .drawer.right {
   background: var(--accent);
   color: var(--accent-ink);
 }
-.right-open .float-chat {
-  right: calc(var(--right) + 15px);
-}
 .chat-float-panel {
   position: fixed;
   right: 24px;
@@ -892,6 +892,20 @@ dialog.with-canvas > .drawer.right {
   border-radius: 8px;
   box-shadow: var(--shadow);
   z-index: 8;
+}
+@media (width > 650px) {
+  .right-open .float-chat,
+  .right-open .chat-float-panel {
+    right: calc(var(--right) + 15px);
+  }
+  .right-open .chat-float-panel {
+    max-width: calc(100% - var(--right) - 35px);
+  }
+}
+@media (max-width: 650px) {
+  .right-open .float-chat {
+    right: 12px;
+  }
 }
 .chat-history {
   max-height: min(43vh, 430px);
@@ -1481,9 +1495,6 @@ dialog.wide {
   .drawer {
     z-index: 7;
     box-shadow: var(--shadow);
-  }
-  .right-open .float-chat {
-    right: 12px;
   }
   .chat-float-panel {
     right: 10px;

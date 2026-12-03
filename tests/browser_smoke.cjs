@@ -1523,6 +1523,67 @@ function writeDeck(file, images, stem) {
   await page.locator('#close-dialog').click();
   check('an exact ShotDeck still opens its local matching clip and returns to the original JPEG on mobile');
 
+  await page.setViewportSize({width: 1440, height: 1000});
+  await page.goto(craftRoute);
+  await cardFor(lockedAmber).locator('.still [data-inspect]').click();
+  const shotView = page.getByRole('dialog', {name: lockedAmber.title, exact: true});
+  const activeProject = `/api/studio/boards/${soundBoard.id}`;
+  const pinFromShotView = async (source, target, shot) => {
+    await source.waitFor();
+    const [response] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === activeProject &&
+        response.request().method() === 'PUT', {timeout: 6000}),
+      source.dragTo(target),
+    ]);
+    assert(response.ok(), `Saving the pin for ${shot.title} succeeds`);
+    const {board} = await response.json();
+    const frame = board.frames.at(-1);
+    assert.equal(frame.shot_id, shot.id);
+    await drawer.locator(`.mini-frame[data-edit="${frame.id}"]`).waitFor();
+    return frame;
+  };
+  const shotCanvas = shotView.getByRole('button', {name: 'Canvas', exact: true});
+  if ((await shotCanvas.getAttribute('aria-expanded')) === 'true') await shotCanvas.click();
+  await shotView.getByRole('button', {name: 'More from this title', exact: true}).click();
+  const titleMatch = shotView.getByRole('button', {name: `Inspect ${handheldAmber.title}`, exact: true});
+  await pinFromShotView(titleMatch, shotCanvas, handheldAmber);
+  const inspectionDrawer = shotView.locator('#right-panel');
+  await inspectionDrawer.waitFor();
+  await shotView.getByRole('button', {name: 'Find related shots', exact: true}).click();
+  const relatedMatch = shotView.getByRole('button', {name: `Inspect ${lockedBlue.title}`, exact: true});
+  const relatedPin = await pinFromShotView(relatedMatch.locator('img'), inspectionDrawer.locator('.drawer-drop'), lockedBlue);
+  await shotView.getByRole('heading', {name: lockedAmber.title, exact: true}).waitFor();
+  check('same-title and related shot cards drag to the collapsed Canvas control and open drawer without replacing the inspected shot');
+
+  await shotView.getByRole('button', {name: 'Find visually similar stills', exact: true}).click();
+  const visualMatch = matching.getByRole('button', {name: /Coat on a chair/});
+  await pinFromShotView(visualMatch.locator('img'), matching.locator('#right-panel .drawer-drop'), craftShots[3]);
+  await matching.getByRole('button', {name: 'Close', exact: true}).click();
+  await page.locator('body > #right-panel:not([hidden])').waitFor();
+  check('dragging a Visual matches thumbnail pins that shot without opening its inspector');
+
+  await page.locator('#float-chat').click();
+  const floatingChat = page.getByRole('complementary', {name: 'Floating AI chat'});
+  const floatingDraft = floatingChat.getByRole('textbox', {name: 'Message', exact: true});
+  await floatingDraft.fill('Review these references');
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({width, height: 1000});
+    const chatBox = await floatingChat.boundingBox();
+    const drawerBox = await drawer.boundingBox();
+    assert(chatBox && drawerBox, `Both panels are visible at ${width}px`);
+    assert(chatBox.x >= 0 && chatBox.y >= 0 && chatBox.y + chatBox.height <= 1000 &&
+      chatBox.x + chatBox.width <= drawerBox.x, `Floating chat is fully in view beside Canvas at ${width}px`);
+  }
+  const framesBeforeDraft = (await api(activeProject)).board.frames;
+  const {turns: floatingTurns} = await api(`/api/chat/${soundBoard.id}`);
+  await drawer.locator(`.mini-frame[data-edit="${relatedPin.id}"]`).dragTo(floatingDraft);
+  assert.equal(await floatingDraft.inputValue(), `Review these references\n${relatedPin.title}`);
+  assert.deepEqual((await api(activeProject)).board.frames, framesBeforeDraft);
+  assert.deepEqual((await api(`/api/chat/${soundBoard.id}`)).turns, floatingTurns);
+  await floatingChat.getByRole('button', {name: 'Close chat', exact: true}).click();
+  await page.setViewportSize({width: 1440, height: 1000});
+  check('floating chat fits beside the Canvas drawer on desktop and at 1024px and accepts a pin into its unsent draft');
+
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');
   assert.deepEqual(chatSends, [], 'No chat send requests');

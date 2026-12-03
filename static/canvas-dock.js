@@ -3,6 +3,14 @@ import { $, $$, guard, toast } from "./ui.js";
 export const shotDrag = "application/x-director-shot";
 export const pinDrag = "application/x-director-pin";
 
+export function dragShot(node, shotId) {
+  node.draggable = true;
+  node.ondragstart = event => {
+    event.dataTransfer.setData(shotDrag, shotId);
+    event.dataTransfer.effectAllowed = "copy";
+  };
+}
+
 export function dragPin(node, board, frame) {
   if (!frame.shot_id) return;
   node.draggable = true;

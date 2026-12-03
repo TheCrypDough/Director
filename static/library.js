@@ -11,6 +11,7 @@ import {
   formValues,
   slug,
 } from "./ui.js";
+import { dragShot } from "./canvas-dock.js";
 import {openVisualSearch} from "./visual-search.js";
 import {mountShotPalette} from "./shot-palette.js";
 import {mountTitles} from "./titles.js";
@@ -96,7 +97,7 @@ function card(shot, ctx) {
   const subject = shot.subject_title ?? shot.title;
   const showSource = shot.film && collectionForShot(shot) === originalsCollection;
   const classifications = shot.shot_type?.length ? `<p>${h(shot.shot_type.join(" · "))}</p>` : "";
-  return `<article class="shot-card${selected ? " selected" : ""}" draggable="true" data-shot="${h(shot.id)}">
+  return `<article class="shot-card${selected ? " selected" : ""}" data-shot="${h(shot.id)}">
     <div class="still"><button data-inspect aria-label="Inspect ${h(shot.title)}"><img src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}" loading="lazy"></button>
       <label class="select-shot"><input type="checkbox" aria-label="Select ${h(shot.title)}" ${selected ? "checked" : ""}></label>
       <button class="pin" data-pin title="Pin to canvas" aria-label="Pin ${h(shot.title)} to canvas">${icon("plus")}</button>
@@ -123,7 +124,7 @@ function revealMissingStill(media, onMissing) {
 }
 
 function inspectionStill(shot, thumbnail = false) {
-  return `${shot.thumbnail_url ? `<img${thumbnail ? ' loading="lazy"' : ' class="detail-image"'}
+  return `${shot.thumbnail_url ? `<img${thumbnail ? ' loading="lazy" draggable="false"' : ' class="detail-image"'}
     src="${h(shot.thumbnail_url)}" alt="${thumbnail ? "" : h(shot.description || shot.title)}">` : ""}
     <span class="inspection-still-unavailable" data-still-unavailable ${shot.thumbnail_url ? "hidden" : ""}>Still unavailable</span>`;
 }
@@ -241,6 +242,7 @@ function mountInspectionReferences(el, shot, ctx, collection, inspect) {
       for (const [position, button] of $$("[data-inspection-match]", results).entries()) {
         const match = matches[position];
         revealMissingStill(button);
+        dragShot(button, match.id);
         button.onclick = () => show(match);
       }
       setCurrent(currentId);
@@ -353,11 +355,7 @@ function renderShotDetail(shot, ctx, box) {
     media.innerHTML = inspectionStill(shot);
     const still = $(".detail-image", media);
     if (!still) return;
-    still.draggable = true;
-    still.ondragstart = event => {
-      event.dataTransfer.setData("application/x-director-shot", shot.id);
-      event.dataTransfer.effectAllowed = "copy";
-    };
+    dragShot(still, shot.id);
     revealMissingStill(media, () => $("[data-download-still]", info).hidden = true);
   }
   function showClip(url, fallback = showStill) {
@@ -867,10 +865,7 @@ async function mountLibrary(el, ctx) {
     );
     $$(".shot-card", body).forEach((node, i) => {
       const shot = r.shots[i];
-      node.ondragstart = (e) => {
-        e.dataTransfer.setData("application/x-director-shot", shot.id);
-        e.dataTransfer.effectAllowed = "copy";
-      };
+      dragShot(node, shot.id);
       const clip = state.desk.clips[shot.id];
       if (clip) {
         const preview = document.createElement("button");
