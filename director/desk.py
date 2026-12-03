@@ -65,6 +65,16 @@ class Desk:
             return None
         return url, file_signature(info)
 
+    def active_clip(self, shot_id):
+        with self.catalog._db() as db:
+            db.execute("ATTACH DATABASE ? AS desk", (str(self.db),))
+            row = db.execute("""SELECT shot.payload, clip.asset
+                FROM desk.clips AS clip JOIN active_catalog_shots AS shot ON shot.id=clip.shot
+                WHERE clip.shot=?""", (shot_id,)).fetchone()
+        if row and self._available_mp4(row[1]):
+            return visible_shot(json.loads(row[0]))
+        return None
+
     def _active_clip_records(self, db, provenance=None):
         db.execute("ATTACH DATABASE ? AS desk", (str(self.db),))
         return db.execute("""SELECT shot.id, clip.asset, shot.payload

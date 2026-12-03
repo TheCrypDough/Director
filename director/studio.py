@@ -603,6 +603,24 @@ class Studio:
         self._save_projects(boards, self.state["folders"])
         return updated, True
 
+    def attach_library_clip(self, board_id, payload, desk):
+        if payload.keys() != {"shot_id", "frame_id", "expected_revision"}:
+            raise StudioError("Choose a library clip and a pinned shot from the current project.")
+        shot_id, frame_id, revision = payload["shot_id"], payload["frame_id"], payload["expected_revision"]
+        if not isinstance(shot_id, str) or not re.fullmatch(r"shot-[0-9a-f]{20}", shot_id):
+            raise StudioError("Choose an imported MP4 from the library.")
+        if not isinstance(frame_id, str) or not frame_id or type(revision) is not int or revision < 1:
+            raise StudioError("Select a pinned shot from the current project before linking its take.")
+
+        with self._production_clip_destination(board_id, frame_id) as (board, frame):
+            if revision != board["revision"] and frame.get("production_take", {}).get("shot_id") != shot_id:
+                raise StudioError("This project changed. Reopen Production and select the shot again.", 409)
+            shot = desk.active_clip(shot_id)
+            if not shot:
+                raise StudioError("This library clip is unavailable. Choose an active local MP4.", 404)
+            updated, linked = self._link_production_take(board, frame, shot, None)
+            return {"board": copy.deepcopy(updated), "shot": shot, "added": 0, "linked": linked}
+
     def import_production_clip(self, board_id, payload, desk):
         if payload.keys() - {"video_base64", "title", "higgsfield_job_id", "frame_id", "expected_revision"}:
             raise StudioError("Choose a local MP4 and optionally enter a title and Higgsfield job ID.")

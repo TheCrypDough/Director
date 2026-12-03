@@ -656,6 +656,118 @@ class WorkspaceHTTP(unittest.TestCase):
         return path.read_bytes()
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional for browsing")
+    def test_library_clip_attaches_to_one_pinned_frame_and_retries_without_rewriting(self):
+        still = self.motion_still(JPEG, "Lantern8")
+        previous = self.motion_clip("Previous take", "red")
+        selected = self.motion_clip("Selected take", "blue")
+        movie = self.server.desk.clip_path(selected["id"])
+        original_bytes = movie.read_bytes()
+        board = self.fetch("/api/studio/boards", {"title": "Film", "frames": [
+            {"id": "opening", "shot_id": still["id"], "title": "Opening", "notes": "Hold on the light",
+             "prompt": "Track slowly", "x": 72, "y": 96, "duration": 1.5,
+             "production_take": {"shot_id": previous["id"], "higgsfield_job_id": "first-job"}},
+            {"id": "closing", "shot_id": still["id"], "title": "Closing"},
+        ]})["board"]
+        route = "/api/studio/boards/" + board["id"]
+        endpoint = route + "/attach-library-clip"
+        payload = {"shot_id": previous["id"], "frame_id": "opening", "expected_revision": board["revision"]}
+
+        same = self.fetch(endpoint, payload, origin=self.server.origin)
+        self.assertEqual(same, {"board": board, "shot": self.fetch("/api/shots/" + previous["id"]),
+                                "added": 0, "linked": False})
+        payload["shot_id"] = selected["id"]
+        with patch.object(self.server.desk, "ffmpeg", side_effect=AssertionError("Cannot decode again")):
+            attached = self.fetch(endpoint, payload, origin=self.server.origin)
+            replay = self.fetch(endpoint, payload, origin=self.server.origin)
+        expected = dict(board["frames"][0], production_take={"shot_id": selected["id"]})
+        saved = self.fetch(route)["board"]
+        self.assertEqual(saved["frames"], [expected, board["frames"][1]])
+        self.assertEqual(saved["revision"], board["revision"] + 1)
+        self.assertEqual(attached, {"board": saved, "shot": self.fetch("/api/shots/" + selected["id"]),
+                                    "added": 0, "linked": True})
+        self.assertEqual(replay, dict(attached, linked=False))
+        with self.assertRaises(urllib.error.HTTPError) as conflict:
+            self.fetch(endpoint, dict(payload, shot_id=previous["id"]), origin=self.server.origin)
+        with conflict.exception as response:
+            self.assertEqual(response.code, 409)
+        self.assertEqual(self.fetch(route)["board"], saved)
+        self.assertEqual(self.fetch("/api/shots?motion=clip")["total"], 2)
+        self.assertEqual(self.fetch("/api/desk/matched-clips?id=" + still["id"]), {"clips": []})
+        self.assertEqual(movie.read_bytes(), original_bytes)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional for browsing")
+    def test_library_clip_attach_rejects_unavailable_clips_and_destinations(self):
+        still = self.motion_still(JPEG, "Lantern8")
+        clip = self.motion_clip("Library take", "blue", "Lantern8")
+        board = self.fetch("/api/studio/boards", {"title": "Film", "frames": [
+            {"id": "opening", "shot_id": still["id"]}, {"id": "note", "type": "note"},
+        ]})["board"]
+        route = "/api/studio/boards/" + board["id"]
+        endpoint = route + "/attach-library-clip"
+        payload = {"shot_id": clip["id"], "frame_id": "opening", "expected_revision": board["revision"]}
+
+        for request in (dict(payload, shot_id=still["id"]), dict(payload, shot_id="shot-" + "a" * 20),
+                        dict(payload, frame_id="note"), dict(payload, frame_id="missing")):
+            with self.subTest(request=request), self.assertRaises(urllib.error.HTTPError) as missing:
+                self.fetch(endpoint, request, origin=self.server.origin)
+            with missing.exception as response:
+                self.assertEqual(response.code, 404)
+        self.fetch("/api/shot-lifecycle", {"action": "archive", "ids": [clip["id"]]})
+        with self.assertRaises(urllib.error.HTTPError) as archived_clip:
+            self.fetch(endpoint, payload, origin=self.server.origin)
+        with archived_clip.exception as response:
+            self.assertEqual(response.code, 404)
+        self.fetch("/api/shot-lifecycle", {"action": "restore", "ids": [clip["id"]]})
+        movie = self.server.desk.clip_path(clip["id"])
+        original_bytes = movie.read_bytes()
+        movie.unlink()
+        for file_state in ("missing", "empty", "directory"):
+            if file_state == "empty":
+                movie.touch()
+            elif file_state == "directory":
+                movie.unlink()
+                movie.mkdir()
+            with self.subTest(file_state=file_state), self.assertRaises(urllib.error.HTTPError) as unavailable:
+                self.fetch(endpoint, payload, origin=self.server.origin)
+            with unavailable.exception as response:
+                self.assertEqual(response.code, 404)
+        movie.rmdir()
+        movie.write_bytes(original_bytes)
+        self.assertEqual(self.fetch(route)["board"], board)
+        archived = self.fetch(route + "/lifecycle", {"status": "archived"})["board"]
+        with self.assertRaises(urllib.error.HTTPError) as archived_board:
+            self.fetch(endpoint, dict(payload, expected_revision=archived["revision"]), origin=self.server.origin)
+        with archived_board.exception as response:
+            self.assertEqual(response.code, 409)
+        self.assertEqual(self.fetch(route)["board"], archived)
+
+    def test_library_clip_attach_requires_same_origin_token_and_exact_payload(self):
+        board = self.fetch("/api/studio/boards")["boards"][0]
+        endpoint = "/api/studio/boards/" + board["id"] + "/attach-library-clip"
+        payload = {"shot_id": "shot-" + "a" * 20, "frame_id": "opening", "expected_revision": board["revision"]}
+
+        for origin in (None, "https://unrelated.example"):
+            with self.subTest(origin=origin), self.assertRaises(urllib.error.HTTPError) as denied:
+                self.fetch(endpoint, payload, origin=origin)
+            with denied.exception as response:
+                self.assertEqual(response.code, 403)
+        request = urllib.request.Request(self.server.origin + endpoint, data=json.dumps(payload).encode(),
+                                         headers={"Origin": self.server.origin, "Content-Type": "application/json"})
+        with self.assertRaises(urllib.error.HTTPError) as missing_token:
+            urllib.request.urlopen(request, timeout=20)
+        with missing_token.exception as response:
+            self.assertEqual(response.code, 403)
+        invalid = [{key: value for key, value in payload.items() if key != omitted} for omitted in payload]
+        invalid += [dict(payload, shot_id="/clips/file.mp4"), dict(payload, frame_id=""),
+                    dict(payload, expected_revision=True), dict(payload, expected_revision=0),
+                    dict(payload, higgsfield_job_id="unrelated-job")]
+        for data in invalid:
+            with self.subTest(data=data), self.assertRaises(urllib.error.HTTPError) as rejected:
+                self.fetch(endpoint, data, origin=self.server.origin)
+            with rejected.exception as response:
+                self.assertEqual(response.code, 400)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional for browsing")
     def test_production_clip_concurrent_import_appends_once_and_keeps_original_bytes(self):
         raw = self.production_clip()
         first = self.fetch("/api/studio/boards")["boards"][0]
