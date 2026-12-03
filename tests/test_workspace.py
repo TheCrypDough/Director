@@ -50,6 +50,15 @@ class WorkspaceHTTP(unittest.TestCase):
         self.fetch("/api/desk/search", {"saved": True, "query": "q=teal"})
         self.assertIn("q=teal", self.fetch("/api/desk/state")["searches"])
 
+    def test_shot_layout_persists_when_a_workspace_reopens(self):
+        self.assertEqual(self.fetch("/api/desk/state")["shot_layout"], "contact")
+        self.assertEqual(self.fetch("/api/desk/shot-layout", {"layout": "list"}), {"shot_layout": "list"})
+        with self.assertRaises(urllib.error.HTTPError) as rejected:
+            self.fetch("/api/desk/shot-layout", {"layout": "invalid"})
+        self.assertEqual(rejected.exception.code, 400)
+        reopened = Desk(Path(self.temp.name), self.server.catalog)
+        self.assertEqual(reopened.handle("GET", "/api/desk/state", {})["shot_layout"], "list")
+
     def import_pin_shot(self, image=JPEG, title="Lantern", shot_size="Wide shot"):
         return self.fetch("/api/shots", {"image_base64": base64.b64encode(image).decode(),
                                         "title": title, "shot_size": shot_size})["id"]

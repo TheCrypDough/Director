@@ -47,7 +47,16 @@ const shotDeckExportHelp = "https://help.shotdeck.com/decks/export-a-deck/";
 const shotDeckNewReleases = "https://community.shotdeck.com/tuesday-drops/";
 const originalsCollection = "director_originals";
 const quickFilters = { film: "All films", media_type: "All media types", shot_size: "All shot types" };
+const shotLayouts = { contact: "Contact sheet", large: "Large frames", list: "List" };
 const facetValues = value => Array.isArray(value) ? value : value ? [value] : [];
+
+function syncFullscreenButton() {
+  const button = $("#shot-fullscreen");
+  if (!button) return;
+  const active = document.fullscreenElement === document.documentElement;
+  button.textContent = active ? "Exit full screen" : "Full screen";
+}
+document.addEventListener("fullscreenchange", syncFullscreenButton);
 function mediaTypeSelect(current = "") {
   return `<select name="media_type"><option value="">Unclassified</option>${mediaTypes.map(type =>
     `<option ${current === type ? "selected" : ""}>${h(type)}</option>`).join("")}</select>`;
@@ -91,7 +100,18 @@ function card(shot, ctx) {
   const subject = shot.subject_title ?? shot.title;
   const showSource = shot.film && collectionForShot(shot) === originalsCollection;
   const classifications = shot.shot_type?.length ? `<p>${h(shot.shot_type.join(" · "))}</p>` : "";
-  return `<article class="shot-card${selected ? " selected" : ""}" draggable="true" data-shot="${h(shot.id)}"><div class="still"><button data-inspect aria-label="Inspect ${h(shot.title)}"><img src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}" loading="lazy"></button><label class="select-shot"><input type="checkbox" aria-label="Select ${h(shot.title)}" ${selected ? "checked" : ""}></label><button class="pin" data-pin title="Pin to canvas" aria-label="Pin ${h(shot.title)} to canvas">${icon("plus")}</button></div><div class="caption"><div><button class="bare shot-type${shot.shot_size ? "" : " missing-type"}" data-edit-type>${h(shot.shot_size || "Set shot type")}</button>${classifications}${subject ? `<button class="bare shot-title" data-inspect>${h(subject)}</button>` : ""}<p>${h(shot.film || shot.source_name)}${shot.year ? ` <span>(${h(shot.year)})</span>` : ""}${showSource ? ` · ${h(shot.source_name)}` : ""}</p></div><button class="icon-btn favorite ${saved ? "active" : ""}" aria-pressed="${saved}" data-fave aria-label="Favorite ${h(shot.title)}">${icon("star")}</button></div></article>`;
+  return `<article class="shot-card${selected ? " selected" : ""}" draggable="true" data-shot="${h(shot.id)}">
+    <div class="still"><button data-inspect aria-label="Inspect ${h(shot.title)}"><img src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}" loading="lazy"></button>
+      <label class="select-shot"><input type="checkbox" aria-label="Select ${h(shot.title)}" ${selected ? "checked" : ""}></label>
+      <button class="pin" data-pin title="Pin to canvas" aria-label="Pin ${h(shot.title)} to canvas">${icon("plus")}</button>
+    </div>
+    <div class="caption"><div>
+      <button class="bare shot-type${shot.shot_size ? "" : " missing-type"}" data-edit-type>${h(shot.shot_size || "Set shot type")}</button>
+      <div class="shot-description">${classifications}${subject ? `<button class="bare shot-title" data-inspect>${h(subject)}</button>` : ""}
+        <p>${h(shot.film || shot.source_name)}${shot.year ? ` <span>(${h(shot.year)})</span>` : ""}${showSource ? ` · ${h(shot.source_name)}` : ""}</p>
+      </div>
+    </div><button class="icon-btn favorite ${saved ? "active" : ""}" aria-pressed="${saved}" data-fave aria-label="Favorite ${h(shot.title)}">${icon("star")}</button></div>
+  </article>`;
 }
 function revealMissingStill(media, onMissing) {
   const image = $("img", media);
@@ -483,6 +503,10 @@ async function mountLibrary(el, ctx) {
   if (kind === "titles") {
     return mountTitles(el, ctx, collection(), isOriginals() ? "project" : "title", isCurrent);
   }
+  const savedLayout = state.desk.shot_layout;
+  let layout = Object.hasOwn(shotLayouts, savedLayout) ? savedLayout : "contact";
+  let savingLayout = false;
+  const canFullscreen = document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === "function";
   el.innerHTML = `<header class="page-head"><div><h1>${isFav ? "Favorites" : "Shot library"}</h1>${isFav ? '<p class="subhead">References you’ve marked for another look.</p>' : ""}</div></header>
   ${isFav ? "" : `<div class="reference-toolbar">
     <div class="reference-scopes" role="group" aria-label="Reference collection"><button type="button" data-reference-scope="${originalsCollection}">Director originals</button><button type="button" data-reference-scope="shotdeck">ShotDeck</button><button type="button" data-reference-scope="all">All references</button></div>
@@ -665,7 +689,10 @@ async function mountLibrary(el, ctx) {
           return applyFilters();
         })),
     );
-    body.innerHTML = `<div class="results-bar"><div class="result-name">${icon("grid")}<strong>Contact sheet</strong><span>${r.total} ${r.total === 1 ? "shot" : "shots"}</span></div><div class="row"><button class="quiet" id="multi">${selection ? "Done" : "Select"}</button><select id="sort" aria-label="Sort shots">${[
+    body.innerHTML = `<div class="results-bar shot-results-bar"><div class="result-name"><span>${r.total} ${r.total === 1 ? "shot" : "shots"}</span></div><div class="row">
+      <select id="shot-layout" aria-label="Shot layout" aria-controls="shot-results" ${savingLayout ? "disabled" : ""}>${Object.entries(shotLayouts).map(([value, label]) =>
+        `<option value="${value}" ${value === layout ? "selected" : ""}>${label}</option>`).join("")}</select>
+      <select id="sort" aria-label="Sort shots">${[
       ["relevance", "Relevance"],
       ["newest", "Recently added"],
       ["title", "Shot title"],
@@ -678,7 +705,37 @@ async function mountLibrary(el, ctx) {
       )
       .join(
         "",
-      )}</select></div></div><div class="multi-actions row" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button><button id="add-many">Add selected to project…</button></div><div class="shot-grid ${selection ? "selecting" : ""}">${r.shots.map((s) => card(s, ctx)).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : "No matching shots"}</h2><p>${isFav ? "Star a shot in the library to keep it here." : "Try a broader search, clear a filter, or import a reference."}</p></div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
+      )}</select>
+      ${canFullscreen ? '<button type="button" class="quiet" id="shot-fullscreen">Full screen</button>' : ""}
+      <button class="quiet" id="multi">${selection ? "Done" : "Select"}</button>
+    </div></div><div class="multi-actions row" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button><button id="add-many">Add selected to project…</button></div><div id="shot-results" class="shot-grid ${selection ? "selecting" : ""}" data-layout="${layout}">${r.shots.map((s) => card(s, ctx)).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : "No matching shots"}</h2><p>${isFav ? "Star a shot in the library to keep it here." : "Try a broader search, clear a filter, or import a reference."}</p></div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
+    $("#shot-layout", body).onchange = guard(async (event) => {
+      const control = event.target;
+      savingLayout = control.disabled = true;
+      try {
+        const saved = await api("/api/desk/shot-layout", {layout: control.value});
+        layout = state.desk.shot_layout = saved.shot_layout;
+      } finally {
+        savingLayout = false;
+        const current = $("#shot-layout", body);
+        if (current) {
+          current.disabled = false;
+          current.value = layout;
+          $("#shot-results", body).dataset.layout = layout;
+        }
+      }
+    });
+    if (canFullscreen) {
+      syncFullscreenButton();
+      $("#shot-fullscreen", body).onclick = async () => {
+        try {
+          if (document.fullscreenElement) await document.exitFullscreen();
+          else await document.documentElement.requestFullscreen();
+        } catch {
+          toast("Full screen is unavailable in this window.");
+        }
+      };
+    }
     $("#sort", body).onchange = guard(async (e) => {
       f.sort = e.target.value;
       await applyFilters();
@@ -722,7 +779,8 @@ async function mountLibrary(el, ctx) {
       if (clip) {
         const preview = document.createElement("button");
         preview.className = "clip-preview";
-        preview.textContent = "Preview clip";
+        preview.setAttribute("aria-label", "Preview clip");
+        preview.innerHTML = `${icon("film")}<span>Preview clip</span>`;
         preview.onclick = () => {
           const image = $("img", node);
           const video = document.createElement("video");

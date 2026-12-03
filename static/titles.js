@@ -60,6 +60,7 @@ async function mountTitles(el, ctx, collection, noun, isCurrent) {
       <div class="reference-scopes" role="group" aria-label="Title layout">
         <button type="button" data-title-layout="grid">Grid</button>
         <button type="button" data-title-layout="list">List</button>
+        <button type="button" data-title-layout="text">Text</button>
       </div>
       <div class="row title-selection">
         <span class="muted" data-title-selected role="status"></span>

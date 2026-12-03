@@ -1,6 +1,6 @@
 # REA and Craft Anything verification
 
-Version 5 · 2026-12-03. Canonical record of the member-screen walkthrough and local tool runs. The earlier REA runs on publisher documentation used inert local HTML with outbound requests blocked. The member observations come from the signed-in browser's visible controls. REA inspected Director separately on loopback.
+Version 6 · 2026-12-03. Canonical record of the member-screen walkthrough and local tool runs. The earlier REA runs on publisher documentation used inert local HTML with outbound requests blocked. The member observations come from the signed-in browser's visible controls. REA inspected Director separately on loopback.
 
 ## Scope and provenance
 
@@ -15,9 +15,9 @@ The paid walkthrough followed the main navigation and opened title, shot, deck, 
 | Screen or state | Observed member behavior | Director coverage and gaps |
 | --- | --- | --- |
 | Discover | Images lead into current titles. Separate sections surface trending films and role-based filmmaker and performer lists. | Recent stills and craft shortcuts use the local library. Publisher trends and curation need a source. |
-| Titles | Search, poster, list and text views, multi-select, and filters for release year, genre, media type, time period, technical specifications and curated collections. | Grid and list modes, media type, year and genre filters, key credits and combined browsing across selected local titles. Poster art and publisher editorial taxonomies remain outstanding. |
+| Titles | Search, poster, list and text views, multi-select, and filters for release year, genre, media type, time period, technical specifications and curated collections. | Grid, list and text modes, media type, year and genre filters, key credits and combined browsing across selected local titles. Poster art and publisher editorial taxonomies remain outstanding. |
 | Title details | Credits and featured frames in a detail sheet. **See all shots** opens a title-filtered library with a synopsis and provider links. | Title details show locally supplied credits and open the filtered library. Synopses, watch providers and publisher-featured selections are outstanding. |
-| Shots | Search and visual-query button, active filters, several grid and list modes, a full-screen control, multi-select and release, popularity, recent and random sort choices. | Metadata and craft-phrase search, visual matching, multi-select, exact facets and sorting work locally. Several view modes, popularity and a number of advanced facets remain outstanding. |
+| Shots | Search and visual-query button, active filters, several grid and list modes, a full-screen control, multi-select and release, popularity, recent and random sort choices. | Contact sheet, large frames and list preserve framing captions and selection. Full screen retains the canvas and the workspace controls. Local metadata and craft-phrase search, visual matching, multi-select, facets and sorting remain available across layouts. Publisher popularity and some advanced facets remain outstanding. |
 | Shot inspector | Large still, deck and favorite actions, color palette, tags, distinct frame size and shot classification, crew and timecode. Separate tabs show related compositions and more frames from the same title. Motion controls offer play, edit and download where available. | Still detail, canvas pinning, favorites, ownership labels, visual matching and owned-clip trimming. The inspector opens same-title frames and related craft metadata, calculates a local still palette, and shows recorded source timecode separately from clip elapsed time. Separate classifications are editable, filterable and shown beneath framing. Synchronization to a publisher clip timeline remains outstanding. |
 | Add to deck | A searchable picker carries the current single or multi-shot selection into one or more destinations. | Search local project and deck names by path, select several destinations and add shots in one action. The active canvas stays open and a repeat submission preserves existing pins. |
 | Decks and Favorites | Search deck names, create decks or folders, browse favorites, sort and select deck contents, and add an individual caption. | Projects, nested decks, favorites, sequence ordering and shot notes work locally. The project sidebar and canvas provide the workflow. |
@@ -28,6 +28,8 @@ The paid walkthrough followed the main navigation and opened title, shot, deck, 
 | Notifications and account menu | All/Unread views and routes to account, help, title suggestions and gifting. | Source and production statuses are local. Publisher notifications and account services have no Director counterpart. |
 
 REA 7.0.0 observed the 0.3.2 inspector and destination picker on a clean loopback fixture. The inspector showed its same-title comparison, return control, library link, the source timecode 00:01:04 and the swatch #554E76 calculated from a synthetic still. In Chromium, the comparison included another frame from the matching release year and omitted a different-year film with the same name. The picker exposed its search control, both selected projects and the two-destination status. The [browser regression](../tests/browser_smoke.cjs) also checks media-type selection, visual search across filtered views and opening the full canvas while a pin request completes.
+
+In 0.3.3, REA also observed the accessible shot layout selector, all three layout options, full-screen action, framing labels and Canvas control. Chromium verified that a change of layout keeps selected shots, persists in the workspace, and leaves Canvas usable in full screen. The large-frame layout uses a single column at 390 pixels.
 
 ### Paid deck import
 

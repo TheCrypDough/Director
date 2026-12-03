@@ -141,6 +141,49 @@ function writeDeck(file, images, stem) {
   assert.deepEqual(visibleIds.sort(), personalShots.map(shot => shot.id).sort());
   check('only the two explicitly imported synthetic JPEGs appear in All references');
 
+  const shotLayout = page.getByRole('combobox', {name: 'Shot layout', exact: true});
+  const shotResults = page.locator('#shot-results');
+  assert.equal(await shotLayout.inputValue(), 'contact');
+  await page.getByRole('button', {name: 'Select', exact: true}).click();
+  const selectedShot = shotResults.locator('.shot-card').first().getByRole('checkbox', {name: /^Select /});
+  await selectedShot.check();
+  await shotLayout.selectOption('large');
+  await shotResults.and(page.locator('[data-layout="large"]')).waitFor();
+  await shotLayout.selectOption('list');
+  await shotResults.and(page.locator('[data-layout="list"]')).waitFor();
+  assert(await selectedShot.isChecked());
+  assert.equal(await shotResults.getAttribute('data-layout'), 'list');
+  assert(await shotResults.locator('.shot-card').first().evaluate(card => {
+    const frame = card.querySelector('.still').getBoundingClientRect();
+    const label = card.querySelector('.shot-type').getBoundingClientRect();
+    return label.top >= frame.bottom && Math.abs(label.left - frame.left) < 1;
+  }));
+  await page.getByRole('button', {name: 'Done', exact: true}).click();
+  await page.getByRole('button', {name: 'Select', exact: true}).waitFor();
+  await page.reload();
+  await shotResults.waitFor();
+  assert.equal(await shotLayout.inputValue(), 'list');
+  const fullScreen = page.getByRole('button', {name: 'Full screen', exact: true});
+  await fullScreen.click();
+  const exitFullScreen = page.getByRole('button', {name: 'Exit full screen', exact: true});
+  await exitFullScreen.waitFor();
+  assert(await page.evaluate(() => document.fullscreenElement === document.documentElement));
+  await page.locator('#open-board').click();
+  await page.locator('#right-panel').waitFor();
+  assert.equal(await shotResults.evaluate(grid => getComputedStyle(grid).gridTemplateColumns.trim().split(' ').length), 1);
+  await page.locator('#open-board').click();
+  await exitFullScreen.click();
+  await fullScreen.waitFor();
+  await page.setViewportSize({width: 390, height: 844});
+  await shotLayout.selectOption('large');
+  await shotResults.and(page.locator('[data-layout="large"]')).waitFor();
+  assert.equal(await shotResults.evaluate(grid => getComputedStyle(grid).gridTemplateColumns.trim().split(' ').length), 1);
+  assert(await shotLayout.evaluate(control => control.getBoundingClientRect().right <= innerWidth));
+  await page.setViewportSize({width: 1440, height: 1000});
+  await shotLayout.selectOption('contact');
+  await shotResults.and(page.locator('[data-layout="contact"]')).waitFor();
+  check('shot layouts keep framing and selection, persist across reload and keep Canvas available at full screen');
+
   const originalBoard = (await api('/api/studio/boards')).boards[0];
   const firstShot = await page.locator('.shot-card').first().getAttribute('data-shot');
   const detail = await api('/api/shots/' + firstShot);
@@ -1002,17 +1045,22 @@ function writeDeck(file, images, stem) {
   await page.getByRole('combobox', {name: 'Release year'}).selectOption('');
   await page.getByRole('combobox', {name: 'Genre', exact: true}).selectOption('mystery');
   await page.getByRole('checkbox', {name: 'Select Synthetic lighting study', exact: true}).check();
+  const titleLayout = page.getByRole('group', {name: 'Title layout', exact: true});
+  await titleLayout.getByRole('button', {name: 'Text', exact: true}).click();
+  assert.equal(await page.locator('#title-results').getAttribute('data-title-view'), 'text');
+  assert.equal(await page.locator('#title-results img:visible').count(), 0);
+  assert(await page.getByRole('checkbox', {name: 'Select Synthetic lighting study', exact: true}).isChecked());
   const [titlesSelection] = await Promise.all([
     libraryResponse(null, {film: ['Synthetic rehearsal', 'Synthetic lighting study']}),
     page.getByRole('button', {name: 'Browse selected', exact: true}).click(),
   ]);
   assert.equal((await titlesSelection.json()).total, 2);
   await page.goBack();
-  await page.getByRole('button', {name: 'List', exact: true, pressed: true}).waitFor();
+  await titleLayout.getByRole('button', {name: 'Text', exact: true, pressed: true}).waitFor();
   assert.equal(await page.getByRole('combobox', {name: 'Genre', exact: true}).inputValue(), 'mystery');
   await page.getByRole('checkbox', {name: 'Select Synthetic lighting study', exact: true}).waitFor();
   assert.equal(await page.getByRole('checkbox', {name: 'Select Synthetic lighting study', exact: true}).isChecked(), true);
-  check('title facets and list view preserve multi-title selections across visits and open the combined shot library');
+  check('title facets and text layout preserve multi-title selections across visits and open the combined shot library');
 
   const mediaType = page.locator('#title-media-type');
   await mediaType.selectOption('Commercial');
