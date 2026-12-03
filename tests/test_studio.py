@@ -593,6 +593,64 @@ class StudioTests(unittest.TestCase):
         self.assertLess(max(map(abs, raw_audio(self.studio.file(mute["url"])))), 2)
 
     @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
+    def test_opt_in_audio_after_video_cut_is_silence(self):
+        movie = self.root / "late-audio.mp4"
+        subprocess.run([ffmpeg_path(), "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=12:duration=1",
+                        "-itsoffset", "0.75", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.2",
+                        "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-c:a", "aac", str(movie)],
+                       check=True, capture_output=True)
+        self.studio.clip_path = lambda _: movie
+        self.save([{"id": "cut", "shot_id": "late", "duration": 0.5}])
+        options = self.studio._render_options(self.board, {"width": 160, "height": 90, "fps": 12,
+                                                           "include_clip_audio": True})
+        result = self.studio._render(self.board, options, {"id": "1" * 32})
+        self.assertEqual((result["audio"], result["clips_with_audio"]), ("silence-track", 0))
+        manifest = json.loads(self.studio.file(result["manifest_url"]).read_text())
+        self.assertEqual((manifest["audio"], manifest["clips_with_audio"]), ("silence-track", 0))
+        export = self.studio.file(result["url"])
+        decoded = subprocess.run([ffmpeg_path(), "-v", "error", "-i", str(export), "-map", "0:a:0",
+                                  "-c:a", "pcm_s16le", "-f", "s16le", "-"], capture_output=True, check=True).stdout
+        self.assertGreaterEqual(len(decoded), 24000 * 4)
+        self.assertFalse(any(decoded))
+
+    @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
+    def test_opt_in_keeps_a_source_frame_shorter_than_the_target_frame(self):
+        movie = self.root / "one-frame.mp4"
+        subprocess.run([ffmpeg_path(), "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=60",
+                        "-frames:v", "1", "-c:v", "libx264", str(movie)], check=True, capture_output=True)
+        self.studio.clip_path = lambda _: movie
+        self.save([{"id": "clip", "shot_id": "one-frame", "duration": 0.25}])
+        options = self.studio._render_options(self.board, {"width": 160, "height": 90, "fps": 12,
+                                                           "include_clip_audio": True})
+        result = self.studio._render(self.board, options, {"id": "2" * 32})
+        export = self.studio.file(result["url"])
+        frames = subprocess.run([ffmpeg_path(), "-v", "error", "-i", str(export), "-map", "0:v:0",
+                                 "-f", "framemd5", "-"], text=True, capture_output=True, check=True).stdout
+        hashes = [line.rsplit(",", 1)[1].strip() for line in frames.splitlines() if line and not line.startswith("#")]
+        self.assertEqual(len(hashes), 3)
+        self.assertEqual(len(set(hashes)), 1)
+
+    @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
+    def test_assembly_timeout_does_not_serve_a_partial_film(self):
+        self.catalog.source = self.root / "synthetic-chart.jpg"
+        self.catalog.source.write_bytes(PATTERN_JPEG)
+        self.save([{"id": "still", "shot_id": "known-shot", "duration": 0.25}])
+        options = self.studio._render_options(self.board, {"width": 160, "height": 90, "fps": 12})
+        run = subprocess.run
+
+        def timeout_at_assembly(args, **kwargs):
+            if "concat" not in args:
+                return run(args, **kwargs)
+            Path(args[-1]).write_bytes(b"Partial mux from FFmpeg")
+            raise subprocess.TimeoutExpired(args, timeout=kwargs["timeout"])
+
+        job = {"id": "3" * 32}
+        with patch("director.studio.subprocess.run", side_effect=timeout_at_assembly):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.studio._render(self.board, options, job)
+        self.assertFalse((self.studio.exports / (job["id"] + ".mp4")).exists())
+
+    @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
     def test_actual_mp4_has_motion_and_expected_timing(self):
         # A staged synthetic chart is encoded and independently decoded.
         self.catalog.source = self.root / "synthetic-chart.jpg"

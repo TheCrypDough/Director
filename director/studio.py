@@ -790,8 +790,11 @@ class Studio:
         elif is_clip:
             args.extend(["-stream_loop", "-1"])
         if is_clip:
-            fps_filter = f"fps={fps}:start_time=0" if finite_clip else f"fps={fps}"
-            filtering = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},{fps_filter},format=yuv420p"
+            framing = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}"
+            # Apply fps directly to the source timestamps. FFmpeg 7.1 can
+            # lose the final frame's duration if scaling precedes this filter.
+            timeline = f"fps={fps}:start_time=0:eof_action=pass,{framing}" if finite_clip else f"{framing},fps={fps}"
+            filtering = f"{timeline},format=yuv420p"
         else:
             # A slow centered push creates motion with a fixed frame count.
             filtering = (f"scale={width*2}:{height*2}:force_original_aspect_ratio=increase,crop={width*2}:{height*2},"
@@ -823,8 +826,11 @@ class Studio:
         return looped, cycle
 
     @staticmethod
-    def _clip_pcm(command, path, sample_count):
-        filtering = f"aresample={AUDIO_RATE}:async=1:min_hard_comp=0:first_pts=0,atrim=end_sample={sample_count}"
+    def _clip_pcm(command, path, duration, sample_count):
+        # Trim on the source clock before resampling can fill a delayed onset
+        # with samples. Audio that starts after the cut contributes no samples.
+        filtering = (f"atrim=end={duration:.9f},aresample={AUDIO_RATE}:async=1:min_hard_comp=0:first_pts=0,"
+                     f"atrim=end_sample={sample_count}")
         result = subprocess.run([*command, "-i", str(path), "-map", "0:a:0", "-vn", "-af", filtering,
                                  "-ac", str(AUDIO_CHANNELS), "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"],
                                 capture_output=True, timeout=180)
@@ -854,7 +860,8 @@ class Studio:
                         clip, cycle = self._render_span(command, source, is_clip, count, path, options)
                         clips.append((clip, count))
                         if include_audio:
-                            samples = self._clip_pcm(command, source, math.ceil(cycle * AUDIO_RATE / fps)) if is_clip else b""
+                            samples = self._clip_pcm(command, source, cycle / fps,
+                                                     math.ceil(cycle * AUDIO_RATE / fps)) if is_clip else b""
                             clips_with_audio += bool(samples)
                             # Round cumulative boundaries to avoid falling behind the video at fractional frame rates.
                             for offset in range(0, count, cycle):
@@ -875,12 +882,14 @@ class Studio:
                                      "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k"])
                 else:
                     assembly.extend(["-c", "copy"])
-                result = subprocess.run([*assembly, "-movflags", "+faststart", str(out)],
+                staged = temporary / "finished.mp4"
+                result = subprocess.run([*assembly, "-movflags", "+faststart", str(staged)],
                                         capture_output=True, text=True, timeout=180)
-                if result.returncode or not out.is_file() or out.stat().st_size < 100:
-                    if out.exists():
-                        out.unlink()
+                if result.returncode or not staged.is_file() or staged.stat().st_size < 100:
                     raise StudioError("FFmpeg assembly failed: " + result.stderr[-1500:])
+                with staged.open("rb") as movie:
+                    digest = hashlib.file_digest(movie, "sha256").hexdigest()
+                os.replace(staged, out)
             credits = []
             for frame, _, is_clip in options["sources"]:
                 shot = self.catalog.get(frame.get("shot_id")) if callable(getattr(self.catalog, "get", None)) else {}
@@ -890,7 +899,7 @@ class Studio:
             if include_audio:
                 audio_status = {"audio": "source-clips" if clips_with_audio else "silence-track",
                                 "clips_with_audio": clips_with_audio}
-            manifest = {"board": board, "credits": credits, "width": options["width"], "height": options["height"], "fps": options["fps"], "kind": "local edit of imported clips and animated stills; no AI video generation", **audio_status, "rendered_at": now(), "sha256": hashlib.sha256(out.read_bytes()).hexdigest()}
+            manifest = {"board": board, "credits": credits, "width": options["width"], "height": options["height"], "fps": options["fps"], "kind": "local edit of imported clips and animated stills; no AI video generation", **audio_status, "rendered_at": now(), "sha256": digest}
             (self.exports / (job["id"] + ".json")).write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
             duration = total_frames / fps if include_audio else sum(count / fps for _, count in clips)
             return {"url": "/exports/" + out.name, "manifest_url": "/exports/" + job["id"] + ".json", "duration": duration, "width": options["width"], "height": options["height"], "frames": len(options["sources"]), **audio_status, "credits": credits}
