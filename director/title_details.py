@@ -2,6 +2,7 @@
 import ipaddress
 import json
 import re
+from unicodedata import category
 from urllib.parse import quote
 
 from . import browse_index
@@ -35,13 +36,14 @@ def public_https_link(value):
     url = value.strip(" ")
     if len(url) > 2048:
         raise ValueError("Link URL can contain at most 2048 characters.")
-    if not url or "\\" in url or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url):
+    if not url or "\\" in url or any(c.isspace() or ord(c) < 32 or ord(c) == 127 or category(c) == "Cs" for c in url):
         raise ValueError(message)
     try:
         address = https_address(url)
     except ValueError:
         raise ValueError(message) from None
-    if address.username is not None or address.password is not None:
+    if (address.username is not None or address.password is not None
+            or any(category(c) == "Cf" for c in address.hostname)):
         raise ValueError(message)
     try:
         ip = ipaddress.ip_address(address.hostname)
@@ -78,6 +80,29 @@ def links_for(payload):
     return links
 
 
+def _title_notes(db, film):
+    # Raw spellings keep note identities independent of the runtime's Unicode version.
+    # The local notes table is separate from the potentially large shot catalog.
+    film_fold = film.casefold()
+    return {(name, year, media_type): (synopsis, links, revision)
+            for name, year, media_type, synopsis, links, revision in db.execute("""
+                SELECT film_key, year_key, media_type, synopsis, links, revision FROM title_details""")
+            if name.casefold() == film_fold}
+
+
+def _note_key(notes, key, *, writing=False):
+    if key in notes:
+        return key
+    _, year, media_type = key
+    year_fold = year.casefold()
+    aliases = [stored for stored in notes if stored[2] == media_type and stored[1].casefold() == year_fold]
+    if len(aliases) == 1:
+        return aliases[0]
+    if aliases and writing:
+        raise TitleDetailsError("Multiple saved notes match this release. Use an exact saved title and year.", 409)
+    return None
+
+
 class TitleDetails:
     def __init__(self, catalog):
         self.catalog = catalog
@@ -89,18 +114,18 @@ class TitleDetails:
 
     @staticmethod
     def _scope(params):
-        film_key = text(params.get("film"), "Film title", 300, required=True).casefold()
+        film = text(params.get("film"), "Film title", 300, required=True)
         collection = params.get("collection", "all")
         if collection == "all":
-            return film_key, None
+            return film, None
         if not isinstance(collection, str) or collection not in COLLECTION_PROVENANCE:
             raise ValueError("Choose an existing reference collection.")
-        return film_key, COLLECTION_PROVENANCE[collection]
+        return film, COLLECTION_PROVENANCE[collection]
 
     @staticmethod
-    def _editions(db, film_key, provenance):
+    def _editions(db, film, provenance):
         editions = {}
-        for raw_year, raw_type, shot in browse_index.film_edition_rows(db, provenance, film_key):
+        for raw_year, raw_type, shot in browse_index.film_edition_rows(db, provenance, film.casefold()):
             year = str(raw_year).strip() if type(raw_year) in (str, int) else ""
             media_type = media_type_metadata(raw_type) or UNCLASSIFIED_MEDIA
             key = year.casefold(), media_type
@@ -108,22 +133,20 @@ class TitleDetails:
         return editions
 
     def list(self, params):
-        film_key, provenance = self._scope(params)
+        film, provenance = self._scope(params)
         with self.catalog._db() as db:
             browse_index.snapshot(db, browse_projection)
-            editions = self._editions(db, film_key, provenance)
+            editions = self._editions(db, film, provenance)
+            notes = _title_notes(db, film) if editions else {}
             for edition in editions.values():
-                edition.update(synopsis="", links=[], revision=0)
-            for year, media_type, synopsis, links, revision in db.execute("""
-                SELECT year_key, media_type, synopsis, links, revision
-                FROM title_details WHERE film_key=?""", (film_key,)):
-                if (year, media_type) in editions:
-                    editions[year, media_type].update(synopsis=synopsis, links=json.loads(links), revision=revision)
+                key = _note_key(notes, (film, edition["year"], edition["media_type"]))
+                synopsis, links, revision = notes.get(key, ("", "[]", 0))
+                edition.update(synopsis=synopsis, links=json.loads(links), revision=revision)
             return {"editions": list(editions.values())}
 
     def save(self, params):
-        film_key, provenance = self._scope(params)
-        year = text(params.get("year"), "Release year", 300).casefold()
+        film, provenance = self._scope(params)
+        year = text(params.get("year"), "Release year", 300)
         requested_type = text(params.get("media_type"), "Media type", 30)
         media_type = (UNCLASSIFIED_MEDIA if requested_type.casefold() == UNCLASSIFIED_MEDIA.casefold()
                       else media_type_metadata(requested_type, strict=True) or UNCLASSIFIED_MEDIA)
@@ -132,15 +155,16 @@ class TitleDetails:
         revision = params.get("revision")
         if type(revision) is not int or revision < 0:
             raise ValueError("A title details revision is required.")
-        key = film_key, year, media_type
         with self.catalog._db() as db:
             browse_index.snapshot(db, browse_projection, write=True)
-            edition = self._editions(db, film_key, provenance).get((year, media_type))
+            edition = self._editions(db, film, provenance).get((year.casefold(), media_type))
             if edition is None:
                 raise TitleDetailsError("This edition is not in the selected collection.", 404)
-            row = db.execute("""
-                SELECT revision FROM title_details WHERE film_key=? AND year_key=? AND media_type=?""", key).fetchone()
-            if revision != (row[0] if row else 0):
+            notes = _title_notes(db, film)
+            key = film, year, media_type
+            key = _note_key(notes, key, writing=True) or key
+            row = notes.get(key)
+            if revision != (row[2] if row else 0):
                 raise TitleDetailsError("These title details changed in another window. Reload before saving.", 409)
             db.execute("""INSERT INTO title_details VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT (film_key, year_key, media_type) DO UPDATE

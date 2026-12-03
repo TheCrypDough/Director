@@ -75,6 +75,8 @@ class WorkspaceHTTP(unittest.TestCase):
         saved = self.fetch(endpoint, payload)
         self.assertEqual(saved, {"year": "2026", "media_type": "Movie", "revision": 1, "synopsis": payload["synopsis"],
                                  "links": payload["links"], "cover": "/media/shot-" + "b" * 20})
+        with self.server.catalog._db() as db:
+            self.assertEqual(db.execute("SELECT film_key, year_key FROM title_details").fetchall(), [("Straße", "2026")])
         originals = list_details("director_originals")
         self.assertEqual(originals["2026", "Movie"]["synopsis"], saved["synopsis"])
         self.assertEqual(originals["2026", "Movie"]["cover"], "/media/shot-" + "d" * 20)
@@ -112,6 +114,37 @@ class WorkspaceHTTP(unittest.TestCase):
         latest = list_details("all")["2026", "Movie"]
         self.assertEqual((latest["synopsis"], latest["revision"]), (winner["synopsis"], 3))
 
+    def test_title_details_preserve_a_legacy_alias_and_require_exact_spelling_on_ambiguity(self):
+        self.fetch("/api/shots", {"title": "Still", "film": "Straße", "year": "Edition A", "media_type": "Movie",
+                                  "image_base64": base64.b64encode(JPEG).decode()})
+        endpoint = "/api/title-details"
+        with self.server.catalog._db() as db:
+            db.execute("INSERT INTO title_details VALUES (?,?,?,?,'[]',?)",
+                       ("strasse", "edition a", "Movie", "Legacy synopsis", 7))
+
+        def details(film):
+            return self.fetch(endpoint + "?" + urllib.parse.urlencode({"film": film}))["editions"][0]
+
+        body = dict(film="Straße", year="Edition A", media_type="Movie", synopsis="Edited legacy synopsis",
+                    links=[], revision=7)
+        legacy = details("Straße")
+        self.assertEqual((legacy["synopsis"], legacy["revision"]), ("Legacy synopsis", 7))
+        self.assertEqual(self.fetch(endpoint, body)["revision"], 8)
+        with self.server.catalog._db() as db:
+            self.assertEqual(db.execute("SELECT film_key, year_key, revision FROM title_details").fetchall(),
+                             [("strasse", "edition a", 8)])
+            db.execute("INSERT INTO title_details VALUES (?,?,?,?,'[]',?)",
+                       ("Straße", "Edition A", "Movie", "Exact spelling synopsis", 3))
+
+        self.assertEqual(details("Straße")["synopsis"], "Exact spelling synopsis")
+        with self.assertRaises(urllib.error.HTTPError) as ambiguous:
+            self.fetch(endpoint, dict(body, film="STRASSE", revision=0))
+        self.assertEqual(ambiguous.exception.code, 409)
+        edited = self.fetch(endpoint, dict(body, synopsis="Updated exact spelling", revision=3))
+        self.assertEqual(edited["revision"], 4)
+        with self.server.catalog._db() as db:
+            self.assertEqual(db.execute("SELECT revision FROM title_details ORDER BY revision").fetchall(), [(4,), (8,)])
+
     def test_title_details_reject_unsafe_links_and_unauthenticated_writes(self):
         self.fetch("/api/shots", {"title": "Still", "film": "Test title", "year": "2004", "media_type": "Movie",
                                   "image_base64": base64.b64encode(JPEG).decode()})
@@ -128,11 +161,13 @@ class WorkspaceHTTP(unittest.TestCase):
                    "https://127.0.0.1/", "https://[::1]/", "https://172.16.0.5/",
                    "https://127.0.0.0x1/", "https://2130706433/", "https://label.local/",
                    "https://site.internal/", "https://placeholder.example/", "https://watch.example.com../",
-                   "https://watch.example.com\\@localhost/", "https://exa\nmple.com/")
+                   "https://watch.example.com\\@localhost/", "https://exa\nmple.com/",
+                   "https://examp\u200dle.com/a", "https://example.com/a\ud800")
         for url in invalid:
-            with self.subTest(url=url), self.assertRaises(urllib.error.HTTPError) as error:
-                self.fetch(endpoint, dict(body, links=[{"label": "Official", "url": url}]))
-            self.assertEqual(error.exception.code, 400)
+            with self.subTest(url=url):
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    self.fetch(endpoint, dict(body, links=[{"label": "Official", "url": url}]))
+                self.assertEqual(error.exception.code, 400)
         for change in ({"synopsis": "x" * 2001}, {"collection": "misspelled"},
                        {"links": [{"label": "x" * 101, "url": "https://example.com"}]},
                        {"links": [{"label": "Label", "url": "https://example.com/" + "x" * 2048}]},
