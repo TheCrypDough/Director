@@ -152,13 +152,14 @@ def flush(db, project):
     db.execute("DELETE FROM browse_changes")
 
 
-def snapshot(db, project):
+def snapshot(db, project, *, write=False):
     """Keep the index and the page on the same SQLite snapshot."""
-    db.execute("BEGIN")
+    db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
     if (db.execute("SELECT 1 FROM browse_changes LIMIT 1").fetchone()
             or (_current_fold(db) and db.execute("SELECT 1 FROM browse_terms WHERE folded IS NULL LIMIT 1").fetchone())):
-        db.rollback()
-        db.execute("BEGIN IMMEDIATE")
+        if not write:
+            db.rollback()
+            db.execute("BEGIN IMMEDIATE")
         flush(db, project)
         if _current_fold(db):
             _fold_older_terms(db)
@@ -216,6 +217,27 @@ def _selected_terms(db, scope, chosen_facets):
         selected[field].append(term)
         estimated_members[field] += amount
     return [selected[field] for field in sorted(selected, key=estimated_members.__getitem__)]
+
+
+def film_edition_rows(db, provenance, film_key):
+    """Read the newest active shot for each metadata edition without scanning other titles."""
+    scope = SCOPES[provenance]
+    terms, = _selected_terms(db, scope, {"film": {film_key}})
+    if not terms:
+        return ()
+    return db.execute("""
+        WITH editions AS (
+            SELECT json_extract(shot.payload, '$.year') AS year,
+                   json_extract(shot.payload, '$.media_type') AS media_type, MAX(shot.rowid) AS newest
+            FROM json_each(?) AS title
+            CROSS JOIN browse_members AS member ON member.scope=? AND member.term=title.value
+            CROSS JOIN shots AS shot ON shot.rowid=member.library_order
+            GROUP BY year, media_type
+        )
+        SELECT edition.year, edition.media_type, shot.id FROM editions AS edition
+        CROSS JOIN shots AS shot ON shot.rowid=edition.newest
+        ORDER BY edition.newest DESC
+    """, (json.dumps(terms), scope))
 
 
 def filter_page(db, provenance, chosen_facets, selected_ids, offset, limit):
