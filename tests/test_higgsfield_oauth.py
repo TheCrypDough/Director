@@ -127,6 +127,25 @@ class HiggsfieldOAuthTests(unittest.TestCase):
                 self.assertEqual(failure.exception.status, 409)
         self.assertFalse(self.exchange.requests)
 
+    def test_standard_client_and_existing_bearer_configuration(self):
+        with patch.dict(os.environ, {}, clear=True):
+            client = HiggsfieldOAuth(opener=self.exchange)
+            self.addCleanup(client.close)
+            self.assertEqual(client.status(), {"configured": True, "state": "idle"})
+            self.assertEqual(client._client_id, "https://thecrypdough.github.io/Director/oauth/client-metadata.json")
+            self.assertEqual(client._redirect_uri, "http://127.0.0.1:17843/oauth/higgsfield/callback")
+        with patch.dict(os.environ, {"HIGGSFIELD_MCP_ACCESS_TOKEN": "fixture-token"}, clear=True):
+            client = HiggsfieldOAuth(opener=self.exchange)
+            self.addCleanup(client.close)
+            self.assertEqual(client.status(), {"configured": False, "state": "unconfigured"})
+        with patch.dict(os.environ, {"HIGGSFIELD_MCP_ACCESS_TOKEN": "fixture-token",
+                                    "DIRECTOR_HIGGSFIELD_CLIENT_ID": CLIENT}, clear=True):
+            client = HiggsfieldOAuth(opener=self.exchange)
+            self.addCleanup(client.close)
+            self.assertEqual(client.status(), {"configured": True, "state": "idle"})
+            self.assertEqual(client._client_id, CLIENT)
+        self.assertFalse(self.exchange.requests)
+
     def test_real_callback_one_shot_and_refresh_rotation(self):
         fields = self.begin()
         self.exchange.responses.extend([token(), token("fixture-b", "fixture-s"), token("fixture-c", None)])

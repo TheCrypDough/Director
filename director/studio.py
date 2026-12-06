@@ -1362,7 +1362,7 @@ class Studio:
             raise StudioError("Tool arguments must be an object")
         # Explicit allowlist: no website deployments, asset deletion, uploads,
         # account/workspace changes or arbitrary provider tools from the browser.
-        readonly = {"models_list", "models_search", "models_get", "get_model_parameters", "estimate_video_cost", "jobs_wait", "job_status", "get_generation", "balance", "get_credits", "list_workspaces"}
+        readonly = {"models_explore", "models_list", "models_search", "models_get", "get_model_parameters", "estimate_video_cost", "jobs_wait", "job_status", "get_generation", "balance", "get_credits", "list_workspaces"}
         if name not in readonly | {"generate_video"}:
             raise StudioError("This tool is not enabled in Director; use your connected host for other workflows")
         if name == "generate_video":

@@ -676,8 +676,15 @@ export function mountProduction(container, board, ctx) {
   const showRaw = (result) => { raw.textContent = JSON.stringify(result, null, 2); };
   const discover = button('Discover live video models', () => run(discover, async () => {
     const discovery = await api('/api/studio/higgsfield/discover', {});
-    if (!discovery.tools.some(tool => tool.name === 'models_list')) throw new Error('Live server exposes a different catalog schema. Use your connected MCP host.');
-    const result = await api('/api/studio/higgsfield/call', {name: 'models_list', arguments: {type: 'video', limit: 20}});
+    const toolNames = new Set(discovery.tools.map(tool => tool.name));
+    if (!toolNames.has('models_explore') && !toolNames.has('models_list')) {
+      throw new Error('Higgsfield’s video model catalog is unavailable through this connection.');
+    }
+    const filters = {type: 'video', limit: 20};
+    const request = toolNames.has('models_explore')
+      ? {name: 'models_explore', arguments: {action: 'list', ...filters}}
+      : {name: 'models_list', arguments: filters};
+    const result = await api('/api/studio/higgsfield/call', request);
     showRaw(result);
   }));
   const approval = node('input'); approval.type = 'checkbox';
