@@ -1,0 +1,16 @@
+{
+  "client_id": "https://thecrypdough.github.io/Director/oauth/client-metadata.json",
+  "client_name": "Director",
+  "client_uri": "https://github.com/TheCrypDough/Director",
+  "redirect_uris": [
+    "http://127.0.0.1:17843/oauth/higgsfield/callback"
+  ],
+  "grant_types": [
+    "authorization_code",
+    "refresh_token"
+  ],
+  "response_types": [
+    "code"
+  ],
+  "token_endpoint_auth_method": "none"
+}
