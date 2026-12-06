@@ -122,6 +122,6 @@ On 2026-12-01, the official MCP protected-resource endpoint advertised header be
 
 - [Higgsfield official integration guide](https://higgsfield.ai/enterprise-help-center/platform/integrations): account OAuth, official MCP endpoint, host integration and workspace credit usage.
 - [Higgsfield official CLI](https://github.com/higgsfield-ai/cli): cross-platform install, native login, live model catalog, generation, cost and job status commands.
-- [Official OAuth migration guidance](https://higgsfield.ai/blog/higgsfield-mcp-moves-to-cimd): DCR is deprecated and scheduled to stop January 1, 2027; CIMD requires a developer-controlled public HTTPS metadata document. Director avoids an expiring custom DCR implementation and delegates interactive authorization to the host.
-- [Live protected-resource metadata](https://mcp.higgsfield.ai/.well-known/oauth-protected-resource) and [authorization-server metadata](https://mcp.higgsfield.ai/.well-known/oauth-authorization-server): observed non-spending discovery. Discovery metadata can change; the host's current supported OAuth flow is authoritative.
+- [Official OAuth migration guidance](https://higgsfield.ai/blog/higgsfield-mcp-moves-to-cimd): CIMD uses a public HTTPS metadata document. Both Director and supported MCP hosts can open Higgsfield’s consent flow.
+- [Live protected-resource metadata](https://mcp.higgsfield.ai/.well-known/oauth-protected-resource) and [authorization-server metadata](https://mcp.higgsfield.ai/.well-known/oauth-authorization-server) document the provider’s current OAuth endpoints.
 - [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference): native subscription authentication status, empty tool-set execution and strict MCP configuration.
