@@ -26,7 +26,9 @@ class WorkspaceHTTP(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.server = LocalServer(0, Path(self.temp.name), schedule=False)
+        # Completed-job fixtures replace the legacy MCP client on this server.
+        with patch.dict(os.environ, {"DIRECTOR_HIGGSFIELD_CLIENT_ID": ""}):
+            self.server = LocalServer(0, Path(self.temp.name), schedule=False)
         self.addCleanup(self.server.server_close)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
