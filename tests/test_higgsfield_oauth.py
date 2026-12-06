@@ -11,6 +11,7 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest.mock import patch
 
+from director import __version__
 from director.higgsfield_oauth import HiggsfieldOAuth, OAuthError
 
 
@@ -102,6 +103,7 @@ class HiggsfieldOAuthTests(unittest.TestCase):
         self.assertEqual(request.full_url, ISSUER + "/oauth/token")
         self.assertEqual(request.get_method(), "POST")
         self.assertEqual(request.headers["Content-type"], "application/x-www-form-urlencoded")
+        self.assertEqual(request.get_header("User-agent"), f"Director/{__version__} (OAuth client)")
         self.assertNotIn("Authorization", request.headers)
         self.assertLessEqual(timeout, 15)
         return {key: values[0] for key, values in parse_qs(request.data.decode()).items()}

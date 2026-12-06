@@ -18,6 +18,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from . import __version__
+
 
 # Pinned to the issuer named by the protected resource metadata for /mcp.
 ISSUER = "https://higgsfield.ai/_clerk"
@@ -334,7 +336,10 @@ class HiggsfieldOAuth:
     def _exchange(self, params, old_refresh=None):
         body = urllib.parse.urlencode({**params, "client_id": self._client_id, "resource": RESOURCE}).encode("ascii")
         request = urllib.request.Request(TOKEN_URL, data=body, method="POST", headers={
-            "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"})
+            "Accept": "application/json",
+            "Content-Type": "application/x-www-form-urlencoded",
+            "User-Agent": f"Director/{__version__} (OAuth client)",
+        })
         try:
             with self._opener.open(request, timeout=REQUEST_TIMEOUT) as response:
                 data = response.read(MAX_TOKEN_RESPONSE_BYTES + 1)
