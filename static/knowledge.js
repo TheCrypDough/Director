@@ -33,6 +33,15 @@ export function textPageOffsets(text, markdown = false) {
   return offsets;
 }
 
+export function documentSections(text) {
+  return Array.from(text.matchAll(/(?:^|\n)#{1,4}[ \t]+([^\r\n]*)/g), match => {
+    const title = match[1].trimEnd();
+    let end = title.length;
+    while (title[end - 1] === '#') end--;
+    return {title: title.slice(0, end).trimEnd(), offset: match.index + (match[0][0] === '\n' ? 1 : 0)};
+  }).filter(section => section.title);
+}
+
 // Rebase the workspace's supported routes without visiting an imported host or port.
 export function referenceTarget(target, fromPath) {
   const local = target.replace(/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?(?=\/)/, '');
@@ -299,12 +308,7 @@ export async function mountKnowledge(container, api, inspectShot) {
         detail.append(textElement('p', 'Complete original text and an improved working companion. Historical model, pricing and token-effectiveness claims need verification before production.', 'knowledge-meta'));
         const content = textElement('pre', '', 'knowledge-content');
         const markdown = /\.(?:md|markdown)$/i.test(doc.filename);
-        const sections = markdown ? Array.from(doc.text.matchAll(/^#{1,4}[ \t]+([^\r\n]*)/gm), match => {
-          const title = match[1].trimEnd();
-          let end = title.length;
-          while (title[end - 1] === '#') end--;
-          return {title: title.slice(0, end).trimEnd(), offset: match.index};
-        }).filter(section => section.title) : [];
+        const sections = markdown ? documentSections(doc.text) : [];
         const preview = {...doc, sections};
         const paged = doc.text.length > TEXT_PAGE_SIZE ? paginateText(content, doc.text, markdown, (start, end, page) => {
           if (markdown) renderDocumentText(content, preview, trail, start, end, page);

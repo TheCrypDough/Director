@@ -68,3 +68,11 @@ test('large Markdown previews keep a timed link whole across a long row', () => 
   const text = prefix + `[Play the clip](${clip})` + 'tail';
   assert.deepEqual(knowledge.textPageOffsets(text, true), [0, prefix.length, text.length]);
 });
+
+test('outline offsets use physical lines and preserve interior whitespace', () => {
+  const title = 'Breakdown' + ' '.repeat(4000) + 'for the next scene';
+  const text = '# Tracking notes\r\n[Open\u2028# In label\u2029continued](/media/shot-123)\r\n## ' + title + ' ##\r\n';
+  assert.deepEqual(knowledge.documentSections(text), [
+    {title: 'Tracking notes', offset: 0}, {title, offset: text.indexOf('## Breakdown')},
+  ]);
+});
