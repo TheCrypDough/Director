@@ -559,6 +559,24 @@ class StudioTests(unittest.TestCase):
         self.assertEqual([job["id"] for job in recent], [f"film-{i}" for i in range(20)])
         self.assertEqual([job["id"] for job in plans], ["first-plan"])
 
+    def test_subscription_status_keeps_last_completed_plan_after_failed_attempts(self):
+        other = self.studio.handle("POST", "/api/studio/boards", {"title": "Another project"})["board"]
+        board_id = self.board["id"]
+        older = {"id": "older-plan", "board_id": board_id, "kind": "subscription-host", "status": "completed"}
+        latest = {**older, "id": "latest-plan", "result": {"text": "Keep the prop on screen left."}}
+        self.studio.state["jobs"] = [
+            older, latest,
+            {**older, "id": "other-project-plan", "board_id": other["id"]},
+            *[{**older, "id": f"failed-{i}", "status": "failed"} for i in range(20)],
+        ]
+        route = "/api/studio/production/status"
+        status = self.studio.handle("GET", route, {"board_id": board_id, "job_kind": "subscription-host"})
+        self.assertEqual(status["latest_completed_plan"], latest)
+        self.assertEqual([job["id"] for job in status["jobs"]], [f"failed-{i}" for i in range(20)])
+        status["latest_completed_plan"]["result"]["text"] = "Modified response"
+        self.assertEqual(latest["result"]["text"], "Keep the prop on screen left.")
+        self.assertNotIn("latest_completed_plan", self.studio.handle("GET", route, {"job_kind": "subscription-host"}))
+
     @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
     def test_mixed_clip_and_still_keeps_actual_motion_and_credits(self):
         movie = self.root / "owned-motion.mp4"

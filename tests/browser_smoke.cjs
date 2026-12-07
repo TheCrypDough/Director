@@ -1580,6 +1580,7 @@ function writeDeck(file, images, stem) {
   const planJob = {id: 'fixture-production-plan', kind: 'subscription-host', board_id: soundBoard.id, status: 'queued'};
   const planRequests = [];
   const planChecks = [];
+  let planOutsideRecentJobs = false;
   await page.route(planStartRoute, route => {
     planRequests.push(route.request().postDataJSON());
     return route.fulfill({json: {job: planJob}});
@@ -1595,7 +1596,13 @@ function writeDeck(file, images, stem) {
     const params = new URL(route.request().url()).searchParams;
     if (params.get('board_id') === soundBoard.id && params.get('job_kind') === 'subscription-host') {
       result.hosts = {codex: true};
-      if (planRequests.length) result.jobs.push(planJob);
+      if (planOutsideRecentJobs) {
+        result.latest_completed_plan = planJob;
+        result.jobs = Array.from({length: 20}, (_, i) => ({
+          id: 'fixture-failed-plan-' + i, kind: 'subscription-host', board_id: soundBoard.id,
+          status: 'failed', error: 'The subscription request failed.',
+        }));
+      } else if (planRequests.length) result.jobs.push(planJob);
     }
     return route.fulfill({response, json: result});
   });
@@ -1648,6 +1655,12 @@ function writeDeck(file, images, stem) {
     const {prompt: planHandoff} = await api(planBoardPath + '/handoff', {});
     assert.equal(JSON.parse(planHandoff.slice(planHandoff.indexOf('\n\n{') + 2)).shots[0].prompt, reviewedPlanText);
     assert.equal(planRequests.length, 1);
+    planOutsideRecentJobs = true;
+    await page.reload();
+    await page.getByText('The subscription request failed.', {exact: true}).waitFor();
+    await usePlan.waitFor();
+    assert.equal(await page.getByRole('link', {name: 'Download plan', exact: true}).getAttribute('href'), planJob.result.url);
+    assert.equal(planRequests.length, 1, 'Restoring a completed plan must never call the host');
   } finally {
     await page.unroute(planStartRoute);
     await page.unroute(planJobRoute);
@@ -1665,6 +1678,7 @@ function writeDeck(file, images, stem) {
   assert.equal(audioManifest.board.frames[0].prompt, reviewedPlanText);
   assert(await usePlan.isVisible());
   check('Production restores its completed subscription plan after navigation and carries the reviewed text into the handoff and local film manifest');
+  check('Production keeps the last successful plan visible when the recent attempts all failed');
   check('an imported clip with sound renders from Production and records its source audio in the manifest');
 
   const soundtrackPath = path.join(fixture, 'synthetic-soundtrack.wav');

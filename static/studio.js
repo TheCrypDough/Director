@@ -931,7 +931,7 @@ export function mountProduction(container, board, ctx) {
     if (installed) host.value = installed.value;
     else subscription.append(node('p', 'Install an official Codex or Claude Code CLI and sign in using its native login. You can still copy a film brief for your chat app.', 'muted'));
     const plans = (result.jobs ?? []).filter(job => job.kind === 'subscription-host' && job.board_id === board.id);
-    const completed = plans.findLast(job => job.status === 'completed');
+    const completed = plans.findLast(job => job.status === 'completed') ?? result.latest_completed_plan;
     const latest = plans.at(-1);
     if (completed) showPlan(completed);
     if (latest && latest !== completed) showPlan(latest);

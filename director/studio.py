@@ -1064,10 +1064,15 @@ class Studio:
             if self.retired:
                 raise StudioError("This Director workspace has closed.", 409)
             jobs = self.state["jobs"]
+            plan_status = {}
             if payload.get("board_id"):
                 jobs = [job for job in jobs if job.get("board_id") == payload["board_id"]]
             if payload.get("job_kind") == "subscription-host":
                 jobs = [job for job in jobs if job.get("kind") == "subscription-host"]
+                if payload.get("board_id") and not any(job.get("status") == "completed" for job in jobs[-20:]):
+                    completed = next((job for job in reversed(jobs[:-20]) if job.get("status") == "completed"), None)
+                    if completed is not None:
+                        plan_status["latest_completed_plan"] = copy.deepcopy(completed)
             jobs = copy.deepcopy(jobs[-20:])
         oauth = self.oauth.status()
         return {
@@ -1077,6 +1082,7 @@ class Studio:
                           "remote_token_configured": not oauth["configured"] and bool(os.environ.get("HIGGSFIELD_MCP_ACCESS_TOKEN")),
                           "oauth_owner": "your connected MCP host", "oauth": oauth},
             "jobs": jobs,
+            **plan_status,
         }
 
     def _clear_native_higgsfield(self):
