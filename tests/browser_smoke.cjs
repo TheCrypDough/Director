@@ -2217,9 +2217,11 @@ function writeDeck(file, images, stem) {
   check('Production links one saved shot, keeps its plan through retries and a portable round trip, and unlinks without deleting the clip');
 
   const providerImportRequests = [];
+  const recentVideoRequests = [];
   const providerJob = 'fixture-completed-video';
   const providerStatusRoute = '**/api/studio/production/status?*';
   const providerImportRoute = `**${takeBoardPath}/import-higgsfield-clip`;
+  const recentVideosRoute = '**/api/studio/higgsfield/recent-videos';
   const providerTakeBoard = structuredClone(unlinkedTakeBoard);
   providerTakeBoard.revision += 1;
   providerTakeBoard.frames[0].production_take = {shot_id: soundShot.id, higgsfield_job_id: providerJob};
@@ -2231,6 +2233,26 @@ function writeDeck(file, images, stem) {
     providerImportRequests.push(payload);
     if (!payload.frame_id) return route.fulfill({status: 409, json: {error: 'This Higgsfield job is still in progress.'}});
     return route.fulfill({json: {board: providerTakeBoard, shot: soundShot, added: 0, linked: true}});
+  });
+  await page.route(recentVideosRoute, route => {
+    assert.equal(route.request().method(), 'POST');
+    const payload = route.request().postDataJSON();
+    recentVideoRequests.push(payload);
+    if (recentVideoRequests.length === 1) return route.fulfill({status: 502, json: {error: 'Fixture failure'}});
+    if (!payload.cursor && recentVideoRequests.length === 2) {
+      return route.fulfill({json: {videos: [], next_cursor: 'fixture-more'}});
+    }
+    if (!payload.cursor && recentVideoRequests.length === 4) {
+      return route.fulfill({json: {videos: [{job_id: 'expired-page-video', model: 'Previous page model',
+        created_at: null, duration: null}], next_cursor: 'expired-page'}});
+    }
+    if (payload.cursor === 'expired-page') return route.fulfill({status: 409, json: {
+      error: 'The Higgsfield history page expired. Close the picker and browse again.',
+    }});
+    if (!payload.cursor) return route.fulfill({json: {videos: [], next_cursor: null}});
+    return route.fulfill({json: {videos: [{
+      job_id: providerJob, model: 'Fixture video model', created_at: '2026-12-04T12:34:56Z', duration: 6.5,
+    }], next_cursor: null}});
   });
   try {
     await page.reload();
@@ -2252,6 +2274,34 @@ function writeDeck(file, images, stem) {
     await importProviderClip.click();
     await page.getByText('This Higgsfield job is still in progress.', {exact: true}).waitFor();
     await takeTarget.selectOption({label: '1. Planned courtyard shot'});
+    const browse = page.getByRole('button', {name: 'Browse recent completed videos', exact: true});
+    assert.deepEqual(recentVideoRequests, [], 'Choosing the source and typing a job ID does not read history');
+    await providerJobId.fill('earlier-manual-id');
+    await browse.press('Enter');
+    await page.getByText('Couldn’t load completed videos. Try again or enter a job ID.', {exact: true}).waitFor();
+    await page.getByRole('button', {name: 'Try again', exact: true}).press('Enter');
+    await page.getByText('No completed videos on this page.', {exact: true}).waitFor();
+    await page.getByRole('button', {name: 'Load more videos', exact: true}).press('Enter');
+    const recentVideo = page.getByRole('button', {name: /Fixture video model.*6[.,]5 s/});
+    await recentVideo.waitFor();
+    assert(await recentVideo.evaluate(button => document.activeElement === button));
+    const desktopViewport = page.viewportSize();
+    try {
+      await page.setViewportSize({width: 390, height: 844});
+      assert(await recentVideo.evaluate(button => {
+        const bounds = button.getBoundingClientRect();
+        return bounds.left >= 0 && bounds.right <= innerWidth && button.scrollWidth <= button.clientWidth;
+      }), 'The recent-video row fits the narrow Production panel');
+    } finally {
+      await page.setViewportSize(desktopViewport);
+    }
+    await recentVideo.press('Enter');
+    await browse.waitFor();
+    assert.equal(await browse.getAttribute('aria-expanded'), 'false');
+    assert.equal(await providerJobId.inputValue(), providerJob);
+    assert(await providerJobId.evaluate(input => document.activeElement === input));
+    assert.equal(await takeTarget.inputValue(), plannedFrameId);
+    assert.equal(providerImportRequests.length, 1, 'Choosing a video only fills the Job ID');
     await page.getByRole('button', {name: 'Link completed Higgsfield take', exact: true}).click();
     await page.getByText('Take linked to Planned courtyard shot.', {exact: true}).waitFor();
     assert.deepEqual(providerImportRequests, [
@@ -2260,13 +2310,25 @@ function writeDeck(file, images, stem) {
         frame_id: plannedFrameId, expected_revision: unlinkedTakeBoard.revision},
     ]);
     await takeTarget.locator('option').filter({hasText: '1. Planned courtyard shot · Take linked'}).waitFor({state: 'attached'});
+    await browse.click();
+    await page.getByRole('button', {name: 'Previous page model expired-page-video', exact: true}).waitFor();
+    await page.getByRole('button', {name: 'Load more videos', exact: true}).press('Enter');
+    await page.getByText('This video list expired. Close it and browse again.', {exact: true}).waitFor();
+    assert.equal(await page.getByRole('button', {name: 'Load more videos', exact: true}).count(), 0);
+    await page.getByRole('button', {name: 'Hide recent completed videos', exact: true}).press('Enter');
+    await browse.press('Enter');
+    await page.getByText('No recent completed videos. Enter a job ID or choose Local MP4.', {exact: true}).waitFor();
+    assert.deepEqual(recentVideoRequests, [{}, {}, {cursor: 'fixture-more'}, {}, {cursor: 'expired-page'}, {}]);
     await clipSource.selectOption({label: 'Local MP4'});
     assert(await completedMP4.isVisible());
+    assert.equal(await page.getByRole('button', {name: 'Hide recent completed videos'}).isVisible(), false);
   } finally {
     await page.unroute(providerImportRoute);
     await page.unroute(providerStatusRoute);
+    await page.unroute(recentVideosRoute);
   }
   check('Completed Higgsfield import sends only the chosen job ID and clip destination, handles a pending job, and keeps local MP4 import available');
+  check('Recent completed videos load on opt-in, recover from failed, empty and expired pages, and fill the job ID without importing');
 
   const oauthPrefix = '/api/studio/higgsfield/oauth/';
   const oauthRoute = url => url.origin === origin && url.pathname.startsWith(oauthPrefix);
@@ -2364,13 +2426,30 @@ function writeDeck(file, images, stem) {
       }
       await page.getByRole('button', {name: 'Quote these video parameters', exact: true}).waitFor();
 
-      await page.getByRole('button', {name: 'Disconnect Director', exact: true}).click();
-      await signIn.waitFor();
-      assert.equal(await clipSource.inputValue(), 'file');
-      assert.equal(await remoteClipOption.count(), 0);
-      assert(await completedMP4.isVisible());
-      assert.equal(await directPanel.isVisible(), false);
-      await page.clock.runFor(2400);
+      let holdHistory;
+      const heldHistory = new Promise(resolve => { holdHistory = resolve; });
+      await page.route(recentVideosRoute, route => holdHistory(route));
+      try {
+        await page.getByRole('button', {name: 'Browse recent completed videos', exact: true}).click();
+        const historyRoute = await heldHistory;
+        await page.getByText('Loading completed videos…', {exact: true}).waitFor();
+        await page.getByRole('button', {name: 'Disconnect Director', exact: true}).click();
+        await signIn.waitFor();
+        assert.equal(await clipSource.inputValue(), 'file');
+        assert.equal(await remoteClipOption.count(), 0);
+        assert(await completedMP4.isVisible());
+        assert.equal(await directPanel.isVisible(), false);
+        const [lateHistory] = await Promise.all([
+          page.waitForResponse(response => response.url().endsWith('/higgsfield/recent-videos')),
+          historyRoute.fulfill({json: {videos: [{job_id: 'earlier-account-job', model: 'Earlier account model',
+            created_at: null, duration: null}], next_cursor: null}}),
+        ]);
+        await lateHistory.finished();
+        await page.clock.runFor(2400);
+        assert.equal(await page.locator('.production-video-choice').filter({hasText: 'Earlier account model'}).count(), 0);
+      } finally {
+        await page.unroute(recentVideosRoute);
+      }
       assert.deepEqual(oauthCalls, ['POST start', 'GET status', 'GET status', 'POST disconnect']);
       assert.equal(context.pages().length, initialTabs);
     } finally {
@@ -2381,6 +2460,7 @@ function writeDeck(file, images, stem) {
     await page.unroute(providerStatusRoute);
   }
   check('opt-in Higgsfield sign-in polls locally, unlocks account tools only when connected, and restores Local MP4 on disconnect');
+  check('Higgsfield disconnect discards a recent-video response from the previous account');
 
   const allLibraryClips = url => url.pathname === '/api/shots' && url.searchParams.get('collection') === 'all' &&
     url.searchParams.get('motion') === 'clip' && url.searchParams.get('q') === '';

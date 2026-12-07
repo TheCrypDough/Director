@@ -9,11 +9,13 @@ import base64
 import copy
 import datetime as dt
 import hashlib
+import hmac
 import json
 import math
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -32,6 +34,7 @@ from .higgsfield_oauth import HiggsfieldOAuth, OAuthError
 
 
 MCP_URL = "https://mcp.higgsfield.ai/mcp"
+RECENT_VIDEO_PAGE_SIZE = 12
 MAX_DECK_MEDIA = 210 * 1024 * 1024
 MAX_BOARDS = 100
 MAX_FOLDERS = 200
@@ -73,6 +76,32 @@ def production_job_id(value):
     if value and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]*", value):
         raise StudioError("Enter the Higgsfield job ID without spaces or a link.")
     return value
+
+
+def valid_history_cursor(value):
+    return (type(value) is int and 0 <= value < 2 ** 53
+            or isinstance(value, str) and 0 < len(value) <= 256 and value.isprintable())
+
+
+def generation_timestamp(value):
+    if type(value) not in (int, float) or not 0 < value < 253402300800000:
+        return None
+    seconds = value / 1000 if value >= 1_000_000_000_000 else value
+    try:
+        return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).isoformat(timespec="seconds")
+    except (OSError, ValueError, OverflowError):
+        return None
+
+
+def completed_history_media(generation):
+    if (not isinstance(generation, dict) or generation.get("type") != "video"
+            or generation.get("status") != "completed"):
+        return None
+    media = generation.get("results")
+    if (not isinstance(media, dict) or media.get("exrUrl") or media.get("previewSource") == "input"
+            or not isinstance(media.get("rawUrl"), str) or not media["rawUrl"]):
+        return None
+    return media
 
 
 def executable(name):
@@ -286,6 +315,7 @@ class Studio:
         self.exports.mkdir(exist_ok=True)
         self.path = self.root / "studio.json"
         self.catalog = catalog
+        self.history_cursor_key = secrets.token_bytes(32)
         self.clip_path = lambda shot_id: None
         self.lock = threading.RLock()
         self.retired = False
@@ -700,11 +730,26 @@ class Studio:
     def _completed_higgsfield_video(self, job_id):
         if not job_id:
             raise StudioError("Enter the completed Higgsfield video job ID.")
-        try:
-            with self._higgsfield_client() as (client, _):
+        history_url = None
+        with self._higgsfield_client() as (client, _):
+            try:
                 result = client.call("jobs_wait", {"jobs": [{"index": 0, "job_id": job_id}], "timeout_seconds": 0})
-        except StudioError as error:
-            raise StudioError("Could not check the Higgsfield job. Verify the direct server connection and job ID.", error.status) from None
+            except StudioError as error:
+                raise StudioError("Could not check the Higgsfield job. Verify the direct server connection and job ID.", error.status) from None
+            job = self._higgsfield_waited_job(result, job_id)
+            if job.get("status") == "lookup_failed":
+                history_url = self._higgsfield_history_video_url(client, job_id)
+        if history_url:
+            return fetch_completed_mp4(history_url)
+        if job.get("status") != "completed":
+            raise StudioError("This Higgsfield job has no completed video. Check its status before importing.", 409)
+        url = job.get("result_url")
+        if job.get("type") not in (None, "video") or job.get("exr_url") or not isinstance(url, str) or not url:
+            raise StudioError("This Higgsfield job has no importable MP4. Save a completed MP4 in your host to import it.")
+        return fetch_completed_mp4(url)
+
+    @staticmethod
+    def _higgsfield_waited_job(result, job_id):
         if not isinstance(result, dict) or result.get("isError"):
             raise StudioError("Higgsfield could not check this job. Verify its ID and your account access.", 502)
         results = tool_body(result).get("jobs")
@@ -713,12 +758,24 @@ class Studio:
         job = results[0]
         if type(job.get("index")) is not int or job["index"] != 0 or job.get("job_id") != job_id:
             raise StudioError("Higgsfield did not return the requested video job.", 502)
-        if job.get("status") != "completed":
+        return job
+
+    @staticmethod
+    def _higgsfield_history_video_url(client, job_id):
+        try:
+            result = client.call("job_status", {"jobId": job_id})
+        except StudioError as error:
+            raise StudioError("Could not check this historical Higgsfield job. Try again or use Local MP4.", error.status) from None
+        body = tool_body(result) if isinstance(result, dict) and not result.get("isError") else {}
+        generation = body.get("generation")
+        if not isinstance(generation, dict) or generation.get("id") != job_id or body.get("error"):
+            raise StudioError("Higgsfield did not return the requested video job.", 502)
+        if generation.get("status") != "completed":
             raise StudioError("This Higgsfield job has no completed video. Check its status before importing.", 409)
-        url = job.get("result_url")
-        if job.get("type") not in (None, "video") or job.get("exr_url") or not isinstance(url, str) or not url:
+        media = completed_history_media(generation)
+        if media is None:
             raise StudioError("This Higgsfield job has no importable MP4. Save a completed MP4 in your host to import it.")
-        return fetch_completed_mp4(url)
+        return media["rawUrl"]
 
     def _finish_production_clip(self, board_id, payload, desk, load_clip, *, source_name=None):
         title = payload.get("title", "")
@@ -920,9 +977,74 @@ class Studio:
         if parts == ["higgsfield", "discover"] and method == "POST":
             with self._higgsfield_client() as (client, _):
                 return client.discover()
+        if parts == ["higgsfield", "recent-videos"] and method == "POST":
+            return self._recent_higgsfield_videos(payload)
         if parts == ["higgsfield", "call"] and method == "POST":
             return self._mcp_call(payload)
         raise StudioError("Studio route not found", 404)
+
+    def _recent_higgsfield_videos(self, payload):
+        supplied_cursor = payload.get("cursor")
+        if (payload.keys() - {"cursor"} or supplied_cursor is not None
+                and (not isinstance(supplied_cursor, str) or len(supplied_cursor) > 2304
+                     or not re.fullmatch(r"[A-Za-z0-9_-]+={0,2}", supplied_cursor))):
+            raise StudioError("Invalid Higgsfield video history page.")
+        arguments = {"type": "video", "only_completed": True, "size": RECENT_VIDEO_PAGE_SIZE}
+        cursor = None
+        try:
+            with self._higgsfield_client() as (client, connection):
+                # Cursor authenticity is scoped to the same connection lifetime, including after reconnects.
+                page_key = hmac.digest(self.history_cursor_key, repr(connection).encode(), "sha256")
+                if supplied_cursor is not None:
+                    cursor = self._open_history_cursor(supplied_cursor, page_key)
+                    arguments["cursor"] = cursor
+                response = client.call("show_generations", arguments)
+        except StudioError as error:
+            if error.status == 409:
+                raise
+            raise StudioError("Recent Higgsfield videos could not be loaded. You can still enter a job ID.", 502) from None
+        body = tool_body(response) if isinstance(response, dict) and not response.get("isError") else {}
+        jobs = body.get("items")
+        if body.get("error") or not isinstance(jobs, list):
+            raise StudioError("Recent Higgsfield videos could not be loaded. You can still enter a job ID.", 502)
+        videos = {}
+        for job in jobs[:RECENT_VIDEO_PAGE_SIZE]:
+            media = completed_history_media(job)
+            if media is None:
+                continue
+            try:
+                job_id = production_job_id(job.get("id"))
+            except StudioError:
+                continue
+            if not job_id:
+                continue
+            model = job.get("model")
+            duration = media.get("durationSec")
+            videos.setdefault(job_id, {
+                "job_id": job_id,
+                "model": " ".join(model.split())[:100] if isinstance(model, str) else "",
+                "created_at": generation_timestamp(job.get("createdAt")),
+                "duration": duration if type(duration) in (int, float) and 0 < duration <= 3600 else None,
+            })
+        next_cursor = body.get("next_cursor")
+        if valid_history_cursor(next_cursor) and next_cursor != cursor:
+            data = json.dumps(next_cursor, ensure_ascii=False).encode()
+            next_cursor = base64.urlsafe_b64encode(hmac.digest(page_key, data, "sha256") + data).decode()
+        else:
+            next_cursor = None
+        return {"videos": list(videos.values()),
+                "next_cursor": next_cursor}
+
+    @staticmethod
+    def _open_history_cursor(value, page_key):
+        try:
+            signed = base64.b64decode(value, altchars=b"-_", validate=True)
+            signature, data = signed[:32], signed[32:]
+            if hmac.compare_digest(signature, hmac.digest(page_key, data, "sha256")):
+                return json.loads(data)
+        except (ValueError, UnicodeError):
+            pass
+        raise StudioError("The Higgsfield history page expired. Close the picker and browse again.", 409)
 
     def _production_status(self, payload):
         with self.lock:

@@ -116,6 +116,131 @@ function libraryClipPicker(api, pin, isActive, updateControls) {
   };
 }
 
+function recentHiggsfieldVideos(api, jobId, isActive, isSaving, onChoice) {
+  const results = node('div', undefined, 'production-recent-videos');
+  results.id = 'production-recent-videos';
+  results.hidden = true;
+  const status = node('p', '', 'production-clip-feedback muted');
+  status.setAttribute('role', 'status');
+  const list = node('ul', undefined, 'production-video-list');
+  list.setAttribute('aria-label', 'Recent completed Higgsfield videos');
+  const shown = new Set();
+  const dates = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'});
+  const seconds = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
+  let cursor = null;
+  let version = 0;
+  let loading = false;
+  let chosenId = '';
+
+  const close = () => {
+    version += 1;
+    cursor = null;
+    loading = false;
+    shown.clear();
+    list.replaceChildren();
+    results.hidden = true;
+    browse.textContent = 'Browse recent completed videos';
+    browse.setAttribute('aria-expanded', 'false');
+  };
+
+  const load = async () => {
+    if (loading || !isActive() || isSaving()) return;
+    const request = version;
+    const isMore = cursor !== null;
+    loading = true;
+    status.classList.remove('error');
+    status.textContent = isMore ? 'Loading more completed videos…' : 'Loading completed videos…';
+    list.setAttribute('aria-busy', 'true');
+    more.setAttribute('aria-disabled', 'true');
+    try {
+      const result = await api('/api/studio/higgsfield/recent-videos', isMore ? {cursor} : {});
+      if (request !== version || !isActive()) return;
+      const firstNew = list.children.length;
+      for (const video of result.videos) {
+        const id = video.job_id;
+        if (shown.has(id)) continue;
+        shown.add(id);
+        const shortId = id.length > 20 ? `${id.slice(0, 12)}…${id.slice(-4)}` : id;
+        const time = Date.parse(video.created_at);
+        const metadata = [
+          Number.isFinite(time) ? dates.format(time) : null,
+          Number.isFinite(video.duration) ? `${seconds.format(video.duration)} s` : null,
+          shortId,
+        ].filter(Boolean).join(' · ');
+        const choice = button(video.model || 'Video', () => {
+          if (!isActive() || isSaving()) return;
+          chosenId = jobId.value = id;
+          close();
+          onChoice();
+          jobId.focus();
+        }, 'production-video-choice');
+        choice.disabled = isSaving();
+        choice.append(node('small', metadata));
+        const row = node('li');
+        row.append(choice);
+        list.append(row);
+      }
+      cursor = result.next_cursor ?? null;
+      const focusWasOnMore = document.activeElement === more;
+      status.textContent = shown.size ? '' : cursor === null
+        ? 'No recent completed videos. Enter a job ID or choose Local MP4.'
+        : 'No completed videos on this page.';
+      more.textContent = 'Load more videos';
+      more.hidden = cursor === null;
+      if (focusWasOnMore) {
+        (list.children[firstNew]?.firstElementChild || (!more.hidden ? more : browse)).focus();
+      }
+    } catch (error) {
+      if (request !== version || !isActive()) return;
+      status.classList.add('error');
+      if (error.status === 409 && error.message.includes('history page expired')) {
+        shown.clear();
+        list.replaceChildren();
+        status.textContent = 'This video list expired. Close it and browse again.';
+        if (document.activeElement === more) browse.focus();
+        more.hidden = true;
+      } else {
+        status.textContent = 'Couldn’t load completed videos. Try again or enter a job ID.';
+        more.textContent = 'Try again';
+        more.hidden = false;
+      }
+    } finally {
+      if (request === version && isActive()) {
+        loading = false;
+        list.removeAttribute('aria-busy');
+        more.removeAttribute('aria-disabled');
+      }
+    }
+  };
+
+  const more = button('Load more videos', load, 'quiet');
+  const browse = button('Browse recent completed videos', () => {
+    if (!results.hidden) return close();
+    more.hidden = true;
+    results.hidden = false;
+    browse.textContent = 'Hide recent completed videos';
+    browse.setAttribute('aria-expanded', 'true');
+    load();
+  }, 'quiet production-video-browse');
+  browse.hidden = true;
+  browse.setAttribute('aria-expanded', 'false');
+  browse.setAttribute('aria-controls', results.id);
+  results.append(status, list, more);
+  return {
+    browse,
+    results,
+    reset() {
+      if (chosenId && jobId.value === chosenId) jobId.value = '';
+      chosenId = '';
+      close();
+    },
+    setDisabled(disabled) {
+      browse.disabled = more.disabled = disabled;
+      list.querySelectorAll('button').forEach(choice => { choice.disabled = disabled; });
+    },
+  };
+}
+
 function completedClipForm({api, pin, state, refreshProductionClip}, isActive) {
   const maxSize = 32 * 1024 * 1024;
   const pinHint = 'Pin a shot to your storyboard before linking a library clip.';
@@ -159,8 +284,15 @@ function completedClipForm({api, pin, state, refreshProductionClip}, isActive) {
   jobId.type = 'text';
   jobId.maxLength = 200;
   const jobField = field('Higgsfield job ID (optional)', jobId);
+  const recentVideos = recentHiggsfieldVideos(api, jobId, () => isActive() && fromHiggsfield(),
+    () => saving, () => {
+      report('');
+      updateControls();
+    });
+  const jobInputGroup = node('div', undefined, 'production-job-input');
+  jobInputGroup.append(jobField, recentVideos.browse);
   const fields = node('div', undefined, 'production-clip-fields');
-  fields.append(field('Clip title (optional)', title), jobField);
+  fields.append(field('Clip title (optional)', title), jobInputGroup, recentVideos.results);
 
   const destination = node('select');
   const destinationField = field('Use clip for', destination);
@@ -222,6 +354,7 @@ function completedClipForm({api, pin, state, refreshProductionClip}, isActive) {
     const higgsfield = fromHiggsfield();
     const useLibrary = fromLibrary();
     source.disabled = title.disabled = jobId.disabled = destination.disabled = unlink.disabled = saving;
+    recentVideos.setDisabled(saving);
     library.setBusy(saving);
     file.disabled = saving || higgsfield || useLibrary;
     clear.disabled = saving || !file.files.length;
@@ -273,6 +406,8 @@ function completedClipForm({api, pin, state, refreshProductionClip}, isActive) {
     title.placeholder = higgsfield ? 'Use the default clip title' : 'Use the file name';
     jobField.firstElementChild.textContent = higgsfield ? 'Higgsfield job ID' : 'Higgsfield job ID (optional)';
     jobId.required = higgsfield;
+    recentVideos.browse.hidden = !higgsfield;
+    recentVideos.reset();
     library.reset();
     loadLibraryOnShow = useLibrary;
     report('');
@@ -318,6 +453,7 @@ function completedClipForm({api, pin, state, refreshProductionClip}, isActive) {
         result = await api(`${path}/${higgsfield ? 'import-higgsfield-clip' : 'import-clip'}`, payload);
         const keep = destination.value;
         form.reset();
+        recentVideos.reset();
         if (higgsfield) source.value = 'higgsfield';
         destination.value = keep;
         chosenFile();
