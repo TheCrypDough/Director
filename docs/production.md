@@ -43,9 +43,9 @@ From January 1, 2027, Higgsfield requires MCP clients to identify themselves wit
 
 ### Connect an approved Higgsfield client directly
 
-An installation with approved client metadata can sign in under **Production → Higgsfield account**. Choose **Sign in to Higgsfield**, then **Continue on Higgsfield** to review the provider’s consent screen. Return to Director when the callback finishes. The connected account can discover models, check existing jobs, and bring completed MP4s into the canvas. Quoting and submitting a new generation retain their separate approval controls.
+Open **Production → Higgsfield account**, choose **Sign in to Higgsfield**, then choose **Continue on Higgsfield** to review the provider’s consent screen. Return to Director when the callback finishes. The connected account can discover models, check existing jobs, and bring completed MP4s into the canvas. Quoting and submitting a new generation retain their separate approval controls. Director’s standard installation uses its [GitHub Pages client metadata](https://thecrypdough.github.io/Director/oauth/client-metadata.json).
 
-To provision the connection, publish a Client ID Metadata Document on an authorized public HTTPS host. The host must serve it as `application/json`, and the `client_id` value must match the exact document URL. This example uses a reserved placeholder domain.
+To provision a separate Director deployment, publish a Client ID Metadata Document on an authorized public HTTPS host. The host must serve it as `application/json`, and the `client_id` value must match the exact document URL. This example uses a reserved placeholder domain.
 
 ```json
 {
@@ -58,9 +58,9 @@ To provision the connection, publish a Client ID Metadata Document on an authori
 }
 ```
 
-Set `DIRECTOR_HIGGSFIELD_CLIENT_ID` to the published URL in the environment that starts Director. The default callback uses port 17843. If the deployment uses a different port, set `DIRECTOR_HIGGSFIELD_REDIRECT_URI` to its exact `http://127.0.0.1:<port>/oauth/higgsfield/callback` URL and register the same URL in the metadata. The OAuth callback has a dedicated listener, independent of the port of the main workspace.
+Set `DIRECTOR_HIGGSFIELD_CLIENT_ID` to your deployment's published URL in the environment that starts Director. Set it to an empty value to disable direct OAuth. The default callback uses port 17843. If the deployment uses a different port, set `DIRECTOR_HIGGSFIELD_REDIRECT_URI` to its exact `http://127.0.0.1:<port>/oauth/higgsfield/callback` URL and register the same URL in the metadata. The OAuth callback has a dedicated listener, independent of the port of the main workspace.
 
-Higgsfield needs to admit the client ID and accept the registered redirect. Director’s loopback flow is exercised in isolated tests with simulated provider responses. Live acceptance of this redirect requires an authorized verification. The example hostname is reserved for documentation. [Higgsfield’s metadata requirements](https://higgsfield.ai/blog/higgsfield-mcp-moves-to-cimd) · [Native app loopback redirects](https://datatracker.ietf.org/doc/html/rfc8252#section-7.3)
+Higgsfield needs to admit a separate deployment’s client ID and accept its registered redirect. Director’s standard client and loopback callback were exercised against the live provider. [Higgsfield’s metadata requirements](https://higgsfield.ai/blog/higgsfield-mcp-moves-to-cimd) · [Native app loopback redirects](https://datatracker.ietf.org/doc/html/rfc8252#section-7.3)
 
 Director exchanges the code with PKCE and holds its tokens in memory for the current workspace session. Direct sign-in takes precedence when configured. **Disconnect Director** clears the local connection and its outstanding quotes. To withdraw account consent, use the authorized-app controls on Higgsfield.
 
@@ -122,6 +122,6 @@ On 2026-12-01, the official MCP protected-resource endpoint advertised header be
 
 - [Higgsfield official integration guide](https://higgsfield.ai/enterprise-help-center/platform/integrations): account OAuth, official MCP endpoint, host integration and workspace credit usage.
 - [Higgsfield official CLI](https://github.com/higgsfield-ai/cli): cross-platform install, native login, live model catalog, generation, cost and job status commands.
-- [Official OAuth migration guidance](https://higgsfield.ai/blog/higgsfield-mcp-moves-to-cimd): DCR is deprecated and scheduled to stop January 1, 2027; CIMD requires a developer-controlled public HTTPS metadata document. Director avoids an expiring custom DCR implementation and delegates interactive authorization to the host.
-- [Live protected-resource metadata](https://mcp.higgsfield.ai/.well-known/oauth-protected-resource) and [authorization-server metadata](https://mcp.higgsfield.ai/.well-known/oauth-authorization-server): observed non-spending discovery. Discovery metadata can change; the host's current supported OAuth flow is authoritative.
+- [Official OAuth migration guidance](https://higgsfield.ai/blog/higgsfield-mcp-moves-to-cimd): CIMD uses a public HTTPS metadata document. Both Director and supported MCP hosts can open Higgsfield’s consent flow.
+- [Live protected-resource metadata](https://mcp.higgsfield.ai/.well-known/oauth-protected-resource) and [authorization-server metadata](https://mcp.higgsfield.ai/.well-known/oauth-authorization-server) document the provider’s current OAuth endpoints.
 - [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference): native subscription authentication status, empty tool-set execution and strict MCP configuration.

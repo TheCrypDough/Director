@@ -50,7 +50,9 @@ class StudioTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory(prefix="director-studio-test-")
         self.root = Path(self.directory.name)
         self.catalog = CatalogFixture()
-        self.studio = Studio(self.root, self.catalog)
+        # These transport fixtures replace the legacy MCP client on the studio.
+        with patch.dict(os.environ, {"DIRECTOR_HIGGSFIELD_CLIENT_ID": ""}):
+            self.studio = Studio(self.root, self.catalog)
         self.board = self.studio.handle("GET", "/api/studio/boards")["boards"][0]
 
     def tearDown(self):

@@ -71,6 +71,17 @@ class DirectHiggsfieldTests(unittest.TestCase):
         return self.call("generate_video", quote["generation_arguments"],
                          quote_id=quote["quote_id"], confirm_spend=True)
 
+    def test_model_explorer_uses_connected_account_without_a_quote(self):
+        arguments = {"action": "list", "type": "video", "limit": 20}
+        self.oauth.connect(1, FIRST_TOKEN)
+        with patch("director.studio.RemoteMCP") as create:
+            client = create.return_value
+            client.call.return_value = {"structuredContent": {"models": [{"id": "fixture-model"}]}}
+            self.assertEqual(self.call("models_explore", arguments), {"result": client.call.return_value})
+            create.assert_called_once_with(access_token=FIRST_TOKEN)
+            client.call.assert_called_once_with("models_explore", arguments)
+            self.assertFalse(self.studio.quotes)
+
     def test_configured_native_mode_does_not_fall_back_to_bearer(self):
         with (
             patch.dict("os.environ", {"HIGGSFIELD_MCP_ACCESS_TOKEN": "fixture-bearer"}),

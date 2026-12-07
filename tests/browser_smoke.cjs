@@ -2305,7 +2305,31 @@ function writeDeck(file, images, stem) {
       await page.getByLabel('Higgsfield job ID', {exact: true}).waitFor();
       assert.equal(await completedMP4.isVisible(), false);
       await directPanel.click();
-      await page.getByRole('button', {name: 'Discover live video models', exact: true}).waitFor();
+      const discoverModels = page.getByRole('button', {name: 'Discover live video models', exact: true});
+      const discoveryRoute = '**/api/studio/higgsfield/discover';
+      const toolRoute = '**/api/studio/higgsfield/call';
+      let catalogTools = ['models_explore', 'models_list'];
+      const modelRequests = [];
+      await page.route(discoveryRoute, route => route.fulfill({json: {tools: catalogTools.map(name => ({name}))}}));
+      await page.route(toolRoute, route => {
+        const payload = route.request().postDataJSON();
+        modelRequests.push(payload);
+        return route.fulfill({json: {result: {name: payload.name, models: [`fixture-${payload.name}`]}}});
+      });
+      try {
+        await discoverModels.click();
+        await page.getByText(/fixture-models_explore/).waitFor();
+        catalogTools = ['models_list'];
+        await discoverModels.click();
+        await page.getByText(/fixture-models_list/).waitFor();
+        assert.deepEqual(modelRequests, [
+          {name: 'models_explore', arguments: {action: 'list', type: 'video', limit: 20}},
+          {name: 'models_list', arguments: {type: 'video', limit: 20}},
+        ]);
+      } finally {
+        await page.unroute(discoveryRoute);
+        await page.unroute(toolRoute);
+      }
       await page.getByRole('button', {name: 'Quote these video parameters', exact: true}).waitFor();
 
       await page.getByRole('button', {name: 'Disconnect Director', exact: true}).click();

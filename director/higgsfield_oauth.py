@@ -27,6 +27,7 @@ AUTHORIZATION_URL = ISSUER + "/oauth/authorize"
 TOKEN_URL = ISSUER + "/oauth/token"
 RESOURCE = "https://mcp.higgsfield.ai/mcp"
 SCOPES = "openid email offline_access"
+DEFAULT_CLIENT_ID = "https://thecrypdough.github.io/Director/oauth/client-metadata.json"
 DEFAULT_REDIRECT_URI = "http://127.0.0.1:17843/oauth/higgsfield/callback"
 PENDING_SECONDS = 300
 REQUEST_TIMEOUT = 10
@@ -203,7 +204,9 @@ class HiggsfieldOAuth:
         self.lock = threading.RLock()
         self._clock = clock if clock is not None else time.monotonic
         self._opener = opener if opener is not None else _token_opener()
-        self._client_id = os.environ.get("DIRECTOR_HIGGSFIELD_CLIENT_ID", "")
+        legacy_token_configured = bool(os.environ.get("HIGGSFIELD_MCP_ACCESS_TOKEN"))
+        self._client_id = os.environ.get("DIRECTOR_HIGGSFIELD_CLIENT_ID",
+                                         "" if legacy_token_configured else DEFAULT_CLIENT_ID)
         self._redirect_uri = os.environ.get("DIRECTOR_HIGGSFIELD_REDIRECT_URI", DEFAULT_REDIRECT_URI)
         self._redirect = None
         self._config_error = None
