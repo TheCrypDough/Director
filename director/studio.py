@@ -918,7 +918,12 @@ class Studio:
                     raise StudioError("Production job not found", 404)
                 if payload.get("board_id") and job.get("board_id") != payload["board_id"]:
                     raise StudioError("Production job does not belong to this board", 404)
-                return {"job": copy.deepcopy(job)}
+                result = {"job": job}
+                if payload.get("include_plan_status") == "1" and payload.get("board_id") and job.get("kind") == "subscription-host":
+                    plans = [item for item in self.state["jobs"]
+                             if item.get("board_id") == job["board_id"] and item.get("kind") == "subscription-host"]
+                    result["plan_status"] = self._subscription_plan_status(plans)
+                return copy.deepcopy(result)
             if len(parts) >= 2 and parts[0] == "boards":
                 board = self._find(parts[1])
                 if not board:
@@ -1068,6 +1073,16 @@ class Studio:
             pass
         raise StudioError("The Higgsfield history page expired. Close the picker and browse again.", 409)
 
+    @staticmethod
+    def _subscription_plan_status(plans):
+        # The persisted order breaks ties and restores older entries without a completion timestamp.
+        completed = (plan for plan in reversed(plans) if plan.get("status") == "completed")
+        return {
+            "latest_completed_plan": max(completed, key=lambda plan: plan.get("finished_at") or "", default=None),
+            "active_plan": next((plan for plan in reversed(plans) if plan.get("status") in {"queued", "running"}), None),
+            "latest_plan_attempt": plans[-1] if plans else None,
+        }
+
     def _production_status(self, payload):
         with self.lock:
             if self.retired:
@@ -1078,10 +1093,8 @@ class Studio:
                 jobs = [job for job in jobs if job.get("board_id") == payload["board_id"]]
             if payload.get("job_kind") == "subscription-host":
                 jobs = [job for job in jobs if job.get("kind") == "subscription-host"]
-                if payload.get("board_id") and not any(job.get("status") == "completed" for job in jobs[-20:]):
-                    completed = next((job for job in reversed(jobs[:-20]) if job.get("status") == "completed"), None)
-                    if completed is not None:
-                        plan_status["latest_completed_plan"] = copy.deepcopy(completed)
+                if payload.get("board_id"):
+                    plan_status = copy.deepcopy(self._subscription_plan_status(jobs))
             jobs = copy.deepcopy(jobs[-20:])
         oauth = self.oauth.status()
         return {

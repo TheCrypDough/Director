@@ -756,34 +756,61 @@ export function mountProduction(container, board, ctx) {
   const consent = node('input'); consent.type = 'checkbox';
   const planStatus = node('p', '', 'muted');
   planStatus.setAttribute('role', 'status');
+  const planFailure = node('p', '', 'error');
+  planFailure.setAttribute('aria-live', 'polite');
+  planFailure.hidden = true;
   const savedPlan = node('div');
+  const boardQuery = `board_id=${encodeURIComponent(board.id)}`;
+  const planStatusPath = `/api/studio/production/status?${boardQuery}&job_kind=subscription-host`;
+  const ownsPlan = job => job?.kind === 'subscription-host' && job.board_id === board.id;
+  const pendingPlan = job => job?.status === 'queued' || job?.status === 'running';
+  const planError = job => job.error || 'The subscription host did not return a plan.';
   let planHostAvailable = false;
   let currentPlanId;
+  let displayedPlanId;
+  let planRequest = 0;
+  const currentRequest = request => isActive() && request === planRequest;
   const checkPlan = async () => {
     if (!isActive() || !currentPlanId) return;
+    const request = ++planRequest;
     retryPlan.disabled = true;
     try {
-      const {job} = await api(`/api/studio/jobs/${encodeURIComponent(currentPlanId)}?board_id=${encodeURIComponent(board.id)}`);
-      showPlan(job);
+      const {plan_status: status} = await api(`/api/studio/jobs/${encodeURIComponent(currentPlanId)}?${boardQuery}&include_plan_status=1`);
+      if (!currentRequest(request)) return;
+      const updated = status ?? await api(planStatusPath);
+      if (currentRequest(request)) applyPlanStatus(updated);
     } catch {
-      if (!isActive()) return;
+      if (!currentRequest(request)) return;
       planStatus.textContent = 'Could not check this plan. Check its status again before starting another.';
       retryPlan.hidden = false;
-    } finally { retryPlan.disabled = false; }
+    } finally {
+      if (currentRequest(request)) retryPlan.disabled = false;
+    }
   };
   const retryPlan = button('Check plan status again', checkPlan);
   retryPlan.hidden = true;
-  const showPlan = job => {
-    if (!isActive() || job.kind !== 'subscription-host' || job.board_id !== board.id) return;
+  const followPlan = job => {
     clearTimeout(planTimer);
-    currentPlanId = job.id;
+    currentPlanId = job?.id;
     retryPlan.hidden = true;
-    const pending = job.status === 'queued' || job.status === 'running';
-    plan.disabled = pending || !planHostAvailable;
-    if (pending) {
+    plan.disabled = Boolean(job) || !planHostAvailable;
+    if (job) {
       planStatus.textContent = 'Your subscription host is preparing a text plan…';
       planTimer = setTimeout(checkPlan, 1500);
-    } else if (job.status === 'completed' && typeof job.result?.text === 'string' && job.result.text.trim()) {
+    }
+  };
+  const applyPlanStatus = status => {
+    const plans = (status.jobs ?? []).filter(ownsPlan);
+    const completed = status.latest_completed_plan === undefined
+      ? plans.findLast(job => job.status === 'completed') : status.latest_completed_plan;
+    const active = status.active_plan === undefined ? plans.findLast(pendingPlan) : status.active_plan;
+    const attempt = status.latest_plan_attempt === undefined ? plans.at(-1) : status.latest_plan_attempt;
+    const hasPlan = ownsPlan(completed) && completed.status === 'completed' &&
+      typeof completed.result?.text === 'string' && completed.result.text.trim();
+    const failure = ownsPlan(attempt) && !pendingPlan(attempt) && attempt.status !== 'completed' ? planError(attempt) : '';
+    if (hasPlan && completed.id !== displayedPlanId) {
+      displayedPlanId = completed.id;
+      const job = completed;
       const text = job.result.text;
       const apply = button('Use plan in production', guard(() => {
         if (isActive()) return useReplyInProduction(ctx, board.id, text);
@@ -795,10 +822,12 @@ export function mountProduction(container, board, ctx) {
         download.download = '';
         savedPlan.append(download);
       }
-      planStatus.textContent = 'Subscription plan ready.';
-    } else {
-      planStatus.textContent = job.error || 'The subscription host did not return a plan.';
     }
+    const next = ownsPlan(active) && pendingPlan(active) ? active : null;
+    followPlan(next);
+    planFailure.textContent = next ? failure : '';
+    planFailure.hidden = !planFailure.textContent;
+    if (!next) planStatus.textContent = failure || (hasPlan ? 'Subscription plan ready.' : '');
   };
   const plan = button('Plan with my subscription', async () => {
     if (!isActive()) return;
@@ -806,19 +835,26 @@ export function mountProduction(container, board, ctx) {
       planStatus.textContent = 'Confirm sending this board to your subscription host first.';
       return;
     }
-    const request = {host: host.value, instruction: instruction.value, confirm: true};
+    const options = {host: host.value, instruction: instruction.value, confirm: true};
+    const request = ++planRequest;
     plan.disabled = true;
     try {
-      const {job} = await api(`/api/studio/boards/${board.id}/host-run`, request);
-      showPlan(job);
+      const {job} = await api(`/api/studio/boards/${board.id}/host-run`, options);
+      if (!currentRequest(request)) return;
+      planFailure.hidden = true;
+      if (ownsPlan(job) && pendingPlan(job)) followPlan(job);
+      else {
+        const status = await api(planStatusPath);
+        if (currentRequest(request)) applyPlanStatus(status);
+      }
     } catch (error) {
-      if (!isActive()) return;
+      if (!currentRequest(request)) return;
       planStatus.textContent = error.message;
       plan.disabled = !planHostAvailable;
     }
   });
   plan.disabled = true;
-  subscription.append(field('Signed-in host', host), field('Direction', instruction), field('Send this board and notes to my selected host', consent), plan, planStatus, retryPlan, savedPlan);
+  subscription.append(field('Signed-in host', host), field('Direction', instruction), field('Send this board and notes to my selected host', consent), plan, planStatus, planFailure, retryPlan, savedPlan);
 
   const remote = node('section', undefined, 'production-section');
   remote.append(node('h3', 'Higgsfield film production'), node('p', 'Connect the official Higgsfield MCP in your AI host. Sign in there with OAuth, discover live video models, approve the exact credit cost, then generate and track real jobs.', 'muted'));
@@ -915,7 +951,7 @@ export function mountProduction(container, board, ctx) {
   });
   remote.append(copy, account.element, clipForm.details, setup, advanced);
   container.append(local, subscription, remote, output);
-  api(`/api/studio/production/status?board_id=${encodeURIComponent(board.id)}&job_kind=subscription-host`).then(result => {
+  api(planStatusPath).then(result => {
     if (!isActive()) return;
     if (result.higgsfield?.oauth?.configured) {
       directInstructions.textContent = 'Use your connected Higgsfield account for model discovery, existing jobs, and quoted generation.';
@@ -930,12 +966,8 @@ export function mountProduction(container, board, ctx) {
     plan.disabled = !planHostAvailable;
     if (installed) host.value = installed.value;
     else subscription.append(node('p', 'Install an official Codex or Claude Code CLI and sign in using its native login. You can still copy a film brief for your chat app.', 'muted'));
-    const plans = (result.jobs ?? []).filter(job => job.kind === 'subscription-host' && job.board_id === board.id);
-    const completed = plans.findLast(job => job.status === 'completed') ?? result.latest_completed_plan;
-    const latest = plans.at(-1);
-    if (completed) showPlan(completed);
-    if (latest && latest !== completed) showPlan(latest);
-  }).catch(error => message(error.message, true));
+    applyPlanStatus(result);
+  }).catch(error => { if (isActive()) message(error.message, true); });
   return {
     updateBoard() { if (isActive()) clipForm.updateBoard(); },
     refreshClips() { if (isActive()) clipForm.updateControls(); },

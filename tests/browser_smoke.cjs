@@ -1574,19 +1574,40 @@ function writeDeck(file, images, stem) {
   const planBoardPath = `/api/studio/boards/${soundBoard.id}`;
   const planStatusRoute = '**/api/studio/production/status?*';
   const planStartRoute = `**${planBoardPath}/host-run`;
-  const planJobRoute = '**/api/studio/jobs/fixture-production-plan?*';
+  const planJobRoute = '**/api/studio/jobs/fixture-production-plan*?*';
   const planText = 'Hold the moving chart on the cue for one second.';
   const reviewedPlanText = 'Use the first second of the saved chart on the cue.';
   const planJob = {id: 'fixture-production-plan', kind: 'subscription-host', board_id: soundBoard.id, status: 'queued'};
   const planRequests = [];
   const planChecks = [];
   let planOutsideRecentJobs = false;
+  const earlierPlan = {...planJob, id: `${planJob.id}-earlier`, status: 'running'};
+  const laterPlan = {...planJob, id: `${planJob.id}-later`, status: 'running'};
+  const earlierPlanText = 'The earlier request finished last. Hold on the white chart.';
+  const laterPlanText = 'The later request finished first. Cut on the chart cue.';
+  const planError = 'The subscription request failed.';
+  const failures = Array.from({length: 20}, (_, i) => ({
+    id: 'fixture-failed-plan-' + i, kind: 'subscription-host', board_id: soundBoard.id,
+    status: 'failed', error: planError,
+  }));
+  let concurrentPlans;
+  let deferPlanPoll;
   await page.route(planStartRoute, route => {
     planRequests.push(route.request().postDataJSON());
     return route.fulfill({json: {job: planJob}});
   });
-  await page.route(planJobRoute, route => {
-    planChecks.push(new URL(route.request().url()).searchParams.get('board_id'));
+  await page.route(planJobRoute, async route => {
+    const url = new URL(route.request().url());
+    const boardId = url.searchParams.get('board_id');
+    const id = url.pathname.split('/').at(-1);
+    if (id !== planJob.id) {
+      assert.equal(boardId, soundBoard.id);
+      assert.equal(url.searchParams.get('include_plan_status'), '1');
+      const reply = {job: id === earlierPlan.id ? earlierPlan : laterPlan, plan_status: concurrentPlans};
+      if (deferPlanPoll) await deferPlanPoll();
+      return route.fulfill({json: reply});
+    }
+    planChecks.push(boardId);
     if (planChecks.length === 1) return route.fulfill({status: 503, json: {error: 'Temporary read failure'}});
     return route.fulfill({json: {job: planJob}});
   });
@@ -1597,12 +1618,14 @@ function writeDeck(file, images, stem) {
     if (params.get('board_id') === soundBoard.id && params.get('job_kind') === 'subscription-host') {
       result.hosts = {codex: true};
       if (planOutsideRecentJobs) {
-        result.latest_completed_plan = planJob;
-        result.jobs = Array.from({length: 20}, (_, i) => ({
-          id: 'fixture-failed-plan-' + i, kind: 'subscription-host', board_id: soundBoard.id,
-          status: 'failed', error: 'The subscription request failed.',
-        }));
-      } else if (planRequests.length) result.jobs.push(planJob);
+        result.jobs = failures;
+        Object.assign(result, concurrentPlans ?? {latest_completed_plan: planJob, latest_plan_attempt: failures.at(-1)});
+      } else if (planRequests.length) {
+        result.jobs.push(planJob);
+        result.latest_completed_plan = planJob.status === 'completed' ? planJob : null;
+        result.active_plan = planJob.status === 'completed' ? null : planJob;
+        result.latest_plan_attempt = planJob;
+      }
     }
     return route.fulfill({response, json: result});
   });
@@ -1657,10 +1680,58 @@ function writeDeck(file, images, stem) {
     assert.equal(planRequests.length, 1);
     planOutsideRecentJobs = true;
     await page.reload();
-    await page.getByText('The subscription request failed.', {exact: true}).waitFor();
+    await page.getByText(planError, {exact: true}).waitFor();
     await usePlan.waitFor();
     assert.equal(await page.getByRole('link', {name: 'Download plan', exact: true}).getAttribute('href'), planJob.result.url);
     assert.equal(planRequests.length, 1, 'Restoring a completed plan must never call the host');
+
+    const pending = page.getByText('Your subscription host is preparing a text plan…', {exact: true});
+    concurrentPlans = {latest_completed_plan: planJob, active_plan: earlierPlan, latest_plan_attempt: failures.at(-1)};
+    await page.reload();
+    await pending.waitFor();
+    await page.getByText(planError, {exact: true}).waitFor();
+    assert(await planButton.isDisabled());
+    assert(await usePlan.isVisible());
+
+    const newerPoll = page.waitForRequest(request => new URL(request.url()).pathname.endsWith(`/jobs/${laterPlan.id}`));
+    concurrentPlans = {...concurrentPlans, active_plan: laterPlan, latest_plan_attempt: laterPlan};
+    await newerPoll;
+    const lastResult = {...earlierPlan, status: 'completed', result: {text: earlierPlanText}};
+    const firstResult = {...laterPlan, status: 'completed', result: {text: laterPlanText}};
+    concurrentPlans = {latest_completed_plan: firstResult, active_plan: earlierPlan, latest_plan_attempt: firstResult};
+    await page.getByText(laterPlanText, {exact: true}).waitFor();
+    await pending.waitFor();
+    assert(await planButton.isDisabled());
+    concurrentPlans = {latest_completed_plan: lastResult, active_plan: null, latest_plan_attempt: firstResult};
+    await page.getByText(earlierPlanText, {exact: true}).waitFor();
+    assert(await planButton.isEnabled());
+
+    let releasePoll;
+    const pollHeld = new Promise(resolve => {
+      deferPlanPoll = () => new Promise(release => { releasePoll = release; resolve(); });
+    });
+    concurrentPlans = {latest_completed_plan: lastResult, active_plan: earlierPlan, latest_plan_attempt: firstResult};
+    try {
+      await page.reload();
+      await pending.waitFor();
+      await pollHeld;
+      if (!(await otherProject.isVisible())) await page.getByRole('button', {name: 'Projects', exact: true}).click();
+      await otherProject.click();
+      await page.locator(`[data-project="${otherPlanBoard.id}"].chosen`).waitFor();
+      const staleResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(`/jobs/${earlierPlan.id}`));
+      releasePoll();
+      await staleResponse;
+      assert.equal(await usePlan.count(), 0);
+      assert.equal(await pending.count(), 0);
+    } finally {
+      releasePoll?.();
+      deferPlanPoll = null;
+    }
+    concurrentPlans = {latest_completed_plan: lastResult, active_plan: null, latest_plan_attempt: firstResult};
+    if (!(await soundProject.isVisible())) await page.getByRole('button', {name: 'Projects', exact: true}).click();
+    await soundProject.click();
+    await page.getByText(earlierPlanText, {exact: true}).waitFor();
+    assert.equal(planRequests.length, 1, 'Polling concurrent plans must never start a host run');
   } finally {
     await page.unroute(planStartRoute);
     await page.unroute(planJobRoute);
@@ -1679,6 +1750,7 @@ function writeDeck(file, images, stem) {
   assert(await usePlan.isVisible());
   check('Production restores its completed subscription plan after navigation and carries the reviewed text into the handoff and local film manifest');
   check('Production keeps the last successful plan visible when the recent attempts all failed');
+  check('Production follows concurrent plan transitions, restores the last completion and ignores another project’s stale poll');
   check('an imported clip with sound renders from Production and records its source audio in the manifest');
 
   const soundtrackPath = path.join(fixture, 'synthetic-soundtrack.wav');
