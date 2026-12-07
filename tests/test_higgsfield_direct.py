@@ -6,7 +6,7 @@ import tempfile
 import threading
 import unittest
 import urllib.error
-from unittest.mock import ANY, Mock, patch
+from unittest.mock import ANY, Mock, call, patch
 
 from director.higgsfield_oauth import OAuthError
 from director.studio import MCP_URL, RemoteMCP, Studio, StudioError
@@ -310,6 +310,93 @@ class DirectHiggsfieldTests(unittest.TestCase):
         client.call.assert_called_once_with("jobs_wait", {
             "jobs": [{"index": 0, "job_id": "job-synthetic"}], "timeout_seconds": 0})
         download.assert_called_once_with("https://media.example/video.mp4")
+
+    def test_recent_videos_only_projects_playable_video_metadata(self):
+        self.oauth.connect(1, FIRST_TOKEN)
+        endpoint = BASE + "/recent-videos"
+        matching = {
+            "id": "completed-1", "type": "video", "status": "completed", "model": "fixture-video",
+            "createdAt": 1764585600000, "params": {"prompt": "private prompt"},
+            "results": {"rawUrl": "https://media.example/secret.mp4?key=signed", "durationSec": 5.5},
+        }
+        with patch("director.studio.RemoteMCP") as create:
+            client = create.return_value
+            client.call.side_effect = [
+                {"structuredContent": {"items": [
+                    matching, matching, {**matching, "id": "image", "type": "image"},
+                    {**matching, "id": "queued", "status": "queued"},
+                    {**matching, "id": "other", "results": {**matching["results"], "previewSource": "input"}},
+                    {**matching, "id": "exr", "results": {**matching["results"], "exrUrl": "zip"}},
+                    {**matching, "id": "https://media.example"},
+                ], "next_cursor": 12}},
+                {"content": [{"type": "text", "text": json.dumps({"items": [], "next_cursor": 12})}]},
+            ]
+            first = self.studio.handle("POST", endpoint, {})
+            second = self.studio.handle("POST", endpoint, {"cursor": first["next_cursor"]})
+            self.assertIsInstance(first["next_cursor"], str)
+            self.assertEqual(first, {"videos": [{
+                "job_id": "completed-1", "model": "fixture-video",
+                "created_at": "2025-12-01T10:40:00+00:00", "duration": 5.5,
+            }], "next_cursor": first["next_cursor"]})
+            self.assertEqual(second, {"videos": [], "next_cursor": None})
+            self.assertEqual(client.call.call_args_list, [
+                call("show_generations", {"type": "video", "only_completed": True, "size": 12}),
+                call("show_generations", {"type": "video", "only_completed": True, "size": 12, "cursor": 12}),
+            ])
+
+    def test_recent_videos_requires_own_route_and_rejects_filter_changes(self):
+        self.oauth.connect(1, FIRST_TOKEN)
+        with patch("director.studio.RemoteMCP") as create:
+            for payload in ({"type": "image"}, {"cursor": True}, {"cursor": "\r\n"}, {"cursor": "x" * 2305}):
+                with self.subTest(payload=payload):
+                    with self.assertRaisesRegex(StudioError, "Invalid Higgsfield video history page"):
+                        self.studio.handle("POST", BASE + "/recent-videos", payload)
+            with self.assertRaisesRegex(StudioError, "not enabled"):
+                self.call("show_generations")
+            create.assert_not_called()
+
+    def test_recent_video_cursor_rejects_tampering_and_a_reconnected_account(self):
+        self.oauth.connect(1, FIRST_TOKEN)
+        endpoint = BASE + "/recent-videos"
+        with patch("director.studio.RemoteMCP") as create:
+            client = create.return_value
+            client.call.return_value = {"structuredContent": {"items": [], "next_cursor": "fixture-next"}}
+            cursor = self.studio.handle("POST", endpoint, {})["next_cursor"]
+            for invalid in ("wrong", "A" + cursor[1:] if cursor[0] != "A" else "B" + cursor[1:]):
+                with self.assertRaisesRegex(StudioError, "history page expired"):
+                    self.studio.handle("POST", endpoint, {"cursor": invalid})
+            self.oauth.disconnect()
+            self.oauth.connect(2, SECOND_TOKEN)
+            with self.assertRaisesRegex(StudioError, "history page expired") as rejection:
+                self.studio.handle("POST", endpoint, {"cursor": cursor})
+            self.assertEqual(rejection.exception.status, 409)
+            client.call.assert_called_once()
+
+    def test_completed_history_video_uses_exact_job_status_if_wait_lookup_fails(self):
+        self.oauth.connect(1, FIRST_TOKEN)
+        client = Mock()
+        unavailable = {"structuredContent": {"jobs": [
+            {"index": 0, "job_id": "historical-clip", "status": "lookup_failed"},
+        ]}}
+        generation = {"id": "historical-clip", "type": "video", "status": "completed",
+                      "results": {"rawUrl": "https://media.example/historical.mp4"}}
+        available = {"structuredContent": {"generation": generation}}
+        with (
+            patch("director.studio.RemoteMCP", return_value=client),
+            patch("director.studio.fetch_completed_mp4", return_value=b"old completed bytes") as download,
+        ):
+            client.call.side_effect = [unavailable, available]
+            self.assertEqual(self.studio._completed_higgsfield_video("historical-clip"), b"old completed bytes")
+            client.call.assert_called_with("job_status", {"jobId": "historical-clip"})
+            download.assert_called_once_with("https://media.example/historical.mp4")
+            download.reset_mock()
+            for invalid in ({**generation, "id": "other"}, {**generation, "status": "queued"},
+                            {**generation, "results": {"rawUrl": "https://media.example/wrong", "previewSource": "input"}}):
+                with self.subTest(generation=invalid):
+                    client.call.side_effect = [unavailable, {"structuredContent": {"generation": invalid}}]
+                    with self.assertRaises(StudioError):
+                        self.studio._completed_higgsfield_video("historical-clip")
+                    download.assert_not_called()
 
     def test_native_transport_rejects_credential_echo_and_resets_expired_session(self):
         class Response(io.BytesIO):
