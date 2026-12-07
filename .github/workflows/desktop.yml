@@ -61,7 +61,7 @@ jobs:
         if: runner.os == 'Linux' && matrix.python == '3.11'
         shell: bash
         run: |
-          node --test tests/knowledge_links.test.mjs
+          node --test tests/higgsfield_video_form.test.mjs tests/knowledge_links.test.mjs
           npm install --prefix "$RUNNER_TEMP/director-tests" --no-audit --no-fund --ignore-scripts playwright-core@1.65.1
           export PLAYWRIGHT_MODULE="$RUNNER_TEMP/director-tests/node_modules/playwright-core"
           export BROWSER_EXECUTABLE="$(command -v google-chrome)"
