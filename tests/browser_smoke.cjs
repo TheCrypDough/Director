@@ -2486,7 +2486,7 @@ function writeDeck(file, images, stem) {
     await page.getByRole('heading', {name: 'Higgsfield account', exact: true}).waitFor();
     const signIn = page.getByRole('button', {name: 'Sign in to Higgsfield', exact: true});
     const continueSignIn = page.getByRole('link', {name: 'Continue on Higgsfield', exact: true});
-    const directPanel = page.getByText('Direct server-side MCP connection', {exact: true});
+    const directPanel = page.getByText('Generate video in Higgsfield', {exact: true});
     const remoteClipOption = clipSource.locator('option').filter({hasText: /^Completed Higgsfield job$/});
     await page.getByText('Add completed MP4', {exact: true}).click();
     assert.equal(await remoteClipOption.count(), 0);
@@ -2529,22 +2529,127 @@ function writeDeck(file, images, stem) {
       const toolRoute = '**/api/studio/higgsfield/call';
       let catalogTools = ['models_explore', 'models_list'];
       const modelRequests = [];
-      await page.route(discoveryRoute, route => route.fulfill({json: {tools: catalogTools.map(name => ({name}))}}));
+      const quoteRequests = [];
+      const generationRequests = [];
+      let holdCatalogRefresh;
+      const heldRefresh = new Promise(resolve => { holdCatalogRefresh = resolve; });
+      let pauseCatalogRefresh = false;
+      const seedance = name => ({
+        id: 'seedance_2_5', name, output_type: 'video', tags: ['text-to-video'],
+        parameters: [
+          {name: 'mode', type: 'string', required: 'optional', options: ['t2v', 'omni_reference'], default: 't2v'},
+          {name: 'duration', type: 'number', required: 'optional', min: 4, max: 30, default: 5, description: 'Whole number.'},
+          {name: 'resolution', type: 'string', required: 'optional', options: ['720p', '1080p'], default: '720p'},
+        ],
+        aspect_ratios: ['16:9', '9:16'],
+      });
+      const genjutsu = {id: 'media-only', name: 'Media-only motion model', output_type: 'video',
+        tags: ['motion-control'], parameters: [], medias: [{type: 'image', roles: ['image_references']}]};
+      let holdQuote;
+      const delayedQuote = new Promise(resolve => { holdQuote = resolve; });
+      const quoteReply = {quote_id: 'fixture-guided-quote', credits: 12,
+        generation_arguments: {params: {ref: 'fixture-provider-ref'}},
+        result: {structuredContent: ['not-a-structured-object'], content: [
+          {type: 'text', text: '[]'},
+          {type: 'text', text: JSON.stringify({adjustments: [{parameter: 'duration', requested: 6, used: 5}]})},
+        ]}};
+      const toolDiscovery = () => ({tools: catalogTools.map(name => ({name}))});
+      await page.route(discoveryRoute, route => pauseCatalogRefresh
+        ? holdCatalogRefresh(route) : route.fulfill({json: toolDiscovery()}));
       await page.route(toolRoute, route => {
         const payload = route.request().postDataJSON();
+        if (payload.name === 'estimate_video_cost') {
+          quoteRequests.push(payload);
+          if (quoteRequests.length === 1) return holdQuote(route);
+          return route.fulfill({json: quoteReply});
+        }
+        if (payload.name === 'generate_video') {
+          generationRequests.push(payload);
+          return route.fulfill({json: {result: {structuredContent: {jobs: [{job_id: 'fixture-never-submitted'}]}}}});
+        }
+        if (payload.name === 'jobs_wait') {
+          return route.fulfill({json: {result: {structuredContent: {state: 'fixture-completed-job'}}}});
+        }
         modelRequests.push(payload);
-        return route.fulfill({json: {result: {name: payload.name, models: [`fixture-${payload.name}`]}}});
+        const next = payload.arguments.after === 'fixture-next-page';
+        const data = next
+          ? {items: [{...seedance('Fixture page two model'), id: 'second-model'}], has_more: false}
+          : {items: [seedance(`Fixture ${payload.name}`), genjutsu], has_more: true, next_page_token: 'fixture-next-page'};
+        const result = payload.name === 'models_explore'
+          ? {structuredContent: data} : {content: [{type: 'text', text: JSON.stringify(data)}]};
+        return route.fulfill({json: {result}});
       });
       try {
+        const model = page.getByRole('combobox', {name: 'Video model', exact: true});
+        const quoteVideo = page.getByRole('button', {name: 'Quote these video parameters', exact: true});
+        const sendVideo = page.getByRole('button', {name: 'Submit approved video job', exact: true});
+        const approveVideo = page.getByLabel('I approve the exact quoted parameters and credit cost', {exact: true});
+        const prompt = page.getByRole('textbox', {name: 'Video prompt', exact: true});
+        assert(await quoteVideo.isDisabled());
         await discoverModels.click();
-        await page.getByText(/fixture-models_explore/).waitFor();
+        await model.getByRole('option', {name: 'Fixture models_explore', exact: true}).waitFor({state: 'attached'});
+        assert.equal(await model.getByRole('option', {name: 'Media-only motion model', exact: true}).count(), 0);
         catalogTools = ['models_list'];
         await discoverModels.click();
-        await page.getByText(/fixture-models_list/).waitFor();
+        await model.getByRole('option', {name: 'Fixture models_list', exact: true}).waitFor({state: 'attached'});
+        const moreVideo = page.getByRole('button', {name: 'Load more video models', exact: true});
+        pauseCatalogRefresh = true;
+        await discoverModels.click();
+        const refreshingCatalog = await heldRefresh;
+        assert(await moreVideo.isDisabled());
+        await refreshingCatalog.fulfill({json: toolDiscovery()});
+        await moreVideo.click();
+        await model.getByRole('option', {name: 'Fixture page two model', exact: true}).waitFor({state: 'attached'});
         assert.deepEqual(modelRequests, [
           {name: 'models_explore', arguments: {action: 'list', type: 'video', limit: 20}},
           {name: 'models_list', arguments: {type: 'video', limit: 20}},
+          {name: 'models_list', arguments: {type: 'video', limit: 20}},
+          {name: 'models_list', arguments: {type: 'video', limit: 20, after: 'fixture-next-page'}},
         ]);
+        await model.selectOption('seedance_2_5');
+        await prompt.fill('An unsent draft');
+        await page.getByRole('combobox', {name: 'Canvas shot (optional)', exact: true}).selectOption(plannedFrameId);
+        assert.equal(await prompt.inputValue(), 'An unsent draft');
+        await page.getByRole('button', {name: 'Use saved motion prompt', exact: true}).click();
+        assert.equal(await prompt.inputValue(), takeBoard.frames[0].prompt);
+        const duration = page.getByRole('spinbutton', {name: 'Duration (seconds)', exact: true});
+        await duration.fill('31');
+        assert(await quoteVideo.isDisabled());
+        await duration.fill('6');
+        await page.getByRole('combobox', {name: 'Resolution', exact: true}).selectOption({label: '1080p'});
+        await page.getByRole('combobox', {name: 'Aspect ratio', exact: true}).selectOption({label: '9:16'});
+        await quoteVideo.click();
+        const obsoleteQuoteRoute = await delayedQuote;
+        await prompt.fill('A revised courtyard prompt.');
+        await obsoleteQuoteRoute.fulfill({json: quoteReply});
+        await sendVideo.waitFor({state: 'hidden'});
+        await quoteVideo.click();
+        await page.getByText(/12 credits · Review/).waitFor();
+        await page.getByText(/"provider_adjustments"/).waitFor();
+        assert(await sendVideo.isDisabled());
+        assert.deepEqual(quoteRequests[1], {name: 'estimate_video_cost', confirm_reference_upload: false,
+          arguments: {params: {model: 'seedance_2_5', prompt: 'A revised courtyard prompt.',
+            duration: 6, resolution: '1080p', aspect_ratio: '9:16'}}});
+        await approveVideo.check();
+        await sendVideo.click();
+        await page.getByText(/Provider response received/).waitFor();
+        assert.deepEqual(generationRequests, [{name: 'generate_video', arguments: {params: {ref: 'fixture-provider-ref'}},
+          quote_id: 'fixture-guided-quote', confirm_spend: true}]);
+        await page.getByLabel('Existing video job', {exact: true}).fill('fixture-never-submitted');
+        await page.getByRole('button', {name: 'Check job status', exact: true}).click();
+        await page.getByText(/fixture-completed-job/).waitFor();
+        await page.getByLabel('Use advanced video parameters', {exact: true}).check();
+        assert.equal(await model.isVisible(), false);
+        const rawArgs = {params: {model: 'other-mode', prompt: 'Raw fixture',
+          medias: [{role: 'start_image', value: 'https://example.invalid/fixture.jpg'}]}};
+        await page.getByLabel('Video parameters · use the live schema and model IDs', {exact: true}).fill(JSON.stringify(rawArgs));
+        await page.getByLabel('I authorize Higgsfield to import any HTTPS media references when quoting', {exact: true}).check();
+        await quoteVideo.click();
+        await page.getByText(/12 credits · Review/).waitFor();
+        assert.deepEqual(quoteRequests[2], {name: 'estimate_video_cost', arguments: rawArgs, confirm_reference_upload: true});
+        await page.getByLabel('Use advanced video parameters', {exact: true}).uncheck();
+        await sendVideo.waitFor({state: 'hidden'});
+        assert.equal(generationRequests.length, 1);
       } finally {
         await page.unroute(discoveryRoute);
         await page.unroute(toolRoute);
@@ -2656,6 +2761,7 @@ function writeDeck(file, images, stem) {
     await page.unroute(providerStatusRoute);
   }
   check('opt-in Higgsfield sign-in polls locally, unlocks account tools only when connected, and restores Local MP4 on disconnect');
+  check('Live model pages, saved canvas prompts, model controls and manual parameters share the exact provider quote gate');
   check('Higgsfield disconnect discards a recent-video response from the previous account');
   check('A previous Higgsfield connection’s late rejection and discovery cannot affect a newly signed-in account');
   check('A rejected Higgsfield picker request clears account controls and focuses sign-in without a retry');

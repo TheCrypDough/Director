@@ -64,6 +64,8 @@ Higgsfield needs to admit a separate deployment’s client ID and accept its reg
 
 Director exchanges the code with PKCE and holds its tokens in memory for the current workspace session. Direct sign-in takes precedence when configured. **Disconnect Director** clears the local connection and its outstanding quotes. To withdraw account consent, use the authorized-app controls on Higgsfield.
 
+Open **Generate video in Higgsfield** and choose **Discover live video models**. Pick a text-to-video model to see the duration, resolution and aspect ratio it offers. Write a prompt, or select a canvas shot and choose **Use saved motion prompt**. Those controls prepare a text-only request. **Quote these video parameters** shows the cost, request and any provider adjustments. Changing the request clears its approval. Choose **Use advanced video parameters** for other models, media references or options the guided form leaves to the provider.
+
 To give a local host live access to saved Director canvases, add Director as a second MCP server using stdio. The host uses an absolute executable path and launches it with `--mcp --data-dir` followed by the absolute path to the chosen workspace. Use **Open my data folder** in Director to find that path. For example, in Codex:
 
 ```sh

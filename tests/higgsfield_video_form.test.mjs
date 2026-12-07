@@ -46,6 +46,7 @@ test('only explicitly prompt-capable models with satisfiable required parameters
     {...magi, output_type: 'image'},
     {...magi, tags: ['motion-control']},
     {...magi, parameters: null},
+    {...magi, medias: [{name: 'medias', required: 'required'}]},
     using({name: 'medias', type: 'array', required: 'required'}),
     using({name: 'start_image', type: 'string', required: true}),
     using({name: 'mode', type: 'string', default: 'video_edit', options: ['video_edit', 't2v']}),

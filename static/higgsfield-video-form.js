@@ -55,6 +55,7 @@ function textSetting(parameter, catalogValues, preferred) {
 export function promptOnlyVideoModel(item) {
   if (item?.output_type !== 'video' || typeof item.id !== 'string' || !item.id.trim() ||
       !Array.isArray(item.tags) || !item.tags.some(isTextToVideo) || !Array.isArray(item.parameters)) return null;
+  if (Array.isArray(item.medias) && item.medias.some(media => [true, 'required'].includes(media?.required))) return null;
   const parameters = new Map();
   for (const parameter of item.parameters) {
     const requirement = parameter?.required;

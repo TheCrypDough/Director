@@ -1,5 +1,6 @@
 // Director production panel. No provider credentials enter this module.
 import { dragShot } from './canvas-dock.js';
+import { guidedHiggsfieldVideo } from './higgsfield-video-form.js';
 import { useReplyInProduction } from './production-reply.js';
 import { file64, guard, toast } from './ui.js';
 
@@ -20,6 +21,19 @@ const field = (label, input) => {
   wrapper.append(node('span', label), input);
   return wrapper;
 };
+
+function higgsfieldToolBody(result) {
+  const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (object(result?.structuredContent)) return result.structuredContent;
+  for (const item of Array.isArray(result?.content) ? result.content : []) {
+    if (item?.type !== 'text') continue;
+    try {
+      const parsed = JSON.parse(item.text);
+      if (object(parsed)) return parsed;
+    } catch { /* Provider explanations can be plain text. */ }
+  }
+  return object(result) ? result : null;
+}
 
 function libraryClipPicker(api, pin, isActive, updateControls) {
   const element = node('div');
@@ -873,39 +887,106 @@ export function mountProduction(container, board, ctx) {
   const clipForm = completedClipForm({api, accountRequest, pin, state, refreshProductionClip}, isActive);
 
   const advanced = node('details', undefined, 'production-setup');
-  advanced.append(node('summary', 'Direct server-side MCP connection'));
-  const directInstructions = node('p', 'Optional: an administrator can set HIGGSFIELD_MCP_ACCESS_TOKEN in the local server environment. Credentials stay off this page. Most people should use their connected OAuth host above.', 'muted');
+  advanced.hidden = true;
+  advanced.append(node('summary', 'Generate video in Higgsfield'));
+  const directInstructions = node('p', 'Review the exact credit cost before you submit a job.', 'muted');
   advanced.append(directInstructions);
   const args = node('textarea'); args.rows = 8; args.spellcheck = false;
   args.value = JSON.stringify({params: {model: '', prompt: '', duration: 5, aspect_ratio: '16:9'}}, null, 2);
   const raw = node('pre', '', 'production-plan');
-  const showRaw = (result) => { raw.textContent = JSON.stringify(result, null, 2); };
-  const discover = button('Discover live video models', () => run(discover, async () => {
-    const discovery = await accountRequest('/api/studio/higgsfield/discover', {});
-    const toolNames = new Set(discovery.tools.map(tool => tool.name));
-    if (!toolNames.has('models_explore') && !toolNames.has('models_list')) {
-      throw new Error('Higgsfield’s video model catalog is unavailable through this connection.');
+  const responseDetails = node('details', undefined, 'production-setup');
+  responseDetails.hidden = true;
+  responseDetails.append(node('summary', 'Provider response'), raw);
+  const showRaw = (result, open = false) => {
+    raw.textContent = JSON.stringify(result, null, 2);
+    responseDetails.hidden = false;
+    responseDetails.open = open;
+  };
+  const catalogStatus = node('p', '', 'muted');
+  catalogStatus.setAttribute('role', 'status');
+  let catalogTool;
+  let catalogAfter;
+  let loadingModels = false;
+  let catalogRevision = 0;
+  const catalog = new Map();
+  const canLoadModels = () => connectedForVideo && !loadingModels;
+  const refreshCatalogActions = () => {
+    discover.disabled = !canLoadModels();
+    moreModels.hidden = !catalogAfter;
+    moreModels.disabled = !catalogAfter || !canLoadModels();
+  };
+  const loadModels = async (after) => {
+    if (!canLoadModels()) return;
+    const revision = ++catalogRevision;
+    loadingModels = true;
+    refreshCatalogActions();
+    catalogStatus.textContent = 'Loading video models…';
+    try {
+      if (!after) {
+        const discovery = await accountRequest('/api/studio/higgsfield/discover', {});
+        if (!isActive() || revision !== catalogRevision) return;
+        catalogTool = discovery.tools.find(tool => tool.name === 'models_explore')
+          ?? discovery.tools.find(tool => tool.name === 'models_list');
+        if (!catalogTool) throw new Error('Higgsfield’s video model catalog is unavailable through this connection.');
+      }
+      const arguments_ = {type: 'video', limit: 20};
+      if (catalogTool.name === 'models_explore') arguments_.action = 'list';
+      if (after) arguments_.after = after;
+      const response = await accountRequest('/api/studio/higgsfield/call', {name: catalogTool.name, arguments: arguments_});
+      if (!isActive() || revision !== catalogRevision) return;
+      showRaw(response);
+      const body = higgsfieldToolBody(response.result);
+      if (!Array.isArray(body?.items)) throw new Error('Higgsfield did not return a recognizable video model catalog.');
+      if (!after) catalog.clear();
+      for (const item of body.items) {
+        if (typeof item?.id === 'string') catalog.set(item.id, item);
+      }
+      const supportsAfter = catalogTool.name === 'models_list' || Boolean(catalogTool.inputSchema?.properties?.after);
+      catalogAfter = supportsAfter && body.has_more === true && typeof body.next_page_token === 'string' && body.next_page_token !== after
+        ? body.next_page_token : null;
+      guided.setCatalog([...catalog.values()], Boolean(catalogAfter));
+      catalogStatus.textContent = '';
+    } catch (error) {
+      if (isActive() && revision === catalogRevision) catalogStatus.textContent = '';
+      throw error;
+    } finally {
+      if (isActive() && revision === catalogRevision) {
+        loadingModels = false;
+        refreshCatalogActions();
+      }
     }
-    const filters = {type: 'video', limit: 20};
-    const request = toolNames.has('models_explore')
-      ? {name: 'models_explore', arguments: {action: 'list', ...filters}}
-      : {name: 'models_list', arguments: filters};
-    const result = await accountRequest('/api/studio/higgsfield/call', request);
-    showRaw(result);
-  }));
+  };
+  const discover = button('Discover live video models', () => run(discover, () => loadModels(), canLoadModels));
+  const moreModels = button('Load more video models', () => run(moreModels, () => loadModels(catalogAfter),
+    () => Boolean(catalogAfter) && canLoadModels()));
+  moreModels.hidden = true;
   const approval = node('input'); approval.type = 'checkbox';
   const importConsent = node('input'); importConsent.type = 'checkbox';
-  const importLabel = field('I authorize Higgsfield to import any HTTPS media references when quoting', importConsent);
+  const manual = node('input'); manual.type = 'checkbox';
+  const manualLabel = field('Use advanced video parameters', manual);
+  manualLabel.classList.add('production-check');
+  const technical = node('div');
+  technical.hidden = true;
+  technical.append(field('Video parameters · use the live schema and model IDs', args),
+    field('I authorize Higgsfield to import any HTTPS media references when quoting', importConsent));
+  const quoteCost = node('p', '', 'muted');
+  quoteCost.setAttribute('role', 'status');
   const quoteReview = node('pre', '', 'production-plan');
+  quoteReview.hidden = true;
   const approveLabel = field('I approve the exact quoted parameters and credit cost', approval);
   let argumentsRevision = 0;
+  let guidedArguments = null;
+  let connectedForVideo = false;
+  let quoting = false;
+  const quoteReady = () => connectedForVideo && !quoting && (manual.checked || Boolean(guidedArguments));
   const canSubmit = () => Boolean(quote && approval.checked);
   const submit = button('Submit approved video job', () => run(submit, async () => {
     if (!quote || !approval.checked) throw new Error('Obtain a quote and explicitly approve its displayed credit cost.');
     const accepted = quote; quote = null; submit.disabled = true; approval.checked = false;
+    approveLabel.hidden = submit.hidden = true;
     try {
       const result = await accountRequest('/api/studio/higgsfield/call', {name: 'generate_video', arguments: accepted.generation_arguments, quote_id: accepted.quote_id, confirm_spend: true});
-      showRaw(result);
+      showRaw(result, true);
       message('Provider response received. A job is submitted only if the response contains a real job ID. For an unknown outcome, check status before any retry.');
     } catch (error) {
       if (![higgsfieldReconnectRequired, higgsfieldConnectionChanged].includes(error.code)) throw error;
@@ -917,47 +998,95 @@ export function mountProduction(container, board, ctx) {
   submit.disabled = true;
   approval.addEventListener('change', () => { submit.disabled = !canSubmit(); });
   const quoteButton = button('Quote these video parameters', () => run(quoteButton, async () => {
-    quote = null; approval.checked = false; submit.disabled = true;
-    quoteReview.textContent = '';
+    invalidateQuote(false);
+    quoting = true;
+    quoteButton.disabled = true;
     const revision = argumentsRevision;
-    const arguments_ = JSON.parse(args.value);
-    const result = await accountRequest('/api/studio/higgsfield/call', {name: 'estimate_video_cost', arguments: arguments_, confirm_reference_upload: importConsent.checked});
-    if (!alive || revision !== argumentsRevision) return;
-    quoteReview.textContent = JSON.stringify(result, null, 2);
-    if (result.quote_id) { quote = result; approval.checked = false; message(`Quote: ${result.credits} credits. Review the quoted parameters before approving. Expires in ten minutes.`); }
-    else message('Higgsfield returned no usable quote. Review the provider response below.', true);
-  }));
-  args.addEventListener('input', () => {
+    try {
+      const arguments_ = manual.checked ? JSON.parse(args.value) : guidedArguments;
+      if (!arguments_) return;
+      const result = await accountRequest('/api/studio/higgsfield/call', {name: 'estimate_video_cost',
+        arguments: arguments_, confirm_reference_upload: manual.checked && importConsent.checked});
+      if (!isActive() || revision !== argumentsRevision) return;
+      showRaw(result);
+      if (!result.quote_id) {
+        quoteCost.textContent = 'Higgsfield returned no usable quote. Check the provider response.';
+        responseDetails.open = true;
+        return;
+      }
+      const body = higgsfieldToolBody(result.result);
+      const review = {request: arguments_};
+      if (body?.adjustments) review.provider_adjustments = body.adjustments;
+      quoteReview.textContent = JSON.stringify(review, null, 2);
+      quoteReview.hidden = false;
+      quoteCost.textContent = `${result.credits} credits · Review the request and any provider adjustments. The quote expires in ten minutes.`;
+      quote = result;
+      approveLabel.hidden = submit.hidden = false;
+    } finally {
+      quoting = false;
+    }
+  }, quoteReady));
+  const invalidateQuote = (clearImportConsent = true) => {
     argumentsRevision += 1;
-    quote = null; submit.disabled = true; approval.checked = false; importConsent.checked = false;
+    quote = null; submit.disabled = true; approval.checked = false;
+    if (clearImportConsent) importConsent.checked = false;
+    approveLabel.hidden = submit.hidden = true;
+    quoteReview.hidden = true;
+    quoteCost.textContent = '';
     quoteReview.textContent = '';
+    quoteButton.disabled = !quoteReady();
+  };
+  const guided = guidedHiggsfieldVideo({
+    node, field, getFrames: () => state.board?.id === board.id ? state.board.frames : board.frames,
+    onChange: value => {
+      guidedArguments = value;
+      if (!manual.checked) invalidateQuote();
+    },
   });
+  invalidateQuote();
+  manual.addEventListener('change', () => {
+    guided.element.hidden = manual.checked;
+    technical.hidden = !manual.checked;
+    invalidateQuote();
+  });
+  args.addEventListener('input', invalidateQuote);
+  importConsent.addEventListener('change', () => invalidateQuote(false));
   const jobId = node('input'); jobId.type = 'text'; jobId.placeholder = 'Returned Higgsfield job ID';
   const status = button('Check job status', () => run(status, async () => {
     if (!jobId.value.trim()) throw new Error('Enter a real job ID returned by Higgsfield.');
-    showRaw(await accountRequest('/api/studio/higgsfield/call', {name: 'jobs_wait', arguments: {jobs: [{index: 0, job_id: jobId.value.trim()}], timeout_seconds: 0}}));
+    showRaw(await accountRequest('/api/studio/higgsfield/call', {name: 'jobs_wait', arguments: {jobs: [{index: 0, job_id: jobId.value.trim()}], timeout_seconds: 0}}), true);
   }));
-  advanced.append(discover, field('Video parameters · use the live schema and model IDs', args), importLabel, quoteButton, quoteReview, approveLabel, submit, field('Existing video job', jobId), status, raw);
-  const account = higgsfieldAccount(api, connected => {
+  const modelActions = node('div', undefined, 'row');
+  modelActions.append(discover, moreModels);
+  advanced.append(modelActions, catalogStatus, guided.element, manualLabel, technical, quoteButton,
+    quoteCost, quoteReview, approveLabel, submit, field('Existing video job', jobId), status, responseDetails);
+  const setVideoConnection = connected => {
     clipForm.setHiggsfieldImportEnabled(connected);
+    connectedForVideo = connected;
     advanced.hidden = !connected;
     if (!connected) {
-      argumentsRevision += 1;
-      quote = null;
-      submit.disabled = true;
-      approval.checked = importConsent.checked = false;
-      quoteReview.textContent = raw.textContent = '';
+      catalogRevision += 1;
+      catalogAfter = null;
+      loadingModels = false;
+      catalog.clear();
+      raw.textContent = catalogStatus.textContent = '';
+      responseDetails.hidden = true;
+      guided.resetCatalog();
+      invalidateQuote();
+    } else {
+      quoteButton.disabled = !quoteReady();
     }
-  });
+    refreshCatalogActions();
+  };
+  const account = higgsfieldAccount(api, setVideoConnection);
   remote.append(copy, account.element, clipForm.details, setup, advanced);
   container.append(local, subscription, remote, output);
   api(planStatusPath).then(result => {
     if (!isActive()) return;
     if (result.higgsfield?.oauth?.configured) {
-      directInstructions.textContent = 'Use your connected Higgsfield account for model discovery, existing jobs, and quoted generation.';
       account.update(result.higgsfield.oauth);
     } else {
-      clipForm.setHiggsfieldImportEnabled(result.higgsfield?.remote_token_configured === true);
+      setVideoConnection(result.higgsfield?.remote_token_configured === true);
     }
     if (!result.ffmpeg_available) { render.disabled = true; local.append(node('p', 'Install FFmpeg on PATH to enable local MP4 export.', 'muted')); }
     for (const option of host.options) option.disabled = !result.hosts[option.value];
@@ -969,7 +1098,11 @@ export function mountProduction(container, board, ctx) {
     applyPlanStatus(result);
   }).catch(error => { if (isActive()) message(error.message, true); });
   return {
-    updateBoard() { if (isActive()) clipForm.updateBoard(); },
+    updateBoard() {
+      if (!isActive()) return;
+      clipForm.updateBoard();
+      guided.refreshFrames();
+    },
     refreshClips() { if (isActive()) clipForm.updateControls(); },
     dispose() { alive = false; clearTimeout(timer); clearTimeout(planTimer); account.dispose(); },
   };
