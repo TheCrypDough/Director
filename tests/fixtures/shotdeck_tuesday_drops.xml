@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>ShotDeck fixture</title>
+    <item>
+      <title>Last month's notice</title>
+      <link>https://community.shotdeck.com/tuesday-drops/last-month/</link>
+      <pubDate>Tue, 03 Nov 2026 01:45:57 +0000</pubDate>
+    </item>
+    <item>
+      <title>Studio stories &amp; screen tests</title>
+      <link>https://community.shotdeck.com/tuesday-drops/studio-stories/</link>
+      <pubDate>Tue, 01 Dec 2026 00:55:49 +0000</pubDate>
+      <description>Article-only description.</description>
+      <content:encoded><![CDATA[<img src="https://community.shotdeck.com/example.jpg">]]></content:encoded>
+    </item>
+    <item>
+      <title>Untrusted notice</title>
+      <link>https://community.shotdeck.com.example.invalid/tuesday-drops/untrusted/</link>
+      <pubDate>Sat, 05 Dec 2026 00:55:49 +0000</pubDate>
+    </item>
+  </channel>
+</rss>

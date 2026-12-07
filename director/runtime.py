@@ -45,7 +45,7 @@ class WorkspaceInUse(RuntimeError):
         deadline = None
         try:
             connection.connect()
-            deadline = Timer(0.5, _stop_probe, args=(connection.sock,))
+            deadline = Timer(0.5, stop_socket_read, args=(connection.sock,))
             deadline.daemon = True
             deadline.start()
             connection.request("GET", "/api/session")
@@ -85,7 +85,7 @@ def is_newer_version(running_version, requested_version):
     )
 
 
-def _stop_probe(sock):
+def stop_socket_read(sock):
     # The standard HTTP timeout applies to each read. Stop the whole request
     # on schedule even if some bytes keep arriving.
     try:

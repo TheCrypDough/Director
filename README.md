@@ -48,6 +48,8 @@ Your workspace has a private feed of imported ShotDeck references. It lists the 
 
 For credited open-film stills and documentary references, add the **Community Reference Feed** in Sources. Director checks for new releases on its regular refresh schedule and files the images under **All references**. [Setup and collection filter](docs/sources.md#community-reference-feed)
 
+**ShotDeck Tuesday Drops** in **Shot sources** lists recent public announcement titles, dates and links from the publisher’s editorial feed. The links open the full announcements on ShotDeck. Director checks on opening the page and every six hours while it stays visible. If a refresh fails, it shows the last saved list and retries after five minutes. Licensed reference media still comes from your ShotDeck exports. [ShotDeck Tuesday Drops archive](https://community.shotdeck.com/tuesday-drops/)
+
 Select one or more personal deck ZIPs in the import picker. Director keeps successful imports and lets you retry any files that fail. Use **Choose inbox folder** in the desktop window, or save exports in `shotdeck-inbox` inside your Director data folder. Director imports the ZIPs and exact-linked MP4s with metadata sidecars. Choose **Process inbox** in **Shot sources** to check a local batch immediately. Schedule `--sync --due-only` to check the inbox with the app closed and refresh remote feeds on their own schedules. Repeat exports preserve your pins and framing edits. **New on ShotDeck** opens the publisher’s current releases. Other configured feeds refresh under **All references**. [ShotDeck export and motion guide](docs/sources.md#shotdeck-references) · [Scheduling instructions](docs/sources.md#refresh-with-the-interface-closed)
 
 ## Field guide and skills

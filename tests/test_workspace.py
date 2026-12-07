@@ -19,6 +19,7 @@ from unittest.mock import patch
 from director.catalog import Catalog
 from director.desk import Desk
 from director.server import LocalServer
+from director.shotdeck_notices import MAX_FEED_BYTES, REFRESH_TTL, RETRY_TTL, TuesdayDrops
 from media_fixtures import JPEG, PATTERN_JPEG
 
 
@@ -46,6 +47,83 @@ class WorkspaceHTTP(unittest.TestCase):
                                          method=method, headers=headers)
         with urllib.request.urlopen(request, timeout=20) as result:
             return json.load(result)
+
+    def test_shotdeck_editorial_notices_are_bounded_and_survive_feed_failure(self):
+        rss = (Path(__file__).parent / "fixtures" / "shotdeck_tuesday_drops.xml").read_bytes()
+        path = "/api/shotdeck/tuesday-drops"
+        feed_clock = 1_800_000_000
+        etag = 'W/"fixture"'
+        with patch("director.shotdeck_notices.time", return_value=feed_clock) as clock, \
+             patch("director.shotdeck_notices.fetch_feed", return_value=(rss, etag)) as fetch_feed:
+            self.assertEqual(self.fetch(path, {}), {"status": "unavailable", "notices": [], "refresh_after": None})
+            fetch_feed.assert_not_called()
+            self.server.shotdeck_notices.refresh_enabled = True
+            with self.assertRaises(urllib.error.HTTPError) as denied:
+                self.fetch(path, {}, origin="https://unrelated.example")
+            self.assertEqual(denied.exception.code, 403)
+            denied.exception.close()
+            fetch_feed.assert_not_called()
+
+            fresh = self.fetch(path, {})
+            self.assertEqual(fresh["status"], "fresh")
+            self.assertEqual(fresh["refresh_after"], REFRESH_TTL)
+            self.assertEqual(fresh["notices"], [
+                {"title": "Studio stories & screen tests", "date": "2026-12-01",
+                 "url": "https://community.shotdeck.com/tuesday-drops/studio-stories/"},
+                {"title": "Last month's notice", "date": "2026-11-03",
+                 "url": "https://community.shotdeck.com/tuesday-drops/last-month/"},
+            ])
+            self.assertEqual(self.fetch(path, {}), fresh)
+            self.assertEqual(self.fetch("/api/shots")["total"], 0)
+            fetch_feed.assert_called_once_with(None)
+
+            clock.return_value += REFRESH_TTL
+            fetch_feed.return_value = (None, etag)
+            self.assertEqual(self.fetch(path, {}), fresh)
+            fetch_feed.assert_called_with(etag)
+
+            clock.return_value += REFRESH_TTL
+            fetch_feed.return_value = (b"<!DOCTYPE rss [<!ENTITY blocked SYSTEM 'https://example.invalid'>]><rss/>", None)
+            stale = dict(fresh, status="stale", refresh_after=RETRY_TTL)
+            self.assertEqual(self.fetch(path, {}), stale)
+            self.assertEqual(self.fetch(path, {}), stale)
+            self.assertEqual(fetch_feed.call_count, 3)
+            self.server.shotdeck_notices = TuesdayDrops(self.server.catalog.data_dir, refresh_enabled=False)
+            self.assertEqual(self.fetch(path, {}), dict(stale, refresh_after=None))
+            self.assertEqual(fetch_feed.call_count, 3)
+
+            clock.return_value += RETRY_TTL
+            self.server.shotdeck_notices.refresh_enabled = True
+            fetch_feed.return_value = (b" " * (MAX_FEED_BYTES + 1), None)
+            self.assertEqual(self.fetch(path, {}), stale)
+            fetch_feed.assert_called_with(etag)
+
+            clock.return_value += RETRY_TTL
+            fetch_feed.return_value = (rss.replace(b"Studio stories", b"New studio stories"), None)
+            self.assertEqual(self.fetch(path, {})["notices"][0]["title"], "New studio stories & screen tests")
+
+    def test_shotdeck_editorial_refresh_cannot_write_after_workspace_closes(self):
+        feed = self.server.shotdeck_notices
+        feed.refresh_enabled = True
+        rss = (Path(__file__).parent / "fixtures" / "shotdeck_tuesday_drops.xml").read_bytes()
+        started = threading.Event()
+        release = threading.Event()
+
+        def delayed_fetch(etag):
+            started.set()
+            if not release.wait(5):
+                raise TimeoutError("Fixture was not released.")
+            return rss, None
+
+        with patch("director.shotdeck_notices.fetch_feed", side_effect=delayed_fetch), ThreadPoolExecutor() as workers:
+            future = workers.submit(self.fetch, "/api/shotdeck/tuesday-drops", {})
+            try:
+                self.assertTrue(started.wait(5))
+                feed.close()
+            finally:
+                release.set()
+            self.assertEqual(future.result()["notices"], [])
+        self.assertFalse(feed.path.exists())
 
     def test_image_search_download_requires_local_origin_and_explicit_action(self):
         endpoint = self.server.origin + "/api/semantic-model/install"

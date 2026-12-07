@@ -43,6 +43,7 @@ const state = {
 };
 const root = $("#main");
 let productionPage;
+let sourcesPage;
 let deskRequest = 0;
 let deskApplied = 0;
 const ctx = {
@@ -274,6 +275,8 @@ async function route() {
   if ($("#dialog[open] .title-release-details")) closeModal();
   productionPage?.dispose();
   productionPage = null;
+  sourcesPage?.abort();
+  sourcesPage = null;
   const revision = ++state.version;
   const previousPage = state.page;
   state.selected.clear();
@@ -304,7 +307,10 @@ async function route() {
       else mount.innerHTML = '<header class="page-head"><h1>Production</h1></header><p>Create or restore a project from Projects to open production.</p>';
     }
     if (state.page === "book") await mountKnowledge(mount, api, shot => inspectShot(shot, ctx));
-    if (state.page === "feeds") await mountSources(mount, ctx);
+    if (state.page === "feeds") {
+      sourcesPage = new AbortController();
+      await mountSources(mount, ctx, sourcesPage.signal);
+    }
     if (state.page === "shot-archive") await mountShotRecovery(mount, ctx, inspectShot);
   } catch (error) {
     if (revision === state.version)
