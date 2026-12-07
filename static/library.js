@@ -1239,6 +1239,7 @@ function watchTuesdayDrops(section, ctx, signal, backgroundRefresh) {
 
   function schedule() {
     clearTimeout(timer);
+    if (!section.isConnected) return stop();
     if (stopped || checking || document.hidden || !Number.isFinite(nextCheck)) return;
     const wait = nextCheck - Date.now();
     if (wait > 0) timer = setTimeout(schedule, wait);
@@ -1250,7 +1251,7 @@ function watchTuesdayDrops(section, ctx, signal, backgroundRefresh) {
     let retry = backgroundRefresh ? 300 : null;
     try {
       const {status: state, notices, refresh_after} = await ctx.api("/api/shotdeck/tuesday-drops", {});
-      if (stopped) return;
+      if (stopped || !section.isConnected) return;
       list.innerHTML = notices.map(({date, title, url}) =>
         `<li><time datetime="${h(date)}">${h(formatDate.format(new Date(date + "T00:00:00Z")))}</time>
           <a href="${h(url)}" target="_blank" rel="noopener noreferrer">${h(title)}</a></li>`
@@ -1281,9 +1282,10 @@ function watchTuesdayDrops(section, ctx, signal, backgroundRefresh) {
   return stop;
 }
 
-async function mountSources(el, ctx, signal, lastRefresh) {
+async function mountSources(el, ctx, signal, lastRefresh, view = {generation: 0}) {
+  const generation = ++view.generation;
   const status = await ctx.api("/api/sources");
-  if (signal.aborted) return;
+  if (signal.aborted || generation !== view.generation || !el.isConnected) return;
   const inbox = status.shotdeck_inbox;
   const folder = `<code>${h(inbox.folder)}</code>`;
   const inboxLocation = inbox.custom_folder
@@ -1312,12 +1314,11 @@ async function mountSources(el, ctx, signal, lastRefresh) {
       <p><a href="${shotDeckNewReleases}" target="_blank" rel="noopener noreferrer">Browse the Tuesday Drops archive</a></p>
     </div>
   </section>`;
-  el.innerHTML = `<header class="page-head"><div><h1>Shot sources</h1><p class="subhead">New references arrive while Director is running.</p></div><button class="primary" id="sync">Refresh now</button></header><p role="status" id="sync-status">${status.scheduler_running ? "Automatic refresh is on." : "Background refresh is off for this session."}</p><div class="sources">${inboxRow}${noticesRow}${status.sources.map((s) => `<section class="source-row"><div><h2>${h(s.name)}</h2><p>${h(s.status)}${s.last_success ? " / " + h(new Date(s.last_success).toLocaleString()) : ""}</p>${s.last_error ? `<p>${h(s.last_error)}</p>` : ""}</div><label>Every <input type="number" min="1" max="720" aria-label="Refresh interval in hours" value="${h(s.interval_hours)}" data-interval="${h(s.id)}"> hours</label><label><input type="checkbox" data-feed="${h(s.id)}" ${s.enabled ? "checked" : ""}> Enabled</label></section>`).join("")}</div><form id="add-feed" class="stack"><h2>Add a shot feed</h2><label>Name<input name="name" required></label><label>Public HTTPS JSON feed<input name="url" type="url" required placeholder="https://…"></label><button>Add feed</button></form>`;
-  const stopNotices = watchTuesdayDrops($("#shotdeck-notices", el).closest("section"), ctx, signal, status.scheduler_running);
-  const remount = (refresh) => {
-    stopNotices();
-    return mountSources(el, ctx, signal, refresh);
-  };
+  const html = `<header class="page-head"><div><h1>Shot sources</h1><p class="subhead">New references arrive while Director is running.</p></div><button class="primary" id="sync">Refresh now</button></header><p role="status" id="sync-status">${status.scheduler_running ? "Automatic refresh is on." : "Background refresh is off for this session."}</p><div class="sources">${inboxRow}${noticesRow}${status.sources.map((s) => `<section class="source-row"><div><h2>${h(s.name)}</h2><p>${h(s.status)}${s.last_success ? " / " + h(new Date(s.last_success).toLocaleString()) : ""}</p>${s.last_error ? `<p>${h(s.last_error)}</p>` : ""}</div><label>Every <input type="number" min="1" max="720" aria-label="Refresh interval in hours" value="${h(s.interval_hours)}" data-interval="${h(s.id)}"> hours</label><label><input type="checkbox" data-feed="${h(s.id)}" ${s.enabled ? "checked" : ""}> Enabled</label></section>`).join("")}</div><form id="add-feed" class="stack"><h2>Add a shot feed</h2><label>Name<input name="name" required></label><label>Public HTTPS JSON feed<input name="url" type="url" required placeholder="https://…"></label><button>Add feed</button></form>`;
+  view.stopNotices?.();
+  el.innerHTML = html;
+  view.stopNotices = watchTuesdayDrops($("#shotdeck-notices", el).closest("section"), ctx, signal, status.scheduler_running);
+  const remount = (refresh) => mountSources(el, ctx, signal, refresh, view);
   const sync = $("#sync", el);
   const processInbox = $("#process-inbox", el);
   function refreshAction(button, endpoint, statusId, pending) {

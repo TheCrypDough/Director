@@ -835,6 +835,10 @@ function writeDeck(file, images, stem) {
   assert.equal(await notices.getByRole('listitem').count(), 2);
   assert.equal(await notices.locator('img').count(), 0);
   assert(!(await notices.textContent()).includes('Article-only description.'));
+  const statusFailure = 'Fixture source status unavailable.';
+  await page.route('**/api/sources', route => route.fulfill({status: 503, json: {error: statusFailure}}), {times: 1});
+  await page.getByRole('button', {name: 'Refresh now', exact: true}).click();
+  await page.getByText(statusFailure, {exact: true}).waitFor();
   fs.unlinkSync(noticesFixture);
   await delay(1100);
   await page.clock.fastForward(2000);
@@ -848,7 +852,7 @@ function writeDeck(file, images, stem) {
   await inboxStatus.getByText(/retry-fixture\.zip/).waitFor();
   await notices.getByText('Showing the last saved notices.', {exact: true}).waitFor();
   await latestNotice.waitFor();
-  check('Shot sources refreshes dated ShotDeck links while visible and keeps cached notices through failure and reload');
+  check('Shot sources refreshes dated ShotDeck notices after a failed panel reload and preserves them through feed failure');
   check('Shot sources shows the selected folder name, import count, and retry error after reload');
   fs.unlinkSync(path.join(inbox, 'retry-fixture.zip'));
 
