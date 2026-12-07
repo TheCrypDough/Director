@@ -397,6 +397,19 @@ class StudioTests(unittest.TestCase):
             with self.assertRaises(StudioError):
                 self.studio.handle("POST", path, payload)
 
+    def test_direct_chat_limits_the_utf8_bytes_sent_to_the_host(self):
+        path = "/api/studio/boards/" + self.board["id"] + "/chat"
+        with patch.object(self.studio, "_job") as queue:
+            self.studio.handle("POST", path, {"confirm": True, "messages": [
+                {"role": "user", "content": "\u754c" * 33000},
+            ]})
+            queue.assert_called_once()
+            with self.assertRaisesRegex(StudioError, "Conversation exceeds 100 KB"):
+                self.studio.handle("POST", path, {"confirm": True, "messages": [
+                    {"role": "user", "content": "\U0001f3ac" * 25000},
+                ]})
+            queue.assert_called_once()
+
     def test_subscription_host_uses_native_login_and_removes_api_keys(self):
         calls = []
         def runner(command, **kwargs):
@@ -555,9 +568,67 @@ class StudioTests(unittest.TestCase):
         status_path = "/api/studio/production/status"
         scope = {"board_id": self.board["id"]}
         recent = self.studio.handle("GET", status_path, scope)["jobs"]
-        plans = self.studio.handle("GET", status_path, dict(scope, job_kind="subscription-host"))["jobs"]
+        status = self.studio.handle("GET", status_path, dict(scope, job_kind="subscription-host"))
         self.assertEqual([job["id"] for job in recent], [f"film-{i}" for i in range(20)])
-        self.assertEqual([job["id"] for job in plans], ["first-plan"])
+        self.assertEqual([job["id"] for job in status["jobs"]], ["first-plan"])
+        self.assertEqual(status["latest_completed_plan"]["id"], "first-plan")
+        self.assertIsNone(status["active_plan"])
+
+    def test_subscription_status_keeps_last_completed_plan_after_failed_attempts(self):
+        other = self.studio.handle("POST", "/api/studio/boards", {"title": "Another project"})["board"]
+        board_id = self.board["id"]
+        older = {"id": "older-plan", "board_id": board_id, "kind": "subscription-host", "status": "completed"}
+        latest = {**older, "id": "latest-plan", "result": {"text": "Keep the prop on screen left."}}
+        self.studio.state["jobs"] = [
+            older, latest,
+            {**older, "id": "active-plan", "status": "running"},
+            {**older, "id": "other-project-plan", "board_id": other["id"]},
+            {**older, "id": "other-active", "board_id": other["id"], "status": "queued"},
+            *[{**older, "id": f"failed-{i}", "status": "failed"} for i in range(20)],
+        ]
+        route = "/api/studio/production/status"
+        status = self.studio.handle("GET", route, {"board_id": board_id, "job_kind": "subscription-host"})
+        self.assertEqual(status["latest_completed_plan"], latest)
+        self.assertEqual(status["active_plan"]["id"], "active-plan")
+        poll = {"board_id": board_id, "include_plan_status": "1"}
+        job_route = "/api/studio/jobs/active-plan"
+        refreshed = self.studio.handle("GET", job_route, poll)["plan_status"]
+        self.assertEqual(refreshed["latest_completed_plan"], latest)
+        self.assertEqual(refreshed["active_plan"]["id"], "active-plan")
+        self.assertEqual(refreshed["latest_plan_attempt"]["id"], "failed-19")
+        other_route = "/api/studio/jobs/other-active"
+        with self.assertRaises(StudioError) as error:
+            self.studio.handle("GET", other_route, poll)
+        self.assertEqual(error.exception.status, 404)
+        self.assertNotIn("plan_status", self.studio.handle("GET", job_route, {"include_plan_status": "1"}))
+        self.assertEqual([job["id"] for job in status["jobs"]], [f"failed-{i}" for i in range(20)])
+        status["latest_completed_plan"]["result"]["text"] = "Modified response"
+        self.assertEqual(latest["result"]["text"], "Keep the prop on screen left.")
+        unscoped = self.studio.handle("GET", route, {"job_kind": "subscription-host"})
+        self.assertNotIn("latest_completed_plan", unscoped)
+        self.assertNotIn("active_plan", unscoped)
+
+    def test_subscription_status_tracks_completed_and_active_plans_independently(self):
+        board = {"board_id": self.board["id"], "kind": "subscription-host"}
+        first = {**board, "id": "first", "status": "running"}
+        second = {**board, "id": "second", "status": "running"}
+        self.studio.state["jobs"] = [first, second]
+        route = "/api/studio/production/status"
+        scope = {"board_id": self.board["id"], "job_kind": "subscription-host"}
+
+        status = self.studio.handle("GET", route, scope)
+        self.assertEqual(status["active_plan"]["id"], "second")
+        self.assertIsNone(status["latest_completed_plan"])
+
+        second.update(status="completed", finished_at="2026-12-06T22:01:00+00:00")
+        status = self.studio.handle("GET", route, scope)
+        self.assertEqual(status["active_plan"]["id"], "first")
+        self.assertEqual(status["latest_completed_plan"]["id"], "second")
+
+        first.update(status="completed", finished_at="2026-12-06T22:02:00+00:00")
+        status = self.studio.handle("GET", route, scope)
+        self.assertIsNone(status["active_plan"])
+        self.assertEqual(status["latest_completed_plan"]["id"], "first")
 
     @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
     def test_mixed_clip_and_still_keeps_actual_motion_and_credits(self):

@@ -39,6 +39,7 @@ MAX_DECK_MEDIA = 210 * 1024 * 1024
 MAX_BOARDS = 100
 MAX_FOLDERS = 200
 MAX_FRAMES = 200
+MAX_CHAT_BYTES = 100_000
 INACTIVE_PROJECT_STATES = ("archived", "trashed")
 AUDIO_RATE = 48000
 AUDIO_CHANNELS = 2
@@ -57,6 +58,14 @@ SOUNDTRACK_FORMATS = {
 
 def now():
     return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+def conversation_json(messages):
+    return json.dumps(messages, ensure_ascii=False)
+
+
+def conversation_size(messages):
+    return len(conversation_json(messages).encode("utf-8"))
 
 
 def deck_slug(title):
@@ -909,7 +918,12 @@ class Studio:
                     raise StudioError("Production job not found", 404)
                 if payload.get("board_id") and job.get("board_id") != payload["board_id"]:
                     raise StudioError("Production job does not belong to this board", 404)
-                return {"job": copy.deepcopy(job)}
+                result = {"job": job}
+                if payload.get("include_plan_status") == "1" and payload.get("board_id") and job.get("kind") == "subscription-host":
+                    plans = [item for item in self.state["jobs"]
+                             if item.get("board_id") == job["board_id"] and item.get("kind") == "subscription-host"]
+                    result["plan_status"] = self._subscription_plan_status(plans)
+                return copy.deepcopy(result)
             if len(parts) >= 2 and parts[0] == "boards":
                 board = self._find(parts[1])
                 if not board:
@@ -968,8 +982,8 @@ class Studio:
                     for message in messages:
                         if not isinstance(message, dict) or message.get("role") not in {"user", "assistant"} or not isinstance(message.get("content"), str):
                             raise StudioError("Messages need user/assistant roles and text content")
-                    if len(json.dumps(messages)) > 100000:
-                        raise StudioError("Conversation exceeds 100 KB; start a new chat or shorten it")
+                    if conversation_size(messages) > MAX_CHAT_BYTES:
+                        raise StudioError("Conversation exceeds 100 KB. Shorten the submitted messages.")
                     snapshot = copy.deepcopy(board)
                     return self._job("subscription-chat", lambda job: self._host_run(snapshot, payload, job), snapshot["id"])
         # Never hold the persistence lock during network IO.
@@ -1059,15 +1073,28 @@ class Studio:
             pass
         raise StudioError("The Higgsfield history page expired. Close the picker and browse again.", 409)
 
+    @staticmethod
+    def _subscription_plan_status(plans):
+        # The persisted order breaks ties and restores older entries without a completion timestamp.
+        completed = (plan for plan in reversed(plans) if plan.get("status") == "completed")
+        return {
+            "latest_completed_plan": max(completed, key=lambda plan: plan.get("finished_at") or "", default=None),
+            "active_plan": next((plan for plan in reversed(plans) if plan.get("status") in {"queued", "running"}), None),
+            "latest_plan_attempt": plans[-1] if plans else None,
+        }
+
     def _production_status(self, payload):
         with self.lock:
             if self.retired:
                 raise StudioError("This Director workspace has closed.", 409)
             jobs = self.state["jobs"]
+            plan_status = {}
             if payload.get("board_id"):
                 jobs = [job for job in jobs if job.get("board_id") == payload["board_id"]]
             if payload.get("job_kind") == "subscription-host":
                 jobs = [job for job in jobs if job.get("kind") == "subscription-host"]
+                if payload.get("board_id"):
+                    plan_status = copy.deepcopy(self._subscription_plan_status(jobs))
             jobs = copy.deepcopy(jobs[-20:])
         oauth = self.oauth.status()
         return {
@@ -1077,6 +1104,7 @@ class Studio:
                           "remote_token_configured": not oauth["configured"] and bool(os.environ.get("HIGGSFIELD_MCP_ACCESS_TOKEN")),
                           "oauth_owner": "your connected MCP host", "oauth": oauth},
             "jobs": jobs,
+            **plan_status,
         }
 
     def _clear_native_higgsfield(self):
@@ -1468,7 +1496,7 @@ class Studio:
         # Restrict in-app execution to text planning. Film generation is handed
         # to the interactive host so that its real cost approval stays visible.
         task = str(options.get("instruction", "Suggest a concise shot-by-shot film plan and continuity improvements."))[:4000]
-        conversation = json.dumps(options.get("messages", []), ensure_ascii=False)
+        conversation = conversation_json(options.get("messages", []))
         brief = {key: board.get(key) for key in ("title", "notes")}
         brief["frames"] = []
         for frame in board.get("frames", []):
