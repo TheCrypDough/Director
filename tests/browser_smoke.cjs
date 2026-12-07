@@ -1478,7 +1478,10 @@ function writeDeck(file, images, stem) {
   fs.writeFileSync(path.join(references, 'Evidence index.md'), [
     '# Evidence index', '', `[Open reference still](http://127.0.0.1:7123/media/${ids[0]})`,
     `[Open timed example](http://127.0.0.1:7123${clipPath}#t=0.5,1.5)`,
-    '[Open source rows](Source%20Rows.csv)', '[Unsafe link](javascript:alert())', ''
+    '[Unsafe link](javascript:alert())',
+    'Early reference row with camera notes and related evidence.\n'.repeat(1350),
+    '## Source notes', 'Later reference row with timecodes and lens notes.\n'.repeat(80),
+    '[Open source rows](Source%20Rows.csv)', ''
   ].join('\n'));
   fs.writeFileSync(path.join(references, 'Source Rows.csv'), 'row,evidence\r\n' +
     Array.from({length: 9500}, (_, index) => `${index},local source excerpt for verification\r\n`).join(''));
@@ -1486,6 +1489,10 @@ function writeDeck(file, images, stem) {
   await page.goto(origin + '/#book');
   await page.getByRole('button', {name: 'Documents & maps', exact: true}).click();
   await page.locator('.knowledge-card').filter({hasText:'Evidence index'}).click();
+  const documentText = page.locator('.knowledge-detail .knowledge-content');
+  const documentPages = page.getByRole('navigation', {name:'Document preview pages',exact:true});
+  await documentPages.getByText('Page 1 of 2', {exact:true}).waitFor();
+  assert((await documentText.textContent()).length <= 80000);
   await page.getByRole('link', {name:'Open reference still',exact:true}).click();
   const inspector = page.locator('#dialog[open]');
   await inspector.getByRole('button', {name:'Pin to canvas',exact:true}).waitFor();
@@ -1494,9 +1501,12 @@ function writeDeck(file, images, stem) {
   await inspector.getByRole('link', {name:'Download clip',exact:true}).waitFor();
   await page.waitForFunction(() => document.querySelector('#dialog[open] video')?.currentTime === 0.5);
   await page.locator('#close-dialog').click();
+  assert.equal(await page.getByRole('link', {name:'Unsafe link',exact:true}).count(), 0);
+  await page.getByText('Document outline · 2 sections', {exact:true}).click();
+  await page.getByRole('button', {name:'Source notes',exact:true}).click();
+  await documentPages.getByText('Page 2 of 2', {exact:true}).waitFor();
   await page.getByRole('button', {name:'Open source rows',exact:true}).click();
   await page.locator('.knowledge-detail h2').getByText('Source Rows',{exact:true}).waitFor();
-  const documentText = page.locator('.knowledge-detail .knowledge-content');
   const firstRows = await documentText.textContent();
   assert(firstRows.startsWith('row,evidence'));
   assert(firstRows.length <= 80000);
@@ -1504,9 +1514,16 @@ function writeDeck(file, images, stem) {
   const nextRows = await documentText.textContent();
   assert(nextRows.length <= 80000 && nextRows !== firstRows);
   await page.getByRole('button', {name:'Back to Evidence index',exact:true}).click();
-  await page.getByRole('link', {name:'Open reference still',exact:true}).waitFor();
-  assert.equal(await page.getByRole('link', {name:'Unsafe link',exact:true}).count(), 0);
-  check('Field guide opens safe linked stills and timed clips, pages large companions, and returns to the original');
+  await documentPages.getByText('Page 2 of 2', {exact:true}).waitFor();
+  await page.getByRole('button', {name:'Open source rows',exact:true}).waitFor();
+  assert((await documentText.evaluate(pre => pre.scrollTop)) > 0);
+  const jumpToDocumentPage = documentPages.getByRole('spinbutton', {name:'Jump to document page',exact:true});
+  await jumpToDocumentPage.fill('1');
+  await jumpToDocumentPage.press('Enter');
+  await page.getByRole('link', {name:'Open timed example',exact:true}).click();
+  await inspector.getByRole('link', {name:'Download clip',exact:true}).waitFor();
+  await page.locator('#close-dialog').click();
+  check('Field guide opens timed clips, pages large Markdown and CSV files, and restores the prior page and scroll');
 
   const toneClip = path.join(fixture, 'synthetic-tone.mp4');
   const renderer = execFileSync(python, ['-c', 'from director.studio import ffmpeg_path; print(ffmpeg_path() or "")'], {

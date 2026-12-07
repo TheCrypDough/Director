@@ -62,3 +62,9 @@ test('oversized rows use hard breaks without splitting a character or CRLF', () 
   const longRow = 'a'.repeat(160_001);
   assert.deepEqual(knowledge.textPageOffsets(longRow), [0, 80_000, 160_000, 160_001]);
 });
+
+test('large Markdown previews keep a timed link whole across a long row', () => {
+  const prefix = 'a'.repeat(79_995);
+  const text = prefix + `[Play the clip](${clip})` + 'tail';
+  assert.deepEqual(knowledge.textPageOffsets(text, true), [0, prefix.length, text.length]);
+});
