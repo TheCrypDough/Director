@@ -1,8 +1,29 @@
 """Persist per-project conversations and reconcile durable subscription jobs on reconnect."""
 import sqlite3
-from pathlib import Path
+from bisect import bisect_right
 from contextlib import closing
+from pathlib import Path
 from threading import RLock
+
+from .studio import MAX_CHAT_BYTES, conversation_size
+
+
+def skill_message(guidance, question):
+    guidance = guidance[:16000]
+
+    def message(prefix_length):
+        text = f"Use this Director workflow for my request.\n\n{guidance[:prefix_length]}\n\nMy request:\n{question}"
+        return {"role": "user", "content": text}
+
+    prompt = message(len(guidance))
+    if conversation_size([prompt]) <= MAX_CHAT_BYTES:
+        return prompt
+
+    # JSON escaping and UTF-8 can make the full guidance exceed the byte budget.
+    # Keep the question intact and find the longest guidance prefix that fits.
+    limit = bisect_right(range(len(guidance) + 1), MAX_CHAT_BYTES,
+                         key=lambda length: conversation_size([message(length)]))
+    return message(limit - 1)
 
 
 class Conversations:
@@ -50,13 +71,8 @@ class Conversations:
                 raise ValueError("Enter a question of up to 10,000 characters.")
             if turns and turns[-1]["answer"] is None and turns[-1]["error"] is None:
                 raise ValueError("A response is on its way.")
-            messages = []
-            for turn in turns[-12:]:
-                if turn["answer"]:
-                    messages.extend([{"role": "user", "content": turn["question"][:3000]},
-                                     {"role": "assistant", "content": turn["answer"][:3000]}])
             selected = payload.get("skill")
-            prompt = question
+            latest = {"role": "user", "content": question}
             if selected:
                 if not isinstance(selected, str) or len(selected) > 100:
                     raise ValueError("Choose an available production skill.")
@@ -66,8 +82,15 @@ class Conversations:
                     if payload.get("confirm_private_skill") is not True:
                         raise ValueError("Confirm that the selected private skill’s instructions may be shared with your AI host.")
                     guidance = self.knowledge.private_skill_guidance(selected)
-                prompt = "Use this Director workflow for my request.\n\n" + guidance[:16000] + "\n\nMy request:\n" + question
-            messages.append({"role": "user", "content": prompt})
+                latest = skill_message(guidance, question)
+            messages = [latest]
+            recent = [turn for turn in turns[-12:] if turn["answer"]]
+            for turn in reversed(recent):
+                candidate = [{"role": "user", "content": turn["question"][:3000]},
+                             {"role": "assistant", "content": turn["answer"][:3000]}, *messages]
+                if conversation_size(candidate) > MAX_CHAT_BYTES:
+                    break
+                messages = candidate
             host = payload.get("host", "codex")
             result = self.studio.handle("POST", "/api/studio/boards/" + board + "/chat",
                                         {"messages": messages, "host": host, "confirm": payload.get("confirm")})

@@ -397,6 +397,19 @@ class StudioTests(unittest.TestCase):
             with self.assertRaises(StudioError):
                 self.studio.handle("POST", path, payload)
 
+    def test_direct_chat_limits_the_utf8_bytes_sent_to_the_host(self):
+        path = "/api/studio/boards/" + self.board["id"] + "/chat"
+        with patch.object(self.studio, "_job") as queue:
+            self.studio.handle("POST", path, {"confirm": True, "messages": [
+                {"role": "user", "content": "\u754c" * 33000},
+            ]})
+            queue.assert_called_once()
+            with self.assertRaisesRegex(StudioError, "Conversation exceeds 100 KB"):
+                self.studio.handle("POST", path, {"confirm": True, "messages": [
+                    {"role": "user", "content": "\U0001f3ac" * 25000},
+                ]})
+            queue.assert_called_once()
+
     def test_subscription_host_uses_native_login_and_removes_api_keys(self):
         calls = []
         def runner(command, **kwargs):

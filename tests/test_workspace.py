@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -13,6 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -617,6 +619,63 @@ class WorkspaceHTTP(unittest.TestCase):
                 time.sleep(.02)
         self.assertEqual(turns[0]["answer"], "Use an establishing shot.")
         self.assertEqual(self.fetch("/api/chat/" + other)["turns"], [])
+
+    def test_chat_keeps_saved_turns_and_sends_recent_complete_pairs_within_budget(self):
+        board = self.fetch("/api/studio/boards")["boards"][0]["id"]
+        endpoint = "/api/chat/" + board
+        fixture = "\U0001f3ac" * 3000
+        questions = [f"Question {index} {fixture}" for index in range(8)]
+        answers = [f"Answer {index} {fixture}" for index in range(8)]
+        with closing(sqlite3.connect(self.server.chats.db)) as db, db:
+            db.executemany("INSERT INTO turns(board,question,job,answer,host) VALUES (?,?,?,?,?)",
+                           [(board, question, f"saved-{index}", answer, "codex")
+                            for index, (question, answer) in enumerate(zip(questions, answers))])
+
+        with patch.object(self.server.studio, "_host_run", return_value={"answer": "Fixture reply"}) as host_run:
+            self.fetch(endpoint, {"host": "claude", "question": "What should I cut next?", "confirm": True})
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                turns = self.fetch(endpoint)["turns"]
+                if turns[-1]["answer"] is not None:
+                    break
+                time.sleep(.02)
+
+        self.assertEqual(turns[-1]["answer"], "Fixture reply")
+        self.assertEqual([turn["question"] for turn in turns[:-1]], questions)
+        self.assertEqual([turn["answer"] for turn in turns[:-1]], answers)
+        host_run.assert_called_once()
+        options = host_run.call_args.args[1]
+        self.assertEqual(options["host"], "claude")
+        expected = []
+        for question, answer in zip(questions[-4:], answers[-4:]):
+            expected.extend([{"role": "user", "content": question[:3000]},
+                             {"role": "assistant", "content": answer[:3000]}])
+        self.assertEqual(options["messages"], [*expected, {"role": "user", "content": "What should I cut next?"}])
+
+    def test_chat_prioritizes_full_latest_question_with_maximum_private_guidance(self):
+        board = self.fetch("/api/studio/boards")["boards"][0]["id"]
+        endpoint = "/api/chat/" + board
+        question = "\U0001f3ac" * 10000
+        guidance = "\u754c" + "\x01" * 15999
+        with patch.object(self.server.knowledge, "private_skill_guidance", return_value=guidance), \
+             patch.object(self.server.studio, "_host_run", return_value={"answer": "Fixture reply"}) as host_run:
+            self.fetch(endpoint, {"host": "codex", "question": question, "skill": "private-fixture",
+                                  "confirm": True, "confirm_private_skill": True})
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                turns = self.fetch(endpoint)["turns"]
+                if turns[-1]["answer"] is not None:
+                    break
+                time.sleep(.02)
+
+        self.assertEqual(turns[-1]["answer"], "Fixture reply")
+        self.assertEqual(turns[-1]["question"], question)
+        host_run.assert_called_once()
+        messages = host_run.call_args.args[1]["messages"]
+        self.assertEqual(len(messages), 1)
+        self.assertTrue(messages[0]["content"].endswith("\n\nMy request:\n" + question))
+        self.assertIn("\u754c" + "\x01" * 100, messages[0]["content"])
+        self.assertLessEqual(len(json.dumps(messages, ensure_ascii=False).encode("utf-8")), 100_000)
 
     def motion_clip(self, name, color, source_id=None):
         path = Path(self.temp.name) / (name + ".mp4")
