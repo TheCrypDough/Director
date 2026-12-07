@@ -25,7 +25,7 @@ from .desk import Desk
 from .knowledge import Knowledge
 from .semantic_model import SemanticModel
 from .semantic_search import SemanticSearch
-from .studio import Studio
+from .studio import HiggsfieldReconnectRequired, Studio
 from .sharing import Sharing
 from .title_details import TitleDetails
 from .visual_search import VisualSearch
@@ -288,6 +288,8 @@ class Handler(BaseHTTPRequestHandler):
             self.dispatch()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
+        except HiggsfieldReconnectRequired as exc:
+            self.reply({"error": str(exc), "code": exc.code}, exc.status)
         except (ValueError, KeyError, FileNotFoundError, TypeError) as exc:
             status = getattr(exc, "status", 404 if isinstance(exc, (KeyError, FileNotFoundError)) else 400)
             self.reply({"error": str(exc)}, status)

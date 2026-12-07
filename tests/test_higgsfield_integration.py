@@ -36,6 +36,7 @@ class ProtectedHiggsfieldHTTP(unittest.TestCase):
             redirect = f"http://127.0.0.1:{port.getsockname()[1]}/oauth/higgsfield/callback"
         clock = [100.0]
         token_calls, mcp_calls = [], []
+        rejected_tools = {}
         first_access, second_access = "fixture-access-token-a", "fixture-access-token-b"
         first_refresh, second_refresh = "fixture-refresh-token-a", "fixture-refresh-token-b"
 
@@ -72,11 +73,22 @@ class ProtectedHiggsfieldHTTP(unittest.TestCase):
                     if method == "notifications/initialized":
                         return FixtureResponse({})
                     if method == "tools/list":
-                        result = {"tools": [{"name": "list_workspaces", "inputSchema": {"type": "object"}}]}
-                    elif method == "tools/call" and command["params"]["name"] == "list_workspaces":
-                        result = {"structuredContent": {"workspaces": [{"id": "workspace-fixture"}]}}
+                        result = {"tools": [{"name": name, "inputSchema": {"type": "object"}} for name in (
+                            "list_workspaces", "show_generations", "estimate_video_cost", "generate_video",
+                        )]}
+                    elif method == "tools/call":
+                        name = command["params"]["name"]
+                        status = rejected_tools.get(name)
+                        if status:
+                            raise HTTPError(RESOURCE, status, "provider details", {}, io.BytesIO(second_refresh.encode()))
+                        results = {
+                            "list_workspaces": {"workspaces": [{"id": "workspace-fixture"}]},
+                            "estimate_video_cost": {"cost": {"credits": 2}, "quote_ref": "fixture-quote"},
+                            "show_generations": {"items": [], "next_cursor": 12},
+                        }
+                        result = {"structuredContent": results[name]}
                     else:
-                        raise AssertionError("The fixture accepts only a workspace read")
+                        raise AssertionError("Unexpected MCP fixture request")
                 return FixtureResponse({"jsonrpc": "2.0", "id": command["id"], "result": result}, headers)
 
         def transport(*args, **kwargs):
@@ -135,11 +147,71 @@ class ProtectedHiggsfieldHTTP(unittest.TestCase):
                                  ["Bearer " + first_access, "Bearer " + second_access])
                 self.assertEqual([call[3] for call in mcp_calls if call[0] == "tools/call"],
                                  ["fixture-session-a", "fixture-session-b"])
+
+                recent = ROUTE + "/recent-videos"
+                page = api(recent, {})
+                rejected_tools["show_generations"] = 404
+                with self.assertRaises(HTTPError) as session_failure:
+                    api(recent, {"cursor": page["next_cursor"]})
+                self.assertEqual(session_failure.exception.code, 502)
+                self.assertEqual(api(ROUTE + "/oauth/status")["status"]["state"], "connected")
+                del rejected_tools["show_generations"]
+                self.assertEqual(api(recent, {"cursor": page["next_cursor"]})["videos"], [])
+
+                quote = api(ROUTE + "/call", {"name": "estimate_video_cost"})
+                other_quote = api(ROUTE + "/call", {"name": "estimate_video_cost"})
+
+                def approval(value):
+                    return {"name": "generate_video", "arguments": value["generation_arguments"],
+                            "quote_id": value["quote_id"], "confirm_spend": True}
+
+                rejected_tools["generate_video"] = 401
+                with self.assertRaises(HTTPError) as rejected:
+                    api(ROUTE + "/call", approval(quote))
+                self.assertEqual(rejected.exception.code, 409)
+                error = json.load(rejected.exception)
+                self.assertEqual(error["code"], "higgsfield_reconnect_required")
+                self.assertIn("sign in again", error["error"].lower())
+                failed_status = api("/api/studio/production/status")["higgsfield"]["oauth"]
+                self.assertEqual(failed_status["state"], "failed")
+                self.assertEqual(failed_status["message"], error["error"])
+
+                with self.assertRaises(HTTPError) as history:
+                    api(recent, {"cursor": page["next_cursor"]})
+                self.assertEqual(json.load(history.exception)["code"], error["code"])
+                for value in (quote, other_quote):
+                    with self.assertRaises(HTTPError):
+                        api(ROUTE + "/call", approval(value))
+                self.assertEqual(server.studio.quotes, {})
+                self.assertEqual([params["name"] for method, params, *_ in mcp_calls
+                                  if method == "tools/call"].count("generate_video"), 1)
+                self.assertEqual(len(token_calls), 2)
+                self.assertIsNone(server.studio.oauth.epoch())
+
+                sign_in = api(ROUTE + "/oauth/start", {})
+                state = parse_qs(urlsplit(sign_in["authorization_url"]).query)["state"][0]
+                with urlopen(redirect + "?" + urlencode({"state": state, "iss": ISSUER, "code": "fixture-reconnect"}),
+                             timeout=5) as response:
+                    self.assertEqual(response.status, 200)
+                outbound_count = len(mcp_calls)
+                with self.assertRaises(HTTPError) as stale_page:
+                    api(recent, {"cursor": page["next_cursor"]})
+                self.assertIn("history page expired", json.load(stale_page.exception)["error"])
+                with self.assertRaises(HTTPError) as stale_quote:
+                    api(ROUTE + "/call", approval(other_quote))
+                self.assertIn("Quote expired", json.load(stale_quote.exception)["error"])
+                self.assertEqual(len(mcp_calls), outbound_count)
+
+                rejected_tools["show_generations"] = 401
+                with self.assertRaises(HTTPError) as rejected_history:
+                    api(recent, {})
+                self.assertEqual(rejected_history.exception.code, 409)
+                self.assertEqual(json.load(rejected_history.exception), error)
                 status = api(ROUTE + "/oauth/disconnect", {})["status"]
                 self.assertEqual(status["state"], "idle")
                 with self.assertRaises(HTTPError):
                     api(ROUTE + "/call", call)
-                receipts = json.dumps([first, refreshed, status, server.studio.state])
+                receipts = json.dumps([first, refreshed, status, failed_status, error, server.studio.state])
                 self.assertNotIn(first_access, receipts)
                 self.assertNotIn(second_refresh, receipts)
                 self.assertNotIn("fixture-legacy-token", receipts)

@@ -116,6 +116,9 @@ function libraryClipPicker(api, pin, isActive, updateControls) {
   };
 }
 
+const higgsfieldReconnectRequired = 'higgsfield_reconnect_required';
+const higgsfieldConnectionChanged = 'higgsfield_connection_changed';
+
 function recentHiggsfieldVideos(api, jobId, isActive, isSaving, onChoice) {
   const results = node('div', undefined, 'production-recent-videos');
   results.id = 'production-recent-videos';
@@ -191,7 +194,8 @@ function recentHiggsfieldVideos(api, jobId, isActive, isSaving, onChoice) {
         (list.children[firstNew]?.firstElementChild || (!more.hidden ? more : browse)).focus();
       }
     } catch (error) {
-      if (request !== version || !isActive()) return;
+      if (request !== version || !isActive() ||
+          [higgsfieldReconnectRequired, higgsfieldConnectionChanged].includes(error.code)) return;
       status.classList.add('error');
       if (error.status === 409 && error.message.includes('history page expired')) {
         shown.clear();
@@ -241,7 +245,7 @@ function recentHiggsfieldVideos(api, jobId, isActive, isSaving, onChoice) {
   };
 }
 
-function completedClipForm({api, pin, state, refreshProductionClip}, isActive) {
+function completedClipForm({api, accountRequest, pin, state, refreshProductionClip}, isActive) {
   const maxSize = 32 * 1024 * 1024;
   const pinHint = 'Pin a shot to your storyboard before linking a library clip.';
   const source = node('select');
@@ -284,7 +288,7 @@ function completedClipForm({api, pin, state, refreshProductionClip}, isActive) {
   jobId.type = 'text';
   jobId.maxLength = 200;
   const jobField = field('Higgsfield job ID (optional)', jobId);
-  const recentVideos = recentHiggsfieldVideos(api, jobId, () => isActive() && fromHiggsfield(),
+  const recentVideos = recentHiggsfieldVideos(accountRequest, jobId, () => isActive() && fromHiggsfield(),
     () => saving, () => {
       report('');
       updateControls();
@@ -450,11 +454,14 @@ function completedClipForm({api, pin, state, refreshProductionClip}, isActive) {
           payload.video_base64 = await file64(clip);
           payload.title ||= clip.name.replace(/\.mp4$/i, '').slice(0, 300);
         }
-        result = await api(`${path}/${higgsfield ? 'import-higgsfield-clip' : 'import-clip'}`, payload);
+        result = higgsfield
+          ? await accountRequest(`${path}/import-higgsfield-clip`, payload, {localReceipt: true})
+          : await api(`${path}/import-clip`, payload);
         const keep = destination.value;
+        const keepHiggsfield = higgsfield && fromHiggsfield();
         form.reset();
         recentVideos.reset();
-        if (higgsfield) source.value = 'higgsfield';
+        if (keepHiggsfield) source.value = 'higgsfield';
         destination.value = keep;
         chosenFile();
       }
@@ -465,6 +472,7 @@ function completedClipForm({api, pin, state, refreshProductionClip}, isActive) {
       else toast(text);
       await refreshProductionClip(result.board);
     } catch (error) {
+      if ([higgsfieldReconnectRequired, higgsfieldConnectionChanged].includes(error.code)) return;
       const text = error.status || error.message === 'Couldn’t read file.'
         ? error.message
         : higgsfield ? 'Couldn’t confirm the clip was added. Try importing the same Higgsfield job again.'
@@ -586,6 +594,28 @@ function higgsfieldAccount(api, setConnected) {
   return {
     element,
     update,
+    async request(path, payload, {localReceipt = false} = {}) {
+      const current = revision;
+      const native = status.state === 'connected';
+      const changed = () => native && (disposed || busy || current !== revision || status.state !== 'connected');
+      const changedError = () => Object.assign(Error('The Higgsfield connection changed.'), {code: higgsfieldConnectionChanged});
+      if (changed()) throw changedError();
+      let result;
+      try {
+        result = await api(path, payload);
+      } catch (error) {
+        if (changed()) throw changedError();
+        if (error.code === higgsfieldReconnectRequired && native) {
+          revision += 1;
+          update({configured: true, state: 'failed', message: error.message});
+          signIn.focus();
+        }
+        throw error;
+      }
+      // Clip import returns the saved local board and needs to refresh it after a connection change.
+      if (!localReceipt && changed()) throw changedError();
+      return result;
+    },
     dispose() { disposed = true; revision += 1; clearTimeout(timer); },
   };
 }
@@ -606,7 +636,10 @@ export function mountProduction(container, board, ctx) {
   };
   const run = async (control, work, enabled = () => true) => {
     control.disabled = true;
-    try { await work(); } catch (error) { message(error.message, true); }
+    try { await work(); }
+    catch (error) {
+      if (![higgsfieldReconnectRequired, higgsfieldConnectionChanged].includes(error.code)) message(error.message, true);
+    }
     finally { if (alive) control.disabled = !enabled(); }
   };
   const save = async () => {
@@ -800,7 +833,8 @@ export function mountProduction(container, board, ctx) {
   setup.append(node('pre', 'Codex:\ncodex mcp add higgsfield --url https://mcp.higgsfield.ai/mcp\ncodex mcp login higgsfield\n\nClaude Code:\nclaude mcp add --transport http higgsfield https://mcp.higgsfield.ai/mcp\nThen open Claude Code and use /mcp to sign in.', 'production-plan'));
   const docs = node('a', 'Official Higgsfield connection guide');
   docs.href = 'https://higgsfield.ai/enterprise-help-center/platform/integrations'; docs.target = '_blank'; docs.rel = 'noreferrer'; setup.append(docs);
-  const clipForm = completedClipForm({api, pin, state, refreshProductionClip}, isActive);
+  const accountRequest = (...args) => account.request(...args);
+  const clipForm = completedClipForm({api, accountRequest, pin, state, refreshProductionClip}, isActive);
 
   const advanced = node('details', undefined, 'production-setup');
   advanced.append(node('summary', 'Direct server-side MCP connection'));
@@ -811,7 +845,7 @@ export function mountProduction(container, board, ctx) {
   const raw = node('pre', '', 'production-plan');
   const showRaw = (result) => { raw.textContent = JSON.stringify(result, null, 2); };
   const discover = button('Discover live video models', () => run(discover, async () => {
-    const discovery = await api('/api/studio/higgsfield/discover', {});
+    const discovery = await accountRequest('/api/studio/higgsfield/discover', {});
     const toolNames = new Set(discovery.tools.map(tool => tool.name));
     if (!toolNames.has('models_explore') && !toolNames.has('models_list')) {
       throw new Error('Higgsfield’s video model catalog is unavailable through this connection.');
@@ -820,7 +854,7 @@ export function mountProduction(container, board, ctx) {
     const request = toolNames.has('models_explore')
       ? {name: 'models_explore', arguments: {action: 'list', ...filters}}
       : {name: 'models_list', arguments: filters};
-    const result = await api('/api/studio/higgsfield/call', request);
+    const result = await accountRequest('/api/studio/higgsfield/call', request);
     showRaw(result);
   }));
   const approval = node('input'); approval.type = 'checkbox';
@@ -833,9 +867,16 @@ export function mountProduction(container, board, ctx) {
   const submit = button('Submit approved video job', () => run(submit, async () => {
     if (!quote || !approval.checked) throw new Error('Obtain a quote and explicitly approve its displayed credit cost.');
     const accepted = quote; quote = null; submit.disabled = true; approval.checked = false;
-    const result = await api('/api/studio/higgsfield/call', {name: 'generate_video', arguments: accepted.generation_arguments, quote_id: accepted.quote_id, confirm_spend: true});
-    showRaw(result);
-    message('Provider response received. A job is submitted only if the response contains a real job ID. For an unknown outcome, check status before any retry.');
+    try {
+      const result = await accountRequest('/api/studio/higgsfield/call', {name: 'generate_video', arguments: accepted.generation_arguments, quote_id: accepted.quote_id, confirm_spend: true});
+      showRaw(result);
+      message('Provider response received. A job is submitted only if the response contains a real job ID. For an unknown outcome, check status before any retry.');
+    } catch (error) {
+      if (![higgsfieldReconnectRequired, higgsfieldConnectionChanged].includes(error.code)) throw error;
+      const text = 'Director could not confirm this submission. Check the submitting account’s Higgsfield job history before submitting again.';
+      if (isActive()) message(text, true);
+      else toast(text);
+    }
   }, canSubmit));
   submit.disabled = true;
   approval.addEventListener('change', () => { submit.disabled = !canSubmit(); });
@@ -844,7 +885,7 @@ export function mountProduction(container, board, ctx) {
     quoteReview.textContent = '';
     const revision = argumentsRevision;
     const arguments_ = JSON.parse(args.value);
-    const result = await api('/api/studio/higgsfield/call', {name: 'estimate_video_cost', arguments: arguments_, confirm_reference_upload: importConsent.checked});
+    const result = await accountRequest('/api/studio/higgsfield/call', {name: 'estimate_video_cost', arguments: arguments_, confirm_reference_upload: importConsent.checked});
     if (!alive || revision !== argumentsRevision) return;
     quoteReview.textContent = JSON.stringify(result, null, 2);
     if (result.quote_id) { quote = result; approval.checked = false; message(`Quote: ${result.credits} credits. Review the quoted parameters before approving. Expires in ten minutes.`); }
@@ -858,7 +899,7 @@ export function mountProduction(container, board, ctx) {
   const jobId = node('input'); jobId.type = 'text'; jobId.placeholder = 'Returned Higgsfield job ID';
   const status = button('Check job status', () => run(status, async () => {
     if (!jobId.value.trim()) throw new Error('Enter a real job ID returned by Higgsfield.');
-    showRaw(await api('/api/studio/higgsfield/call', {name: 'jobs_wait', arguments: {jobs: [{index: 0, job_id: jobId.value.trim()}], timeout_seconds: 0}}));
+    showRaw(await accountRequest('/api/studio/higgsfield/call', {name: 'jobs_wait', arguments: {jobs: [{index: 0, job_id: jobId.value.trim()}], timeout_seconds: 0}}));
   }));
   advanced.append(discover, field('Video parameters · use the live schema and model IDs', args), importLabel, quoteButton, quoteReview, approveLabel, submit, field('Existing video job', jobId), status, raw);
   const account = higgsfieldAccount(api, connected => {

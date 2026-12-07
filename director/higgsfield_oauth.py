@@ -32,12 +32,15 @@ DEFAULT_REDIRECT_URI = "http://127.0.0.1:17843/oauth/higgsfield/callback"
 PENDING_SECONDS = 300
 REQUEST_TIMEOUT = 10
 MAX_TOKEN_RESPONSE_BYTES = 64 * 1024
+RECONNECT_REQUIRED = "higgsfield_reconnect_required"
+RECONNECT_MESSAGE = "Higgsfield rejected the connection. Sign in again to continue."
 
 
 class OAuthError(ValueError):
-    def __init__(self, message, status=409):
+    def __init__(self, message, status=409, *, code=None):
         super().__init__(message)
         self.status = status
+        self.code = code
 
 
 class _RejectRedirects(urllib.request.HTTPRedirectHandler):
@@ -231,16 +234,16 @@ class HiggsfieldOAuth:
         if attempt is not None and attempt.listener is not None:
             attempt.listener.stop()
 
-    def _lose_connection(self, message):
+    def _lose_connection(self, message, *, code=None):
         self._tokens = None
         self._epoch = None
-        self._failure = message
+        self._failure = (message, code) if message else None
 
     def _expire(self):
         now = self._clock()
         if self._attempt is not None and self._attempt.deadline <= now:
             self._cancel()
-            self._failure = "The Higgsfield connection request expired. Try connecting again."
+            self._lose_connection("The Higgsfield connection request expired. Try connecting again.")
         if self._tokens is not None and not self._tokens.refresh and self._tokens.expires_at <= now:
             self._lose_connection("The Higgsfield connection expired. Connect again.")
 
@@ -254,7 +257,8 @@ class HiggsfieldOAuth:
             if self._attempt is not None:
                 state = "pending"
             elif self._failure:
-                return {"configured": True, "state": "failed", "message": self._failure}
+                message, _ = self._failure
+                return {"configured": True, "state": "failed", "message": message}
             elif self._tokens is not None:
                 state = "connected"
             else:
@@ -287,8 +291,9 @@ class HiggsfieldOAuth:
                     threading.Thread(target=attempt.listener.run, name="director-higgsfield-oauth", daemon=True).start()
                 except (OSError, RuntimeError):
                     self._cancel()
-                    self._failure = "Director could not open the Higgsfield callback port. Free that port and try again."
-                    raise OAuthError(self._failure) from None
+                    message = "Director could not open the Higgsfield callback port. Free that port and try again."
+                    self._lose_connection(message)
+                    raise OAuthError(message) from None
                 self._failure = None
             return {"authorization_url": self._attempt.authorization_url, "status": self.status()}
 
@@ -330,7 +335,7 @@ class HiggsfieldOAuth:
                 return 409
             self._cancel()
             if tokens is None:
-                self._failure = message
+                self._lose_connection(message)
                 return failure_status
             self._tokens = tokens
             self._epoch = secrets.token_urlsafe(24)
@@ -362,7 +367,8 @@ class HiggsfieldOAuth:
             return _Tokens(access, refresh, self._clock() + expires)
         except urllib.error.HTTPError as error:
             if _invalid_refresh(error, refreshing=old_refresh is not None):
-                raise OAuthError("The Higgsfield connection expired. Connect again.") from None
+                raise OAuthError("The Higgsfield connection expired. Sign in again to continue.",
+                                 code=RECONNECT_REQUIRED) from None
         except (HTTPException, OSError, ValueError, OverflowError, RecursionError):
             pass
         raise OAuthError("Higgsfield could not complete the token exchange. Try again.", 502) from None
@@ -372,6 +378,9 @@ class HiggsfieldOAuth:
             current = self.status()
             tokens = self._tokens
             if tokens is None:
+                if self._failure:
+                    message, code = self._failure
+                    raise OAuthError(message, code=code)
                 raise OAuthError(current.get("message", "Connect your Higgsfield account in Director first."))
             if tokens.expires_at <= self._clock():
                 try:
@@ -379,7 +388,7 @@ class HiggsfieldOAuth:
                                             old_refresh=tokens.refresh)
                 except OAuthError as error:
                     if error.status == 409:
-                        self._lose_connection(str(error))
+                        self._lose_connection(str(error), code=error.code)
                     raise
                 self._tokens = tokens
                 self._failure = None
@@ -389,6 +398,10 @@ class HiggsfieldOAuth:
         with self.lock:
             self._expire()
             return self._epoch
+
+    def reject(self):
+        with self.lock:
+            self._lose_connection(RECONNECT_MESSAGE, code=RECONNECT_REQUIRED)
 
     def disconnect(self):
         with self.lock:

@@ -1539,8 +1539,10 @@ function writeDeck(file, images, stem) {
   await inspector.getByRole('link', {name:'Download clip',exact:true}).waitFor();
   await page.locator('#close-dialog').click();
   await page.locator('.knowledge-card').filter({hasText:'Oversized Link'}).click();
+  await page.locator('.knowledge-detail').getByRole('heading', {name:'Oversized Link',exact:true}).waitFor();
   await documentPages.getByText('Page 1 of 2', {exact:true}).waitFor();
   await documentPages.getByRole('button', {name:'Next page',exact:true}).click();
+  await documentPages.getByText('Page 2 of 2', {exact:true}).waitFor();
   assert.match(await documentText.textContent(), /\[Inactive nested still\]/);
   assert.equal(await page.getByRole('link', {name:'Inactive nested still',exact:true}).count(), 0);
   check('Field guide opens timed clips, pages large Markdown and CSV files, and restores the prior page and scroll');
@@ -2489,6 +2491,77 @@ function writeDeck(file, images, stem) {
       }
       assert.deepEqual(oauthCalls, ['POST start', 'GET status', 'GET status', 'POST disconnect']);
       assert.equal(context.pages().length, initialTabs);
+
+      const reconnect = 'Higgsfield rejected the connection. Sign in again to continue.';
+      const rejectedConnection = {status: 409, json: {error: reconnect, code: 'higgsfield_reconnect_required'}};
+      const connect = async () => {
+        await signIn.click();
+        await continueSignIn.waitFor();
+        oauthState = 'connected';
+        await poll();
+        await clipSource.selectOption({label: 'Completed Higgsfield job'});
+      };
+      await connect();
+      let holdRejectedPage;
+      const heldRejectedPage = new Promise(resolve => { holdRejectedPage = resolve; });
+      let holdOldDiscovery;
+      const heldOldDiscovery = new Promise(resolve => { holdOldDiscovery = resolve; });
+      const unexpectedCatalogCalls = [];
+      await page.route(recentVideosRoute, route => holdRejectedPage(route));
+      await page.route(discoveryRoute, route => holdOldDiscovery(route));
+      await page.route(toolRoute, route => {
+        unexpectedCatalogCalls.push(route.request().postDataJSON());
+        return route.fulfill({json: {result: {models: ['unexpected-account-model']}}});
+      });
+      try {
+        await page.getByRole('button', {name: 'Browse recent completed videos', exact: true}).click();
+        const rejectedPage = await heldRejectedPage;
+        await discoverModels.click();
+        const oldDiscovery = await heldOldDiscovery;
+        await page.getByRole('button', {name: 'Disconnect Director', exact: true}).click();
+        await signIn.waitFor();
+        await connect();
+        const [lateRejection] = await Promise.all([
+          page.waitForResponse(response => response.url().endsWith('/higgsfield/recent-videos')),
+          rejectedPage.fulfill(rejectedConnection),
+        ]);
+        await lateRejection.finished();
+        const [lateDiscovery] = await Promise.all([
+          page.waitForResponse(response => response.url().endsWith('/higgsfield/discover')),
+          oldDiscovery.fulfill({json: {tools: [{name: 'models_explore'}]}}),
+        ]);
+        await lateDiscovery.finished();
+        await page.clock.runFor(2400);
+        assert(await page.getByText('Connected to Higgsfield.', {exact: true}).isVisible());
+        assert.equal(await clipSource.inputValue(), 'higgsfield');
+        assert.equal(await page.getByText(reconnect, {exact: true}).count(), 0);
+        assert.deepEqual(unexpectedCatalogCalls, []);
+      } finally {
+        await page.unroute(recentVideosRoute);
+        await page.unroute(discoveryRoute);
+        await page.unroute(toolRoute);
+      }
+      let rejectionRequests = 0;
+      await page.route(recentVideosRoute, route => {
+        rejectionRequests += 1;
+        oauthState = 'failed';
+        return route.fulfill(rejectedConnection);
+      });
+      try {
+        const previousCalls = [...oauthCalls];
+        await page.getByRole('button', {name: 'Browse recent completed videos', exact: true}).click();
+        await page.getByText(reconnect, {exact: true}).waitFor();
+        assert(await signIn.evaluate(button => document.activeElement === button));
+        assert.equal(await remoteClipOption.count(), 0);
+        assert.equal(await directPanel.isVisible(), false);
+        assert(await completedMP4.isVisible());
+        assert.equal(await page.getByRole('button', {name: 'Try again', exact: true}).count(), 0);
+        await page.clock.runFor(2400);
+        assert.equal(rejectionRequests, 1);
+        assert.deepEqual(oauthCalls, previousCalls);
+      } finally {
+        await page.unroute(recentVideosRoute);
+      }
     } finally {
       await page.clock.resume();
     }
@@ -2498,6 +2571,8 @@ function writeDeck(file, images, stem) {
   }
   check('opt-in Higgsfield sign-in polls locally, unlocks account tools only when connected, and restores Local MP4 on disconnect');
   check('Higgsfield disconnect discards a recent-video response from the previous account');
+  check('A previous Higgsfield connection’s late rejection and discovery cannot affect a newly signed-in account');
+  check('A rejected Higgsfield picker request clears account controls and focuses sign-in without a retry');
 
   const allLibraryClips = url => url.pathname === '/api/shots' && url.searchParams.get('collection') === 'all' &&
     url.searchParams.get('motion') === 'clip' && url.searchParams.get('q') === '';
