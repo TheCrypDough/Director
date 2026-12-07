@@ -15,11 +15,23 @@ const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'director-browser-smoke-')
 const hosted = path.join(fixture, 'static-output');
 const workspace = path.join(fixture, 'private');
 const inbox = path.join(fixture, 'Decks cinéma');
+const noticesFixture = path.join(fixture, 'tuesday-drops.xml');
 fs.mkdirSync(hosted);
 fs.mkdirSync(inbox);
+fs.copyFileSync(path.join(__dirname, 'fixtures', 'shotdeck_tuesday_drops.xml'), noticesFixture);
 const python = process.env.PYTHON || 'python';
 execFileSync(python, ['desktop_launcher.py', '--set-shotdeck-inbox', inbox, '--data-dir', workspace], {cwd: root});
-const server = spawn(python, ['-m', 'director', '--port', '0', '--no-browser', '--data-dir', workspace], {
+const launchFixtureServer = [
+  'import sys',
+  'from pathlib import Path',
+  'from director import shotdeck_notices',
+  'fixture = Path(sys.argv.pop(1))',
+  'shotdeck_notices.fetch_feed = lambda etag: (fixture.read_bytes(), None)',
+  'shotdeck_notices.REFRESH_TTL = 1',
+  'from director.server import main',
+  'main()',
+].join('\n');
+const server = spawn(python, ['-c', launchFixtureServer, noticesFixture, '--port', '0', '--no-browser', '--data-dir', workspace], {
   cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
   env: {...process.env, HIGGSFIELD_MCP_ACCESS_TOKEN: '', DIRECTOR_HIGGSFIELD_CLIENT_ID: '',
     DIRECTOR_HIGGSFIELD_REDIRECT_URI: '', DIRECTOR_SHARE_DIR: hosted,
@@ -815,12 +827,28 @@ function writeDeck(file, images, stem) {
   await inboxStatus.getByText('Decks cinéma', {exact: true}).waitFor();
   assert(!(await inboxStatus.textContent()).includes(fixture));
   await inboxStatus.getByText('1 deck processed', {exact: true}).waitFor();
+  const notices = page.getByRole('region', {name: 'ShotDeck Tuesday Drops', exact: true});
+  const latestNotice = notices.getByRole('link', {name: 'Studio stories & screen tests', exact: true});
+  await latestNotice.waitFor();
+  assert.equal(await latestNotice.getAttribute('href'), 'https://community.shotdeck.com/tuesday-drops/studio-stories/');
+  assert.equal(await notices.locator('time').first().getAttribute('datetime'), '2026-12-01');
+  assert.equal(await notices.getByRole('listitem').count(), 2);
+  assert.equal(await notices.locator('img').count(), 0);
+  assert(!(await notices.textContent()).includes('Article-only description.'));
+  fs.unlinkSync(noticesFixture);
+  await delay(1100);
+  await page.clock.fastForward(2000);
+  await notices.getByText('Showing the last saved notices.', {exact: true}).waitFor();
+  await latestNotice.waitFor();
   fs.writeFileSync(path.join(inbox, 'retry-fixture.zip'), 'Incomplete ZIP');
   await page.getByRole('button', {name: 'Refresh now', exact: true}).click();
   await inboxStatus.getByText('1 deck processed · 1 awaiting retry', {exact: true}).waitFor();
   await inboxStatus.getByText(/retry-fixture\.zip/).waitFor();
   await page.reload();
   await inboxStatus.getByText(/retry-fixture\.zip/).waitFor();
+  await notices.getByText('Showing the last saved notices.', {exact: true}).waitFor();
+  await latestNotice.waitFor();
+  check('Shot sources refreshes dated ShotDeck links while visible and keeps cached notices through failure and reload');
   check('Shot sources shows the selected folder name, import count, and retry error after reload');
   fs.unlinkSync(path.join(inbox, 'retry-fixture.zip'));
 

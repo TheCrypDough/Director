@@ -1231,8 +1231,59 @@ function importShot(ctx) {
     }
   });
 }
-async function mountSources(el, ctx, lastRefresh) {
+function watchTuesdayDrops(section, ctx, signal, backgroundRefresh) {
+  const status = $("[role=status]", section);
+  const list = $(".tuesday-drop-list", section);
+  const formatDate = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeZone: "UTC"});
+  let timer, nextCheck = 0, checking = false, stopped = false;
+
+  function schedule() {
+    clearTimeout(timer);
+    if (stopped || checking || document.hidden || !Number.isFinite(nextCheck)) return;
+    const wait = nextCheck - Date.now();
+    if (wait > 0) timer = setTimeout(schedule, wait);
+    else void update();
+  }
+
+  async function update() {
+    checking = true;
+    let retry = backgroundRefresh ? 300 : null;
+    try {
+      const {status: state, notices, refresh_after} = await ctx.api("/api/shotdeck/tuesday-drops", {});
+      if (stopped) return;
+      list.innerHTML = notices.map(({date, title, url}) =>
+        `<li><time datetime="${h(date)}">${h(formatDate.format(new Date(date + "T00:00:00Z")))}</time>
+          <a href="${h(url)}" target="_blank" rel="noopener noreferrer">${h(title)}</a></li>`
+      ).join("");
+      status.textContent = state === "stale" ? "Showing the last saved notices."
+        : state === "unavailable" ? "Recent notices are unavailable." : "";
+      retry = refresh_after;
+    } catch {
+      if (!stopped) status.textContent = list.childElementCount
+        ? "Showing the last saved notices." : "Recent notices are unavailable.";
+    } finally {
+      checking = false;
+      nextCheck = retry === null ? Infinity : Date.now() + retry * 1000;
+      schedule();
+    }
+  }
+
+  function stop() {
+    stopped = true;
+    clearTimeout(timer);
+    document.removeEventListener("visibilitychange", schedule);
+    signal.removeEventListener("abort", stop);
+  }
+
+  document.addEventListener("visibilitychange", schedule);
+  signal.addEventListener("abort", stop, {once: true});
+  schedule();
+  return stop;
+}
+
+async function mountSources(el, ctx, signal, lastRefresh) {
   const status = await ctx.api("/api/sources");
+  if (signal.aborted) return;
   const inbox = status.shotdeck_inbox;
   const folder = `<code>${h(inbox.folder)}</code>`;
   const inboxLocation = inbox.custom_folder
@@ -1252,7 +1303,21 @@ async function mountSources(el, ctx, lastRefresh) {
       <p id="inbox-process-status" role="status"></p>
     </div>
   </section>`;
-  el.innerHTML = `<header class="page-head"><div><h1>Shot sources</h1><p class="subhead">New references arrive while Director is running.</p></div><button class="primary" id="sync">Refresh now</button></header><p role="status" id="sync-status">${status.scheduler_running ? "Automatic refresh is on." : "Background refresh is off for this session."}</p><div class="sources">${inboxRow}${status.sources.map((s) => `<section class="source-row"><div><h2>${h(s.name)}</h2><p>${h(s.status)}${s.last_success ? " / " + h(new Date(s.last_success).toLocaleString()) : ""}</p>${s.last_error ? `<p>${h(s.last_error)}</p>` : ""}</div><label>Every <input type="number" min="1" max="720" aria-label="Refresh interval in hours" value="${h(s.interval_hours)}" data-interval="${h(s.id)}"> hours</label><label><input type="checkbox" data-feed="${h(s.id)}" ${s.enabled ? "checked" : ""}> Enabled</label></section>`).join("")}</div><form id="add-feed" class="stack"><h2>Add a shot feed</h2><label>Name<input name="name" required></label><label>Public HTTPS JSON feed<input name="url" type="url" required placeholder="https://…"></label><button>Add feed</button></form>`;
+  const noticesRow = `<section class="source-row" aria-labelledby="shotdeck-notices">
+    <div>
+      <h2 id="shotdeck-notices">ShotDeck Tuesday Drops</h2>
+      <p>Announcements about new titles and collections.</p>
+      <p role="status">Checking for recent notices…</p>
+      <ul class="tuesday-drop-list" role="list"></ul>
+      <p><a href="${shotDeckNewReleases}" target="_blank" rel="noopener noreferrer">Browse the Tuesday Drops archive</a></p>
+    </div>
+  </section>`;
+  el.innerHTML = `<header class="page-head"><div><h1>Shot sources</h1><p class="subhead">New references arrive while Director is running.</p></div><button class="primary" id="sync">Refresh now</button></header><p role="status" id="sync-status">${status.scheduler_running ? "Automatic refresh is on." : "Background refresh is off for this session."}</p><div class="sources">${inboxRow}${noticesRow}${status.sources.map((s) => `<section class="source-row"><div><h2>${h(s.name)}</h2><p>${h(s.status)}${s.last_success ? " / " + h(new Date(s.last_success).toLocaleString()) : ""}</p>${s.last_error ? `<p>${h(s.last_error)}</p>` : ""}</div><label>Every <input type="number" min="1" max="720" aria-label="Refresh interval in hours" value="${h(s.interval_hours)}" data-interval="${h(s.id)}"> hours</label><label><input type="checkbox" data-feed="${h(s.id)}" ${s.enabled ? "checked" : ""}> Enabled</label></section>`).join("")}</div><form id="add-feed" class="stack"><h2>Add a shot feed</h2><label>Name<input name="name" required></label><label>Public HTTPS JSON feed<input name="url" type="url" required placeholder="https://…"></label><button>Add feed</button></form>`;
+  const stopNotices = watchTuesdayDrops($("#shotdeck-notices", el).closest("section"), ctx, signal, status.scheduler_running);
+  const remount = (refresh) => {
+    stopNotices();
+    return mountSources(el, ctx, signal, refresh);
+  };
   const sync = $("#sync", el);
   const processInbox = $("#process-inbox", el);
   function refreshAction(button, endpoint, statusId, pending) {
@@ -1265,7 +1330,7 @@ async function mountSources(el, ctx, lastRefresh) {
       feedback.textContent = pending;
       try {
         const result = await ctx.api(endpoint, {});
-        if (button.isConnected) await mountSources(el, ctx, { buttonId: button.id, statusId, result });
+        if (button.isConnected) await remount({ buttonId: button.id, statusId, result });
       } catch (error) {
         feedback.textContent = previous;
         throw error;
@@ -1309,7 +1374,7 @@ async function mountSources(el, ctx, lastRefresh) {
             },
           ],
         });
-        await mountSources(el, ctx);
+        await remount();
       })),
   );
   $("#add-feed", el).onsubmit = guard(async (e) => {
@@ -1317,7 +1382,7 @@ async function mountSources(el, ctx, lastRefresh) {
     await ctx.api("/api/sources", {
       sources: [{ ...formValues(e.target), kind: "json", enabled: true }],
     });
-    await mountSources(el, ctx);
+    await remount();
   });
 }
 

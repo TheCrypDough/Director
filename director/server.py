@@ -19,6 +19,7 @@ from . import __version__
 from .runtime import WorkspaceInUse, WorkspaceLock, default_data_dir
 from .catalog import Catalog, FACET_FIELDS
 from .shotdeck import MAX_ARCHIVE, initialize_private_feed, private_feed, receive_deck
+from .shotdeck_notices import TuesdayDrops
 from .chat import Conversations
 from .desk import Desk
 from .knowledge import Knowledge
@@ -47,6 +48,7 @@ class LocalServer(ThreadingHTTPServer):
             self.origin = f"http://127.0.0.1:{self.server_port}"
             self.catalog = Catalog(data_dir)
             initialize_private_feed(self.catalog)
+            self.shotdeck_notices = TuesdayDrops(data_dir, refresh_enabled=schedule)
             self.title_details = TitleDetails(self.catalog)
             self.studio = Studio(data_dir, self.catalog)
             self.knowledge = Knowledge(data_dir)
@@ -68,6 +70,8 @@ class LocalServer(ThreadingHTTPServer):
 
     def server_close(self):
         try:
+            if hasattr(self, "shotdeck_notices"):
+                self.shotdeck_notices.close()
             if hasattr(self, "studio"):
                 self.studio.close_oauth()
             if hasattr(self, "catalog"):
@@ -235,6 +239,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(server.catalog.source_status())
         if path == "/api/sources" and method == "POST":
             return self.reply(server.catalog.configure_sources(params))
+        if path == "/api/shotdeck/tuesday-drops" and method == "POST":
+            return self.reply(server.shotdeck_notices.recent())
         if path == "/api/sync" and method == "POST":
             return self.reply(server.catalog.sync())
         if method == "GET" and (match := re.fullmatch(r"/api/studio/boards/([0-9a-f]{32})/deck\.zip", path)):
