@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest.mock import patch
 
 from director import __version__
-from director.higgsfield_oauth import HiggsfieldOAuth, OAuthError
+from director.higgsfield_oauth import HiggsfieldOAuth, OAuthError, RECONNECT_REQUIRED
 
 
 CLIENT = "https://director.example/oauth/client-metadata.json"
@@ -283,8 +283,12 @@ class HiggsfieldOAuthTests(unittest.TestCase):
         with self.assertRaises(OAuthError) as failure:
             self.oauth.connection()
         self.assertEqual(failure.exception.status, 409)
+        self.assertEqual(failure.exception.code, RECONNECT_REQUIRED)
         self.assertIsNone(self.oauth.epoch())
         self.assertNotIn("private-code", str(failure.exception))
+        with self.assertRaises(OAuthError) as retry:
+            self.oauth.connection()
+        self.assertEqual(retry.exception.code, RECONNECT_REQUIRED)
 
     def test_close_and_disconnect_can_run_under_lifecycle_lock(self):
         fields = self.begin()

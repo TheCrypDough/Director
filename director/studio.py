@@ -30,7 +30,7 @@ from contextlib import contextmanager, nullcontext, suppress
 from .catalog import MAX_IMAGE, image_extension
 from .desk import MAX_CLIP_BYTES
 from .higgsfield_media import fetch_completed_mp4
-from .higgsfield_oauth import HiggsfieldOAuth, OAuthError
+from .higgsfield_oauth import HiggsfieldOAuth, OAuthError, RECONNECT_MESSAGE, RECONNECT_REQUIRED
 
 
 MCP_URL = "https://mcp.higgsfield.ai/mcp"
@@ -67,6 +67,13 @@ class StudioError(ValueError):
     def __init__(self, message, status=400):
         super().__init__(message)
         self.status = status
+
+
+class HiggsfieldReconnectRequired(StudioError):
+    code = RECONNECT_REQUIRED
+
+    def __init__(self, message=RECONNECT_MESSAGE):
+        super().__init__(message, 409)
 
 
 def production_job_id(value):
@@ -264,9 +271,9 @@ class RemoteMCP:
             if self._access_token is not None and error.code in {401, 404}:
                 self.session = None
                 self.tools = {}
-                recovery = ("Reconnect the direct connection in Director."
-                            if error.code == 401 else "Open the direct connection again before sending a new request.")
-                raise StudioError(f"Higgsfield MCP returned HTTP {error.code}. {recovery}", 502) from None
+                if error.code == 401:
+                    raise HiggsfieldReconnectRequired() from None
+                raise StudioError("Higgsfield MCP returned HTTP 404. Open the direct connection again before sending a new request.", 502) from None
             raise StudioError(f"Higgsfield MCP returned HTTP {error.code}; reconnect in your host if authorization expired.", 502) from None
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
             raise StudioError(f"Higgsfield MCP connection failed ({type(error).__name__}). A generation timeout has an unknown outcome; check status before retrying.", 502) from None
@@ -734,6 +741,8 @@ class Studio:
         with self._higgsfield_client() as (client, _):
             try:
                 result = client.call("jobs_wait", {"jobs": [{"index": 0, "job_id": job_id}], "timeout_seconds": 0})
+            except HiggsfieldReconnectRequired:
+                raise
             except StudioError as error:
                 raise StudioError("Could not check the Higgsfield job. Verify the direct server connection and job ID.", error.status) from None
             job = self._higgsfield_waited_job(result, job_id)
@@ -764,6 +773,8 @@ class Studio:
     def _higgsfield_history_video_url(client, job_id):
         try:
             result = client.call("job_status", {"jobId": job_id})
+        except HiggsfieldReconnectRequired:
+            raise
         except StudioError as error:
             raise StudioError("Could not check this historical Higgsfield job. Try again or use Local MP4.", error.status) from None
         body = tool_body(result) if isinstance(result, dict) and not result.get("isError") else {}
@@ -999,6 +1010,8 @@ class Studio:
                     cursor = self._open_history_cursor(supplied_cursor, page_key)
                     arguments["cursor"] = cursor
                 response = client.call("show_generations", arguments)
+        except HiggsfieldReconnectRequired:
+            raise
         except StudioError as error:
             if error.status == 409:
                 raise
@@ -1111,6 +1124,8 @@ class Studio:
             except OAuthError as error:
                 if self.oauth.epoch() is None:
                     self._clear_native_higgsfield()
+                if error.code == RECONNECT_REQUIRED:
+                    raise HiggsfieldReconnectRequired(str(error)) from None
                 raise StudioError(str(error), error.status) from None
             identity = (epoch, hashlib.sha256(token.encode()).digest())
             if self._native_mcp is None or self._native_mcp[0] != identity:
@@ -1119,7 +1134,12 @@ class Studio:
                 client = RemoteMCP(access_token=token)
                 client._before_dispatch = self._require_open_workspace
                 self._native_mcp = (identity, client)
-            yield self._native_mcp[1], ("oauth", epoch)
+            try:
+                yield self._native_mcp[1], ("oauth", epoch)
+            except HiggsfieldReconnectRequired:
+                self.oauth.reject()
+                self._clear_native_higgsfield()
+                raise
 
     def file(self, path: str):
         if not path.startswith("/exports/"):

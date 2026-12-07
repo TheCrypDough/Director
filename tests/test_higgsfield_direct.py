@@ -9,7 +9,7 @@ import urllib.error
 from unittest.mock import ANY, Mock, call, patch
 
 from director.higgsfield_oauth import OAuthError
-from director.studio import MCP_URL, RemoteMCP, Studio, StudioError
+from director.studio import HiggsfieldReconnectRequired, MCP_URL, RemoteMCP, Studio, StudioError
 
 
 BASE = "/api/studio/higgsfield"
@@ -416,7 +416,20 @@ class DirectHiggsfieldTests(unittest.TestCase):
         self.assertEqual(request.get_header("Authorization"), "Bearer " + FIRST_TOKEN)
         client.tools = {"jobs_wait": {}}
         with patch.object(client._opener, "open", side_effect=urllib.error.HTTPError(MCP_URL, 401, "", {}, None)):
-            with self.assertRaisesRegex(StudioError, "direct connection"):
+            with self.assertRaisesRegex(HiggsfieldReconnectRequired, "Sign in again"):
                 client._rpc("tools/list")
         self.assertIsNone(client.session)
         self.assertEqual(client.tools, {})
+
+    def test_legacy_bearer_rejection_keeps_the_existing_502(self):
+        with (
+            patch.dict("os.environ", {"HIGGSFIELD_MCP_ACCESS_TOKEN": "fixture-legacy"}),
+            patch.object(self.studio.mcp._opener, "open", side_effect=urllib.error.HTTPError(
+                MCP_URL, 401, "provider details", {}, io.BytesIO(b"fixture-legacy"))),
+        ):
+            self.oauth.configured = False
+            with self.assertRaisesRegex(StudioError, "reconnect in your host") as error:
+                self.studio.handle("POST", BASE + "/discover", {})
+        self.assertEqual(error.exception.status, 502)
+        self.assertNotIsInstance(error.exception, HiggsfieldReconnectRequired)
+        self.assertNotIn("fixture-legacy", str(error.exception))
