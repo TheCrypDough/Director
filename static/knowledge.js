@@ -299,9 +299,12 @@ export async function mountKnowledge(container, api, inspectShot) {
         detail.append(textElement('p', 'Complete original text and an improved working companion. Historical model, pricing and token-effectiveness claims need verification before production.', 'knowledge-meta'));
         const content = textElement('pre', '', 'knowledge-content');
         const markdown = /\.(?:md|markdown)$/i.test(doc.filename);
-        const sections = markdown ? Array.from(doc.text.matchAll(/^#{1,4}[ \t]+(.+?)[ \t]*#*[ \t]*\r?$/gm), match => ({
-          title: match[1], offset: match.index,
-        })) : [];
+        const sections = markdown ? Array.from(doc.text.matchAll(/^#{1,4}[ \t]+([^\r\n]*)/gm), match => {
+          const title = match[1].trimEnd();
+          let end = title.length;
+          while (title[end - 1] === '#') end--;
+          return {title: title.slice(0, end).trimEnd(), offset: match.index};
+        }).filter(section => section.title) : [];
         const preview = {...doc, sections};
         const paged = doc.text.length > TEXT_PAGE_SIZE ? paginateText(content, doc.text, markdown, (start, end, page) => {
           if (markdown) renderDocumentText(content, preview, trail, start, end, page);
