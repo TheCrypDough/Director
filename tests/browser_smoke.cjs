@@ -1480,11 +1480,14 @@ function writeDeck(file, images, stem) {
     `[Open timed example](http://127.0.0.1:7123${clipPath}#t=0.5,1.5)`,
     '[Unsafe link](javascript:alert())',
     'Early reference row with camera notes and related evidence.\n'.repeat(1350),
+    ('A long source note that wraps in the preview. '.repeat(22) + '\n').repeat(16),
     '## Source notes', 'Later reference row with timecodes and lens notes.\n'.repeat(80),
     '[Open source rows](Source%20Rows.csv)', ''
   ].join('\n'));
   fs.writeFileSync(path.join(references, 'Source Rows.csv'), 'row,evidence\r\n' +
     Array.from({length: 9500}, (_, index) => `${index},local source excerpt for verification\r\n`).join(''));
+  fs.writeFileSync(path.join(references, 'Oversized Link.md'),
+    '[outer](<' + 'x'.repeat(80010) + ` [Inactive nested still](/media/${ids[0]})>)`);
   execFileSync(python, ['-m','director.knowledge','import','--data-dir',workspace,'--source',references], {cwd: root});
   await page.goto(origin + '/#book');
   await page.getByRole('button', {name: 'Documents & maps', exact: true}).click();
@@ -1505,6 +1508,11 @@ function writeDeck(file, images, stem) {
   await page.getByText('Document outline · 2 sections', {exact:true}).click();
   await page.getByRole('button', {name:'Source notes',exact:true}).click();
   await documentPages.getByText('Page 2 of 2', {exact:true}).waitFor();
+  assert(await documentText.evaluate(pre => {
+    const heading = pre.querySelector('[data-section-offset]');
+    const offset = heading?.getBoundingClientRect().top - pre.getBoundingClientRect().top;
+    return offset >= 0 && offset < 2 * parseFloat(getComputedStyle(pre).lineHeight);
+  }));
   await page.getByRole('button', {name:'Open source rows',exact:true}).click();
   await page.locator('.knowledge-detail h2').getByText('Source Rows',{exact:true}).waitFor();
   const firstRows = await documentText.textContent();
@@ -1517,12 +1525,24 @@ function writeDeck(file, images, stem) {
   await documentPages.getByText('Page 2 of 2', {exact:true}).waitFor();
   await page.getByRole('button', {name:'Open source rows',exact:true}).waitFor();
   assert((await documentText.evaluate(pre => pre.scrollTop)) > 0);
+  await page.getByRole('button', {name:'Read improved working companion',exact:true}).click();
+  await page.getByText('Document outline · 2 sections', {exact:true}).waitFor({state:'hidden'});
+  await documentPages.waitFor({state:'hidden'});
+  assert.equal(await documentText.getAttribute('aria-label'), 'Improved working companion');
+  await page.getByRole('button', {name:'Read complete preserved original',exact:true}).click();
+  await page.getByText('Document outline · 2 sections', {exact:true}).waitFor();
+  await documentPages.getByText('Page 2 of 2', {exact:true}).waitFor();
   const jumpToDocumentPage = documentPages.getByRole('spinbutton', {name:'Jump to document page',exact:true});
   await jumpToDocumentPage.fill('1');
   await jumpToDocumentPage.press('Enter');
   await page.getByRole('link', {name:'Open timed example',exact:true}).click();
   await inspector.getByRole('link', {name:'Download clip',exact:true}).waitFor();
   await page.locator('#close-dialog').click();
+  await page.locator('.knowledge-card').filter({hasText:'Oversized Link'}).click();
+  await documentPages.getByText('Page 1 of 2', {exact:true}).waitFor();
+  await documentPages.getByRole('button', {name:'Next page',exact:true}).click();
+  assert.match(await documentText.textContent(), /\[Inactive nested still\]/);
+  assert.equal(await page.getByRole('link', {name:'Inactive nested still',exact:true}).count(), 0);
   check('Field guide opens timed clips, pages large Markdown and CSV files, and restores the prior page and scroll');
 
   const toneClip = path.join(fixture, 'synthetic-tone.mp4');
