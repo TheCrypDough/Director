@@ -62,3 +62,17 @@ test('oversized rows use hard breaks without splitting a character or CRLF', () 
   const longRow = 'a'.repeat(160_001);
   assert.deepEqual(knowledge.textPageOffsets(longRow), [0, 80_000, 160_000, 160_001]);
 });
+
+test('large Markdown previews keep a timed link whole across a long row', () => {
+  const prefix = 'a'.repeat(79_995);
+  const text = prefix + `[Play the clip](${clip})` + 'tail';
+  assert.deepEqual(knowledge.textPageOffsets(text, true), [0, prefix.length, text.length]);
+});
+
+test('outline offsets use physical lines and preserve interior whitespace', () => {
+  const title = 'Breakdown' + ' '.repeat(4000) + 'for the next scene';
+  const text = '# Tracking notes\r\n[Open\u2028# In label\u2029continued](/media/shot-123)\r\n## ' + title + ' ##\r\n';
+  assert.deepEqual(knowledge.documentSections(text), [
+    {title: 'Tracking notes', offset: 0}, {title, offset: text.indexOf('## Breakdown')},
+  ]);
+});

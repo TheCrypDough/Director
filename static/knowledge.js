@@ -1,9 +1,12 @@
 import {guard, modal, toast} from './ui.js';
 
 const TEXT_PAGE_SIZE = 80_000;
+const DOCUMENT_LINKS = /(?<![!\\])\[([^\[\]\r\n]+)\]\((<[^<>\r\n]+>|[^()<>\r\n]+)\)/g;
 
-export function textPageOffsets(text) {
+export function textPageOffsets(text, markdown = false) {
   const offsets = [0];
+  const links = markdown ? text.matchAll(DOCUMENT_LINKS) : null;
+  let link;
   for (let start = 0; start < text.length;) {
     let end = Math.min(start + TEXT_PAGE_SIZE, text.length);
     if (end < text.length) {
@@ -15,12 +18,28 @@ export function textPageOffsets(text) {
         const after = text.charCodeAt(end);
         const splitsCharacter = before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
         if (splitsCharacter || (before === 13 && after === 10)) end--;
+        if (links) {
+          link ??= links.next().value;
+          while (link && link.index + link[0].length <= end) link = links.next().value;
+          if (link && link.index > start && link.index < end && link[0].length <= TEXT_PAGE_SIZE) {
+            end = link.index;
+          }
+        }
       }
     }
     offsets.push(end);
     start = end;
   }
   return offsets;
+}
+
+export function documentSections(text) {
+  return Array.from(text.matchAll(/(?:^|\n)#{1,4}[ \t]+([^\r\n]*)/g), match => {
+    const title = match[1].trimEnd();
+    let end = title.length;
+    while (title[end - 1] === '#') end--;
+    return {title: title.slice(0, end).trimEnd(), offset: match.index + (match[0][0] === '\n' ? 1 : 0)};
+  }).filter(section => section.title);
 }
 
 // Rebase the workspace's supported routes without visiting an imported host or port.
@@ -109,8 +128,8 @@ export async function mountKnowledge(container, api, inspectShot) {
     status.textContent = `Unable to load references: ${error.message || error}`;
     status.classList.add('knowledge-error');
   }
-  function paginateText(content, text) {
-    const offsets = textPageOffsets(text);
+  function paginateText(content, text, markdown, render) {
+    const offsets = textPageOffsets(text, markdown);
     const total = offsets.length - 1;
     const navigation = textElement('nav', '', 'knowledge-pagination knowledge-document-pages');
     navigation.setAttribute('aria-label', 'Document preview pages');
@@ -127,26 +146,31 @@ export async function mountKnowledge(container, api, inspectShot) {
     navigation.append(previous, field, status, next);
     let page = 0;
     function renderPage(index = page) {
-      page = index;
+      page = Math.min(total - 1, Math.max(0, index));
       field.value = String(page + 1);
       status.textContent = `Page ${page + 1} of ${total}`;
       previous.disabled = page === 0;
       next.disabled = page === total - 1;
-      content.textContent = text.slice(offsets[page], offsets[page + 1]);
+      render(offsets[page], offsets[page + 1], page);
       content.setAttribute('aria-label', `Reference text, page ${page + 1} of ${total}`);
       content.scrollTop = 0;
       content.scrollLeft = 0;
     }
     function jumpToPage() {
       const requested = field.valueAsNumber;
-      if (Number.isInteger(requested)) renderPage(Math.min(total, Math.max(1, requested)) - 1);
+      const index = Math.min(total, Math.max(1, requested)) - 1;
+      if (Number.isInteger(requested) && index !== page) renderPage(index);
       else field.value = String(page + 1);
     }
     field.onchange = jumpToPage;
     field.onkeydown = event => { if (event.key === 'Enter') jumpToPage(); };
     previous.onclick = () => renderPage(page - 1);
     next.onclick = () => renderPage(page + 1);
-    return {navigation, renderPage};
+    function jumpToOffset(offset) {
+      const index = offsets.findIndex(end => end > offset) - 1;
+      renderPage(index < 0 ? total - 1 : index);
+    }
+    return {navigation, renderPage, jumpToOffset, currentPage: () => page};
   }
   function openClip(reference, title) {
     const body = modal(title, '<div class="detail-view"></div>', true);
@@ -179,17 +203,31 @@ export async function mountKnowledge(container, api, inspectShot) {
     }
     if (isCurrent()) throw Error('Import the linked document into this workspace to open it.');
   }
-  function renderDocumentText(content, doc, trail) {
+  function renderDocumentText(content, doc, trail, start = 0, end = doc.text.length, page = 0) {
     // Keep imported markup as text. Construct controls only for recognized local references.
     const fragment = document.createDocumentFragment();
-    const links = /(?<![!\\])\[([^\[\]\r\n]+)\]\((<[^<>\r\n]+>|[^()<>\r\n]+)\)/g;
-    let offset = 0;
-    for (const match of doc.text.matchAll(links)) {
+    const sections = doc.sections.filter(section => section.offset >= start && section.offset < end);
+    let sectionIndex = 0;
+    function appendText(from, to) {
+      while (sections[sectionIndex]?.offset < to) {
+        const section = sections[sectionIndex++];
+        const marker = document.createElement('span');
+        marker.dataset.sectionOffset = String(section.offset);
+        fragment.append(doc.text.slice(from, section.offset), marker);
+        from = section.offset;
+      }
+      fragment.append(doc.text.slice(from, to));
+    }
+    let offset = start;
+    for (const match of doc.text.matchAll(DOCUMENT_LINKS)) {
+      if (match.index >= end) break;
+      const matchEnd = match.index + match[0].length;
+      if (match.index < start || matchEnd > end) continue;
       const [, label, destination] = match;
       const target = destination.trim().replace(/^<(.+)>$/, '$1');
       const reference = referenceTarget(target, doc.relative_path);
       if (!reference) continue;
-      fragment.append(doc.text.slice(offset, match.index));
+      appendText(offset, match.index);
       const control = textElement(reference.kind === 'document' ? 'button' : 'a', label);
       if (reference.kind === 'document') {
         control.type = 'button';
@@ -211,19 +249,19 @@ export async function mountKnowledge(container, api, inspectShot) {
           } else {
             const linked = await findLinkedDocument(doc, reference.path, isCurrent);
             if (linked && isCurrent()) {
-              const previous = {id: doc.id, title: doc.title, scrollTop: content.scrollTop};
-              await openDocument(linked.id, [...trail, previous], 0, true);
+              const previous = {id: doc.id, title: doc.title, position: {page, scrollTop: content.scrollTop}};
+              await openDocument(linked.id, [...trail, previous], {}, true);
             }
           }
         });
       }
       fragment.append(control);
-      offset = match.index + match[0].length;
+      offset = matchEnd;
     }
-    fragment.append(doc.text.slice(offset));
+    appendText(offset, end);
     content.replaceChildren(fragment);
   }
-  async function openDocument(id, trail = [], scrollTop = 0, moveFocus = false) {
+  async function openDocument(id, trail = [], position = {}, moveFocus = false) {
     const request = ++detailGeneration;
     try {
       const doc = await api(`/api/knowledge/documents/${encodeURIComponent(id)}`);
@@ -237,7 +275,7 @@ export async function mountKnowledge(container, api, inspectShot) {
         const previous = trail.at(-1);
         const back = textElement('button', `Back to ${previous.title}`, 'knowledge-back');
         back.type = 'button';
-        back.onclick = () => openDocument(previous.id, trail.slice(0, -1), previous.scrollTop, true);
+        back.onclick = () => openDocument(previous.id, trail.slice(0, -1), previous.position, true);
         heading.before(back);
       }
       detail.append(textElement('p', `${doc.collection.replaceAll('_', ' ')} / ${doc.category.replaceAll('_', ' ')}`, 'knowledge-meta'));
@@ -270,27 +308,34 @@ export async function mountKnowledge(container, api, inspectShot) {
         detail.append(textElement('p', 'Complete original text and an improved working companion. Historical model, pricing and token-effectiveness claims need verification before production.', 'knowledge-meta'));
         const content = textElement('pre', '', 'knowledge-content');
         const markdown = /\.(?:md|markdown)$/i.test(doc.filename);
-        const paged = !markdown && doc.text.length > TEXT_PAGE_SIZE ? paginateText(content, doc.text) : null;
-        const renderOriginal = () => {
+        const sections = markdown ? documentSections(doc.text) : [];
+        const preview = {...doc, sections};
+        const paged = doc.text.length > TEXT_PAGE_SIZE ? paginateText(content, doc.text, markdown, (start, end, page) => {
+          if (markdown) renderDocumentText(content, preview, trail, start, end, page);
+          else content.textContent = doc.text.slice(start, end);
+        }) : null;
+        const renderOriginal = (page) => {
           content.setAttribute('aria-label', 'Complete reference text');
           if (paged) {
             paged.navigation.hidden = false;
-            content.classList.add('knowledge-content-paged');
-            paged.renderPage();
+            if (!markdown) content.classList.add('knowledge-content-paged');
+            paged.renderPage(page);
           } else if (markdown) {
-            renderDocumentText(content, doc, trail);
+            renderDocumentText(content, preview, trail);
           } else {
             content.textContent = doc.text;
           }
         };
-        renderOriginal();
+        renderOriginal(position.page);
         content.tabIndex = 0;
+        let outline;
         if (doc.working_edition?.text) {
           const toggle = textElement('button', 'Read improved working companion');
           toggle.type = 'button';
           let working = false;
           toggle.onclick = () => {
             working = !working;
+            if (outline) outline.hidden = working;
             if (working) {
               if (paged) {
                 paged.navigation.hidden = true;
@@ -299,24 +344,32 @@ export async function mountKnowledge(container, api, inspectShot) {
               content.setAttribute('aria-label', 'Improved working companion');
               content.textContent = doc.working_edition.text;
             } else {
-              renderOriginal();
+              renderOriginal(paged?.currentPage());
             }
             toggle.textContent = working ? 'Read complete preserved original' : 'Read improved working companion';
             content.scrollTop = 0;
           };
           detail.append(toggle);
         }
-        if (!paged && doc.headings?.length) {
-          const outline = document.createElement('details');
+        const outlineItems = markdown ? sections : paged ? [] : (doc.headings || []).map(title => ({title}));
+        if (outlineItems.length) {
+          outline = document.createElement('details');
           outline.className = 'knowledge-outline';
-          outline.append(textElement('summary', `Document outline · ${doc.headings.length} sections`));
-          const lines = doc.text.split('\n');
-          for (const heading of doc.headings) {
-            const button = textElement('button', heading.replaceAll('**', ''));
+          outline.append(textElement('summary', `Document outline · ${outlineItems.length} sections`));
+          const lines = markdown ? [] : doc.text.split('\n');
+          for (const heading of outlineItems) {
+            const button = textElement('button', heading.title.replaceAll('**', ''));
             button.type = 'button';
             button.onclick = () => {
-              const index = lines.findIndex(line => line.includes(heading));
-              content.scrollTop = Math.max(0, index) * parseFloat(getComputedStyle(content).lineHeight);
+              if (markdown) {
+                paged?.jumpToOffset(heading.offset);
+                const marker = content.querySelector(`[data-section-offset="${heading.offset}"]`);
+                if (marker) content.scrollTop += marker.getBoundingClientRect().top - content.getBoundingClientRect().top -
+                  parseFloat(getComputedStyle(content).paddingTop);
+              } else {
+                const line = Math.max(0, lines.findIndex(text => text.includes(heading.title)));
+                content.scrollTop = line * parseFloat(getComputedStyle(content).lineHeight);
+              }
               content.focus({preventScroll: true});
             };
             outline.append(button);
@@ -325,7 +378,7 @@ export async function mountKnowledge(container, api, inspectShot) {
         }
         if (paged) detail.append(paged.navigation);
         detail.append(content);
-        content.scrollTop = scrollTop;
+        content.scrollTop = position.scrollTop ?? 0;
       } else {
         detail.append(textElement('p', 'This original is preserved for download. Inline display is available for text and raster image references.'));
       }
