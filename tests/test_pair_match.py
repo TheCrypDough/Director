@@ -90,7 +90,7 @@ class PairMatchDecodeTests(unittest.TestCase):
             flags = ["-movflags", "+faststart"] if faststart else []
             cls.render([*filters, "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p",
                         "-bf", str(b_frames), "-x264-params", "b-adapt=0:scenecut=0",
-                        "-fps_mode", "passthrough", "-enc_time_base", "-1", "-movie_timescale", "12000",
+                        "-fps_mode", "passthrough", "-enc_time_base", "1:12", "-movie_timescale", "12000",
                         "-use_editlist", str(int(edit_list)), "-output_ts_offset", str(offset), *flags, str(movie)], frames)
             return movie.read_bytes()
 

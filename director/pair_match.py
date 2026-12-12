@@ -57,10 +57,10 @@ def _decode(binary, data, *, clip, timed=False):
     limit = _MAX_CLIP_FRAMES + 1 if clip else 1
     timestamp_flags = ["-copyts"] if timed else []
     if timed:
-        # Tee sends the same bounded, decoded packets to both muxers. Retain
-        # the source time base and MP4 edit-list offsets. FFmpeg's quiet mode
-        # leaves pipe:2 exclusively for framecrc rather than diagnostic logs.
-        destination = ["-c:v", "rawvideo", "-enc_time_base", "-1", "-avoid_negative_ts", "disabled",
+        # Tee sends the same bounded, decoded packets to both muxers. Keep
+        # MP4 offsets with an explicit microsecond clock across FFmpeg versions.
+        # Quiet mode reserves pipe:2 for framecrc.
+        destination = ["-c:v", "rawvideo", "-enc_time_base", "1:1000000", "-avoid_negative_ts", "disabled",
                        "-f", "tee", "[f=yuv4mpegpipe]pipe:1|[f=framecrc]pipe:2"]
     else:
         destination = ["-f", "yuv4mpegpipe", "pipe:1"]
