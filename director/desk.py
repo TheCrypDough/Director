@@ -277,7 +277,7 @@ class Desk:
             return POSTER_IDENTITY_MARKER + digest.encode("ascii") + image[2:], duration
 
     def import_clip_bytes(self, payload, raw, *, check=None, complete=None, verify_full=False,
-                          measure_duration=False, commit_scope=nullcontext):
+                          measure_duration=False, commit_scope=nullcontext, store_companion=None):
         if len(raw) > MAX_CLIP_BYTES or raw[4:8] != b"ftyp":
             raise ValueError("Choose an MP4 under 32 MiB.")
         digest = hashlib.sha256(raw).hexdigest()
@@ -317,9 +317,16 @@ class Desk:
                 if check is not None:
                     check()
                 store_media(target, raw, rollback)
+                previous = None
+                if store_companion is not None:
+                    row = db.execute("SELECT payload FROM shots WHERE digest=?",
+                                     (hashlib.sha256(poster).hexdigest(),)).fetchone()
+                    previous = json.loads(row[0]) if row else None
                 shot, _ = self.catalog._store(metadata, poster, user_import=True, transaction=db, rollback=rollback)
                 db.execute("INSERT OR IGNORE INTO desk.clips VALUES (?,?)", (shot["id"], asset))
                 db.execute("INSERT OR IGNORE INTO desk.clip_identities VALUES (?,?)", (shot["id"], digest))
+                if store_companion is not None:
+                    store_companion(db, rollback, shot, asset, previous)
                 if complete is not None:
                     complete(db, shot)
             rollback.pop_all()

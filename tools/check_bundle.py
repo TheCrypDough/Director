@@ -200,6 +200,20 @@ def main():
         if len(attached) != 2 or len(matches) != 1 or desk.file(matches[0]["url"]).read_bytes() != raw:
             raise SystemExit("Frozen sync did not match the original MP4 to the still by exact publisher ID")
         result["motion_inbox_fixture"] = "private byte-identical exact-ID MP4"
+        paired_clip = watched / "Fixture_PAIR1234.mp4"
+        paired_still = paired_clip.with_suffix(".jpg")
+        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                        "testsrc2=size=320x180:rate=24:duration=1", "-pix_fmt", "yuv420p", str(paired_clip)],
+                       check=True, timeout=25, cwd=directory)
+        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", "0.5", "-i", str(paired_clip),
+                        "-frames:v", "1", "-q:v", "2", str(paired_still)], check=True, timeout=25, cwd=directory)
+        subprocess.run([*headless, "--sync", "--due-only"], check=True, timeout=45, cwd=directory)
+        paired = [s for s in catalog.search({"collection": "shotdeck"})["shots"] if s.get("shotdeck_id") == "PAIR1234"]
+        movies = desk.matched_clips(paired[0]["id"]) if len(paired) == 1 else []
+        if (len(movies) != 1 or desk.file(movies[0]["url"]).read_bytes() != paired_clip.read_bytes()
+                or catalog.media_path(paired[0]["id"]).read_bytes() != paired_still.read_bytes()):
+            raise SystemExit("Frozen sync did not verify and preserve the paired JPEG and MP4")
+        result["verified_pair_fixture"] = "byte-identical JPEG and MP4 without sidecars"
         subprocess.run([*headless, "--reset-shotdeck-inbox"], check=True, timeout=45, cwd=directory)
         if catalog.shotdeck_inbox_path() != workspace / INBOX_NAME:
             raise SystemExit("Frozen sync did not restore the default inbox")

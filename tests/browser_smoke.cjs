@@ -3052,6 +3052,40 @@ function writeDeck(file, images, stem) {
   assert.equal(frameChecks.split(/\r?\n/).filter(line => /^0,/.test(line)).length, 124);
   check('Canvas direction and sequence edits retain signed fractional placement and a measured 100-frame take in an exact 124-frame film');
 
+  await page.goto(origin + '/#feeds');
+  await page.getByText('How to pair a still and clip', {exact: true}).click();
+  await page.getByText('Film_AB12CD34.jpg', {exact: true}).waitFor();
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({width, height: 844});
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  const pairStem = path.join(inbox, 'Camera test_PAIR3456');
+  execFileSync(renderer, ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24:duration=1',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', pairStem + '.mp4']);
+  execFileSync(renderer, ['-v', 'error', '-nostdin', '-ss', '0.5', '-i', pairStem + '.mp4',
+    '-frames:v', '1', '-q:v', '2', pairStem + '.jpg']);
+  const [pairResponse] = await Promise.all([
+    page.waitForResponse(response => response.url() === processUrl),
+    processInbox.press('Enter'),
+  ]);
+  assert(pairResponse.ok(), await pairResponse.text());
+  const pairResult = await pairResponse.json();
+  // The 15-second scheduler may pick up this pair before the manual request.
+  if (pairResult.shotdeck_inbox?.processed_pairs) {
+    await page.locator('#inbox-process-status').filter({hasText: 'Verified 1 motion pair.'}).waitFor();
+  } else if (pairResult.status === 'already_running') {
+    await page.reload();
+  }
+  await page.getByRole('link', {name: 'View stills with matching clips'}).waitFor();
+  await page.getByRole('link', {name: 'View stills with matching clips'}).click();
+  const verifiedPair = (await api('/api/shots?collection=shotdeck&motion=matched')).shots.find(s => s.shotdeck_id === 'PAIR3456');
+  assert(verifiedPair);
+  await cardFor(verifiedPair).getByRole('button', {name: /^Inspect /}).click();
+  await page.getByRole('button', {name: 'Show clip', exact: true}).click();
+  await page.waitForFunction(() => document.querySelector('dialog video')?.videoWidth === 320);
+  await page.locator('#close-dialog').click();
+  check('a JPEG and MP4 pair imports without a sidecar and plays from the matched stills link');
+
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');
   assert.deepEqual(chatSends, [], 'No chat send requests');

@@ -1,5 +1,6 @@
 """Read an owner's ShotDeck exports into the local reference library."""
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 import hashlib
 import json
@@ -39,6 +40,17 @@ MAX_SIDECAR = 4 * 1024 * 1024
 SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 REFERENCE_FIELDS = {"source_url", "shotdeck_id", "shot_size", "shot_type"}
 CLIP_DESCRIPTION_FIELDS = ("title", "film", "year")
+PAIR_NAME = re.compile(r"([^./\\][^/\\]*)_([A-Z0-9]{8})\.(?i:jpg|jpeg|mp4)")
+
+
+@dataclass(frozen=True)
+class MotionPair:
+    """One inbox item, keyed by the MP4, with a receipt covering both files."""
+    filename: str
+    film: str
+    code: str
+    jpeg_signature: str
+    video_signature: str
 
 
 def initialize_private_feed(catalog):
@@ -355,17 +367,20 @@ def inbox_status(catalog):
     with catalog._db() as db:
         db.execute("BEGIN")
         path, custom = inbox_location(catalog, db)
-        decks, clips, clip_receipts, retries = db.execute("""SELECT
+        decks, clips, clip_receipts, retries, pairs = db.execute("""SELECT
             count(*) FILTER (WHERE error='' AND lower(substr(name,-4))='.zip'),
             count(*) FILTER (WHERE error='' AND lower(substr(name,-4))='.mp4'),
             count(*) FILTER (WHERE lower(substr(name,-4))='.mp4'),
-            count(*) FILTER (WHERE error!='') FROM shotdeck_inbox""").fetchone()
+            count(*) FILTER (WHERE error!=''),
+            count(*) FILTER (WHERE error='' AND signature LIKE 'pair-v1|%') FROM shotdeck_inbox""").fetchone()
         folder = db.execute("SELECT error FROM shotdeck_inbox_status WHERE id=1").fetchone()
         failed = db.execute("SELECT name,error FROM shotdeck_inbox WHERE error!='' ORDER BY checked DESC LIMIT 1").fetchone()
     error = (folder[0] if folder else "") or (f"{failed[0]}: {failed[1]}" if failed else "")
     result = dict(folder=path.name, custom_folder=custom, imported_decks=decks, retrying=retries, last_error=error)
     if clip_receipts:
         result["imported_clips"] = clips
+    if pairs:
+        result["imported_pairs"] = pairs
     return result
 
 
@@ -409,26 +424,42 @@ def inbox_files(folder, *, custom=False):
         folder.mkdir(exist_ok=True)
     directory = check_inbox_directory(folder, canonical=custom)
     files = {}
+    pairs = {}
     with os.scandir(folder) as entries:
         for index, entry in enumerate(entries):
             if index >= INBOX_MAX_ENTRIES:
                 raise ValueError(f"The inbox supports {INBOX_MAX_ENTRIES:,} directory entries per workspace folder.")
             extension = entry.name[-4:].lower()
-            if extension not in {".zip", ".mp4"}:
+            pair = PAIR_NAME.fullmatch(entry.name) if entry.name.isprintable() else None
+            if extension not in {".zip", ".mp4"} and not pair:
                 continue
             try:
                 # Windows directory listings can report 0 for inode and device.
                 info = os.stat(entry.path, follow_symlinks=False)
             except FileNotFoundError:
                 continue
-            if stat.S_ISREG(info.st_mode) and not is_link(info):
+            regular = stat.S_ISREG(info.st_mode) and not is_link(info)
+            sidecar = None
+            if regular:
                 try:
                     sidecar = file_signature((folder / (entry.name + SIDECAR_SUFFIX)).lstat())
                 except FileNotFoundError:
-                    if extension == ".mp4":
-                        continue
-                    sidecar = None
-                files[entry.name] = (file_signature(info), sidecar)
+                    pass
+                if extension == ".zip" or (extension == ".mp4" and sidecar is not None):
+                    files[entry.name] = (file_signature(info), sidecar)
+            if pair and pair[1].strip():
+                # Never guess between multiple extensions or bypass explicit metadata.
+                group = pairs.setdefault(os.path.splitext(entry.name)[0], [])
+                group.append((entry.name, file_signature(info) if regular and sidecar is None else None))
+    for group in pairs.values():
+        if len(group) != 2 or not all(sig for _, sig in group):
+            continue
+        pictures = [(name, sig) for name, sig in group if not name.lower().endswith(".mp4")]
+        if len(pictures) == 1:
+            (filename, jpeg_signature), = pictures
+            (video, video_signature), = [item for item in group if item[0] != filename]
+            film, code = PAIR_NAME.fullmatch(filename).groups()
+            files[video] = MotionPair(filename, film.strip(), code, jpeg_signature, video_signature)
     check_inbox_directory(folder, canonical=custom, expected=directory)
     return directory, files
 
@@ -461,8 +492,49 @@ def inbox_stream(path, signature, kind):
 
 
 def combined_signature(signatures):
+    if isinstance(signatures, MotionPair):
+        return f"pair-v1|{signatures.video_signature}|{signatures.jpeg_signature}|{signatures.filename}"
     archive, sidecar = signatures
     return archive if sidecar is None else archive + "|" + sidecar
+
+
+def import_inbox_pair(catalog, folder, name, pair, checked, check_folder):
+    from .catalog import MAX_IMAGE
+    from .desk import MAX_CLIP_BYTES
+    from .pair_import import import_motion_pair
+    from .pair_match import verify_motion_pair
+
+    check_folder()
+    with (inbox_stream(folder / pair.filename, pair.jpeg_signature, "JPEG") as (image, check_image),
+          inbox_stream(folder / name, pair.video_signature, "MP4") as (video, check_video)):
+        def check_sources():
+            check_folder()
+            check_image()
+            check_video()
+            for filename in (name, pair.filename):
+                try:
+                    (folder / (filename + SIDECAR_SUFFIX)).lstat()
+                except FileNotFoundError:
+                    continue
+                raise ValueError("Metadata arrived during the import. Director will check the files again.")
+
+        def complete(db):
+            check_sources()
+            db.execute("INSERT OR REPLACE INTO main.shotdeck_inbox VALUES (?,?,?,0,0,'')",
+                       (name, combined_signature(pair), checked))
+
+        jpeg = image.read(MAX_IMAGE + 1)
+        mp4 = video.read(MAX_CLIP_BYTES + 1)
+        if not 0 < len(jpeg) <= MAX_IMAGE or not 0 < len(mp4) <= MAX_CLIP_BYTES:
+            raise ValueError("Choose a JPEG up to 16 MiB and an MP4 up to 32 MiB.")
+        try:
+            check_jpeg(jpeg)
+        except ValueError as error:
+            raise ValueError("The paired JPEG is invalid or incomplete.") from error
+        verify_motion_pair(jpeg, mp4)
+        check_sources()
+        return import_motion_pair(catalog, jpeg=jpeg, mp4=mp4, filename=pair.filename,
+                                  film=pair.film, code=pair.code, complete=complete)
 
 
 def import_inbox_file(catalog, folder, name, signatures, checked, check_folder):
@@ -564,7 +636,13 @@ def refresh_inbox(catalog, *, manual=False):
             break
         result["attempted"] += 1
         try:
-            if name.lower().endswith(".mp4"):
+            if isinstance(signatures, MotionPair):
+                batch = import_inbox_pair(catalog, folder, name, signatures, checked, check_folder)
+                result["imported"] += batch["imported"]
+                result["enriched"] += batch["enriched"]
+                result["processed_pairs"] = result.get("processed_pairs", 0) + 1
+                result["processed_clips"] += 1
+            elif name.lower().endswith(".mp4"):
                 import_inbox_clip(catalog, folder, name, signatures, checked, check_folder)
                 result["processed_clips"] += 1
             else:
