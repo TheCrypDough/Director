@@ -5,6 +5,7 @@ import json
 from contextlib import ExitStack
 from pathlib import PureWindowsPath
 
+from .camera_fields import CAMERA_FIELDS, normalize_camera_field
 from .catalog import MAX_IMAGE, source_timecode_metadata
 from .pair_import import _import_verified_motion, _shotdeck_source_url, _source_ids
 from .pair_match import verify_motion_pair
@@ -29,10 +30,11 @@ def _active_still(db, code):
     record = json.loads(payload)
     if _source_ids(record) - {code}:
         raise ValueError("The saved JPEG already has a different ShotDeck source.")
-    # Carry the verified shot's framing and film position to the new clip.
+    # Carry the verified shot's camera, framing and film position to the new clip.
     # The clip retains independent notes, provenance and local playback times.
     labels = {key: record[key] for key in ("shot_size", "shot_type", "year", "media_type")
               if record.get(key)}
+    labels.update({key: value for key in CAMERA_FIELDS if (value := normalize_camera_field(key, record.get(key)))})
     try:
         labels.update(source_timecode_metadata(record))
     except ValueError:

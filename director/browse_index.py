@@ -5,6 +5,8 @@ from collections import Counter
 from functools import lru_cache, partial
 from unicodedata import unidata_version
 
+from .camera_fields import CAMERA_FIELDS, normalize_camera_field
+
 
 SCOPES = {None: 0, "shotdeck_reference": 1, "director_original": 2}
 FOLD_VERSION = "1:" + unidata_version
@@ -27,6 +29,20 @@ SCHEMA = (
         version TEXT PRIMARY KEY) WITHOUT ROWID""",
     """CREATE TABLE IF NOT EXISTS browse_shotdeck_revision (
         id INTEGER PRIMARY KEY CHECK (id=1), revision INTEGER NOT NULL)""",
+)
+CAMERA_SCHEMA = (
+    """CREATE TABLE browse_camera_members (
+        scope INTEGER NOT NULL, term INTEGER NOT NULL, library_order INTEGER NOT NULL,
+        PRIMARY KEY(scope, term, library_order)) WITHOUT ROWID""",
+    """CREATE INDEX browse_camera_members_by_order ON browse_camera_members(library_order)""",
+    """CREATE TABLE browse_camera_facets (
+        scope INTEGER NOT NULL, term INTEGER NOT NULL, amount INTEGER NOT NULL,
+        PRIMARY KEY(scope, term)) WITHOUT ROWID""",
+    """CREATE TABLE browse_camera_changes (
+        id TEXT PRIMARY KEY, library_order INTEGER) WITHOUT ROWID""",
+    """CREATE TRIGGER browse_camera_changed AFTER INSERT ON browse_changes BEGIN
+        INSERT OR IGNORE INTO browse_camera_changes VALUES (NEW.id, NEW.library_order);
+    END""",
 )
 
 
@@ -119,6 +135,55 @@ def initialize(db, project):
             SELECT scope, term, sum(amount) FROM browse_members GROUP BY scope, term""")
         db.executemany("INSERT INTO browse_totals VALUES (?, ?)", counts.items())
     _install_change_tracking(db)
+    _initialize_camera_index(db)
+
+
+def _initialize_camera_index(db):
+    # Keep camera memberships and their journal apart from the older browse tables.
+    # Older writers can flush their own journal without dropping these changes.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='browse_camera_changes'").fetchone():
+        return
+    for statement in CAMERA_SCHEMA:
+        db.execute(statement)
+    has_camera = " OR ".join(f"json_type(payload, '$.{field}') IS NOT NULL" for field in CAMERA_FIELDS)
+    db.execute(f"INSERT INTO browse_camera_changes (id) SELECT id FROM active_catalog_shots WHERE {has_camera}")
+    _flush_camera_index(db)
+
+
+def _camera_changes_pending(db):
+    return db.execute("SELECT 1 FROM browse_camera_changes LIMIT 1").fetchone() is not None
+
+
+def _flush_camera_index(db):
+    if not _camera_changes_pending(db):
+        return
+    term_id = _term_ids(db)
+    counts = Counter()
+    affected = "library_order IN (SELECT library_order FROM browse_camera_changes WHERE library_order IS NOT NULL)"
+    for scope, term, amount in db.execute(f"""SELECT scope, term, count(*) FROM browse_camera_members
+        WHERE {affected} GROUP BY scope, term"""):
+        counts[scope, term] -= amount
+    db.execute(f"DELETE FROM browse_camera_members WHERE {affected}")
+
+    def memberships():
+        for order, payload in db.execute("""SELECT s.library_order, s.payload
+            FROM browse_camera_changes c CROSS JOIN active_catalog_shots s ON s.id=c.id"""):
+            shot = json.loads(payload)
+            scopes = _scopes(shot.get("provenance_kind"))
+            for field in CAMERA_FIELDS:
+                value = normalize_camera_field(field, shot.get(field))
+                if value:
+                    term = term_id(field, value)
+                    for scope in scopes:
+                        counts[scope, term] += 1
+                        yield scope, term, order
+
+    db.executemany("INSERT INTO browse_camera_members VALUES (?, ?, ?)", memberships())
+    db.executemany("""INSERT INTO browse_camera_facets VALUES (?, ?, ?)
+        ON CONFLICT(scope, term) DO UPDATE SET amount=amount+excluded.amount""",
+                   ((scope, term, amount) for (scope, term), amount in counts.items() if amount))
+    db.execute("DELETE FROM browse_camera_facets WHERE amount=0")
+    db.execute("DELETE FROM browse_camera_changes")
 
 
 def _changes(db, project, *, adding):
@@ -147,6 +212,7 @@ def _changes(db, project, *, adding):
 
 def flush(db, project):
     """Apply committed older-writer changes or changes in the current write transaction."""
+    _flush_camera_index(db)
     if db.execute("SELECT 1 FROM browse_changes LIMIT 1").fetchone() is None:
         return
     term_id = _term_ids(db)
@@ -175,6 +241,7 @@ def snapshot(db, project, *, write=False):
     """Keep the index and the page on the same SQLite snapshot."""
     db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
     if (db.execute("SELECT 1 FROM browse_changes LIMIT 1").fetchone()
+            or _camera_changes_pending(db)
             or (_current_fold(db) and db.execute("SELECT 1 FROM browse_terms WHERE folded IS NULL LIMIT 1").fetchone())):
         if not write:
             db.rollback()
@@ -214,8 +281,15 @@ def rows(db, provenance):
             (SELECT position FROM browse_members m WHERE m.scope=f.scope AND m.term=f.term
              ORDER BY library_order DESC LIMIT 1) AS first_position
         FROM browse_facets f JOIN browse_terms t USING (term)
-        WHERE f.scope=?
-        ORDER BY newest DESC, first_position""", (SCOPES[provenance],))
+        WHERE f.scope=:scope
+        UNION ALL
+        SELECT t.field, t.value, f.amount,
+            (SELECT library_order FROM browse_camera_members m WHERE m.scope=f.scope AND m.term=f.term
+             ORDER BY library_order DESC LIMIT 1) AS newest,
+            0 AS first_position
+        FROM browse_camera_facets f JOIN browse_terms t USING (term)
+        WHERE f.scope=:scope
+        ORDER BY newest DESC, first_position""", {"scope": SCOPES[provenance]})
 
 
 def _selected_terms(db, scope, chosen_facets):
@@ -230,16 +304,20 @@ def _selected_terms(db, scope, chosen_facets):
         folded = "director_browse_casefold(term.value)"
     selected = {field: [] for field in chosen_facets}
     estimated_members = Counter()
-    encoded = json.dumps({field: sorted(values) for field, values in chosen_facets.items()})
-    for field, term, amount in db.execute(f"""
-        SELECT chosen.key, term.term, facet.amount
-        FROM json_each(?) AS chosen
-        CROSS JOIN json_each(chosen.value) AS choice
-        CROSS JOIN browse_terms AS term ON term.field=chosen.key AND {folded}=choice.value
-        CROSS JOIN browse_facets AS facet ON facet.scope=? AND facet.term=term.term""", (encoded, scope)):
-        selected[field].append(term)
-        estimated_members[field] += amount
-    return [selected[field] for field in sorted(selected, key=estimated_members.__getitem__)]
+    for camera, table in ((False, "browse_facets"), (True, "browse_camera_facets")):
+        choices = {field: sorted(values) for field, values in chosen_facets.items()
+                   if (field in CAMERA_FIELDS) == camera}
+        if not choices:
+            continue
+        for field, term, amount in db.execute(f"""
+            SELECT chosen.key, term.term, facet.amount
+            FROM json_each(?) AS chosen
+            CROSS JOIN json_each(chosen.value) AS choice
+            CROSS JOIN browse_terms AS term ON term.field=chosen.key AND {folded}=choice.value
+            CROSS JOIN {table} AS facet ON facet.scope=? AND facet.term=term.term""", (json.dumps(choices), scope)):
+            selected[field].append(term)
+            estimated_members[field] += amount
+    return [(field in CAMERA_FIELDS, selected[field]) for field in sorted(selected, key=estimated_members.__getitem__)]
 
 
 def film_edition_rows(db, provenance, film_key, facets=None):
@@ -263,7 +341,7 @@ def candidate_orders(db, provenance, chosen_facets, selected_ids):
     """Build a query for active shot orders matching exact facets and IDs."""
     scope = SCOPES[provenance]
     group_terms = _selected_terms(db, scope, chosen_facets)
-    if any(not terms for terms in group_terms):
+    if any(not terms for _, terms in group_terms):
         return "SELECT library_order FROM active_catalog_shots WHERE 0", {}
     args = {"scope": scope, "provenance": provenance}
     if selected_ids is not None:
@@ -275,34 +353,41 @@ def candidate_orders(db, provenance, chosen_facets, selected_ids):
         if provenance is not None:
             candidates += " WHERE json_extract(s.payload, '$.provenance_kind')=:provenance"
     elif group_terms:
-        seed = group_terms.pop(0)
+        camera, seed = group_terms.pop(0)
+        members = "browse_camera_members" if camera else "browse_members"
         if len(seed) == 1:
             args["seed"] = seed[0]
-            candidates = "SELECT library_order FROM browse_members WHERE scope=:scope AND term=:seed"
+            candidates = f"SELECT library_order FROM {members} WHERE scope=:scope AND term=:seed"
         else:
             args["seed"] = json.dumps(seed)
-            candidates = """
+            candidates = f"""
                 SELECT DISTINCT member.library_order
                 FROM json_each(:seed) AS seed
-                CROSS JOIN browse_members AS member ON member.scope=:scope AND member.term=seed.value
+                CROSS JOIN {members} AS member ON member.scope=:scope AND member.term=seed.value
             """
     else:
         candidates = "SELECT library_order FROM active_catalog_shots"
         if provenance is not None:
             candidates += " WHERE json_extract(payload, '$.provenance_kind')=:provenance"
     matches = "SELECT c.library_order FROM candidates AS c"
-    if group_terms:
-        args["groups"] = json.dumps(group_terms)
-        matches += """
-            WHERE NOT EXISTS (
-                SELECT 1 FROM json_each(:groups) AS wanted
+    conditions = []
+    for camera, members in ((False, "browse_members"), (True, "browse_camera_members")):
+        groups = [terms for is_camera, terms in group_terms if is_camera == camera]
+        if not groups:
+            continue
+        args[members] = json.dumps(groups)
+        conditions.append(f"""
+            NOT EXISTS (
+                SELECT 1 FROM json_each(:{members}) AS wanted
                 WHERE NOT EXISTS (
                     SELECT 1 FROM json_each(wanted.value) AS choice
-                    CROSS JOIN browse_members AS member ON member.scope=:scope
+                    CROSS JOIN {members} AS member ON member.scope=:scope
                         AND member.term=choice.value AND member.library_order=c.library_order
                 )
             )
-        """
+        """)
+    if conditions:
+        matches += " WHERE " + " AND ".join(conditions)
     return f"WITH candidates AS ({candidates}) {matches}", args
 
 

@@ -185,8 +185,9 @@ class Handler(BaseHTTPRequestHandler):
         method = "GET" if self.command == "HEAD" else self.command
         clip_action = re.fullmatch(r"/api/shots/([^/]+)/(frame|cuts)", path) if method == "POST" else None
         params = {}
-        # 74 selected titles, seven title facets and seven library controls.
-        query_limit = 88 if method == "GET" and path == "/api/shots" else 80
+        # 74 selected titles, the original seven title facets, seven library
+        # controls, and one selection per reported shot metadata field.
+        query_limit = 93 if method == "GET" and path == "/api/shots" else 80
         query_pairs = parse_qsl(parsed.query, keep_blank_values=True, max_num_fields=query_limit)
         for key, value in query_pairs:
             if path == "/api/shots" and method == "GET" and key in FACET_FIELDS:

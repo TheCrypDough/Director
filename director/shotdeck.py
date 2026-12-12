@@ -15,6 +15,7 @@ import zipfile
 import zlib
 
 from . import browse_index, inbox_options
+from .camera_fields import CAMERA_FIELDS, normalize_camera_field
 from .framing import PHOTOSHOP_APP13, XMP_APP1, label, resolve_labels
 
 ZIP_READ_ERRORS = (zipfile.BadZipFile, NotImplementedError, EOFError, zlib.error, lzma.LZMAError)
@@ -43,7 +44,8 @@ SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 REFERENCE_TEXT = ("film", "year", "media_type", "time_period", "camera", "lens", "aspect_ratio",
                   "director", "cinematographer", "genre", "composition", "lighting", "time_of_day",
                   "interior_exterior", "location", "camera_angle", "movement", "description")
-REFERENCE_LABELS = (*REFERENCE_TEXT, "shot_size", "shot_type", "tags", "colors", "source_timecode", "source_timecode_fps")
+REFERENCE_LABELS = (*REFERENCE_TEXT, *CAMERA_FIELDS, "shot_size", "shot_type", "tags", "colors",
+                    "source_timecode", "source_timecode_fps")
 REFERENCE_FIELDS = {"source_url", "shotdeck_id", *REFERENCE_LABELS}
 PAIR_NAME = re.compile(r"([^./\\][^/\\]*)_([A-Z0-9]{8})\.(?i:jpg|jpeg|mp4)")
 
@@ -198,6 +200,7 @@ def inbox_reference_metadata(row, digest, *, kind="JPEG"):
                 value.isprintable() or (key == "description" and value.replace("\n", "").replace("\r", "").isprintable())):
             raise ValueError(f"ShotDeck {kind} metadata {key} must contain 1–{limit} printable characters.")
         item[key] = media_type_metadata(value, strict=True) if key == "media_type" else value.strip()
+    item.update({key: normalize_camera_field(key, row[key], strict=True) for key in CAMERA_FIELDS if key in row})
     item.update(source_timecode_metadata(row))
     for key in ("shot_type", "tags", "colors"):
         if key not in row:

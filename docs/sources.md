@@ -36,7 +36,12 @@ For a deck named `my-deck.zip`, put optional `my-deck.zip.metadata.json` beside 
     "year": "2026",
     "media_type": "Movie",
     "time_period": "1940s",
-    "lens": "50 mm",
+    "people_count": "1",
+    "lighting_type": "Practical light",
+    "lens_size": "Long Lens",
+    "film_format": "Film - 35mm",
+    "optical_format": "Spherical",
+    "lens": "85 mm",
     "aspect_ratio": "1.85:1",
     "tags": ["Collection: Night interiors"]
   }
@@ -45,7 +50,7 @@ For a deck named `my-deck.zip`, put optional `my-deck.zip.metadata.json` beside 
 
 Replace the example key with the original file’s hash. On Windows, use `Get-FileHash -Algorithm SHA256` on the JPEG. On macOS and Linux, use `shasum -a 256`. Each entry requires the canonical shot URL. You can also supply `shotdeck_id` when it matches that URL. The optional `shot_size` takes a recognized framing label such as `Close-up` or `MCU`, and `shot_type` takes an array of one to 40 nonempty classifications up to 80 characters each. Director accepts UTF-8 JSON up to 4 MiB and 10,000 keys.
 
-JPEG and MP4 sidecars can include a title, film, year, media_type, time_period, director, cinematographer, genre, camera, lens, aspect_ratio, composition, lighting, time_of_day, interior_exterior, location, camera_angle, movement, description, tags, colors, source_timecode and source_timecode_fps.
+JPEG and MP4 sidecars can include a title, film, year, media_type, time_period, director, cinematographer, genre, camera, lens, lens_size, film_format, optical_format, people_count, lighting_type, aspect_ratio, composition, lighting, time_of_day, interior_exterior, location, camera_angle, movement, description, tags, colors, source_timecode and source_timecode_fps.
 
 Use four digits for the release year. The period describes when the depicted action takes place. Use Movie, TV, Commercial or Music video for media type. The source timecode uses HH:MM:SS or HH:MM:SS:FF with an integer nominal frame rate. Keep each text field within 300 printable characters, with up to 4,000 for the description. Use arrays of up to 40 strings each for tags and colors, with at most 80 characters per entry. Omit unknown fields.
 
@@ -139,6 +144,24 @@ With **Import by filename** off, the inbox waits for a metadata file when a stil
 
 Turning off **Import by filename** keeps the saved library and leaves the originals in place. Deck ZIPs, explicit metadata imports and matching JPEG/MP4 pairs still work. No option signs in to the publisher or retrieves member files.
 
+### Camera and people filters
+
+Open **Filters** and type a name or value in **Find a filter**. Typing narrows the controls. Choosing an option filters the shots. Clear the lookup to see all available controls again. **Reset filters** removes the applied choices. Filters appear when at least one record in the collection has the relevant information.
+
+Use **Edit shot metadata**, **People, lighting and optics** on an individual import, or include the same values in an inbox metadata file. Each field is optional. Use one consistent term for each value across your project.
+
+| Filter | JSON field | What to record |
+| --- | --- | --- |
+| Number of people | `people_count` | Use `0`, `1`, `2`, `3`, `4`, `5` or `"6+"`. Leave it blank if the count is unknown. |
+| Lighting type | `lighting_type` | The light source, such as daylight or practical light. Keep the effect, such as hard backlight, in `lighting`. A combination of sources is a single filter value. |
+| Lens size | `lens_size` | The reported category, such as Wide Lens or Long Lens. Keep the model in `lens`. |
+| Film format | `film_format` | The capture medium, such as Digital or Film - 35mm. |
+| Optical format | `optical_format` | A recorded optical description such as Anamorphic or Spherical. |
+
+In the main search bar, try **no people**, **two people at night** or **six or more people**. A recorded count takes priority over the framing label. For an uncounted reference, a two-shot or three-shot annotation can still match the corresponding search. Use the **Number of people** filter to require an explicit count.
+
+The camera fields belong to the reference frame. A verified matching clip can inherit these details from its JPEG when imported. A newly captured frame can show a different composition. Review that frame separately. Director does not infer lens type from the shape of a frame or count people from performer credits.
+
 ### Sort by shot time
 
 Filter to a film and select **Shot time** in the library sort menu. Director orders recorded positions from earliest to latest and shows them under the images. Frame numbers are compared using the nominal rate saved with each shot. Equal positions show newer imports first. Untimed and invalid positions follow the timed shots. Use **Find frame in clip** for the corresponding position within a local MP4.
@@ -173,7 +196,7 @@ Choose a collection in **Shot library**, then open **Discover**. Releases with a
 
 Use **Edit shot metadata → Performers in this shot** to enter one name per line. Keep a suffix such as “Jr.” on the same line. Each name travels with the shot as a `Performer: Name` tag, including in editable project files. A cast list alone does not establish who appears in a frame. Director reads the names you supply and does no face recognition. For directors and cinematographers, separate shared credits with semicolons.
 
-In **Titles**, choose a release year, media type, camera, lens, aspect ratio, time period or collection. A single shot must match every one of these filters. The cover, count and credits use the matching shots. The filters follow you into **Shot library**, including when you choose **Browse selected**. Title search and genre narrow the title list itself. **Reset filters** clears the search and filter controls.
+In **Titles**, choose a release year, media type, camera, lens, lens size, film format, optical format, aspect ratio, time period or collection. A single shot must match every one of these filters. The cover, count and credits use the matching shots. The filters follow you into **Shot library**, including when you choose **Browse selected**. Title search and genre narrow the title list itself. **Reset filters** clears the search and filter controls.
 
 Use **Collections** when importing or editing a shot. Enter one name per line. Each is saved as a tag such as `Collection: Night interiors`. Select that collection in **Titles** to browse it across films. A shot can belong to several collections.
 

@@ -31,8 +31,10 @@ const labels = {
   cinematographer: "Cinematographer",
   shot_size: "Shot type",
   shot_type: "Shot classification",
+  people_count: "Number of people",
   composition: "Composition",
   lighting: "Lighting",
+  lighting_type: "Lighting type",
   time_of_day: "Time of day",
   interior_exterior: "Interior / exterior",
   location: "Location",
@@ -40,6 +42,9 @@ const labels = {
   genre: "Genre",
   camera_angle: "Camera angle",
   lens: "Lens",
+  lens_size: "Lens size",
+  film_format: "Film format",
+  optical_format: "Optical format",
   camera: "Camera",
   movement: "Movement",
   source_name: "Source",
@@ -51,6 +56,21 @@ const shotTypes = [
   "Medium shot", "Medium close-up", "Close-up", "Extreme close-up", "Insert shot",
 ];
 const mediaTypes = ["Movie", "TV", "Commercial", "Music video"];
+const peopleCounts = ["0", "1", "2", "3", "4", "5", "6+"];
+const captureFields = {
+  people_count: "",
+  lighting_type: "Practical, natural or mixed",
+  lens_size: "Wide, medium or long",
+  film_format: "35 mm, digital or IMAX",
+  optical_format: "Spherical or anamorphic",
+};
+function captureField(key, value = "") {
+  const control = key === "people_count"
+    ? `<select name="people_count"><option value="">Unknown</option>${peopleCounts.map(count =>
+        `<option value="${count}" ${count === String(value) ? "selected" : ""}>${count}</option>`).join("")}</select>`
+    : `<input name="${key}" value="${h(value)}" maxlength="300" placeholder="${captureFields[key]}">`;
+  return `<label>${labels[key]}${control}</label>`;
+}
 const shotDeckExportHelp = "https://help.shotdeck.com/decks/export-a-deck/";
 const shotDeckNewReleases = "https://community.shotdeck.com/tuesday-drops/";
 const originalsCollection = "director_originals";
@@ -736,6 +756,7 @@ function editMetadata(shot, ctx, framingOnly = false) {
           if (k === "time_period") return `<label>Time period<input name="time_period" value="${h(shot.time_period)}" placeholder="Story setting, e.g. 1940s" maxlength="300"></label>`;
           const value = k === "title" ? (shot.subject_title ?? shot.title) : k === "tags" ? subjects : shot[k];
           if (k === "media_type") return `<label>${h(n)}${mediaTypeSelect(value)}</label>`;
+          if (Object.hasOwn(captureFields, k)) return captureField(k, value);
           const autocomplete = k === "shot_size" ? 'list="shot-type-options" placeholder="Choose or enter a shot type"' : "";
           return `<label>${h(n)}<input name="${h(k)}" value="${h(Array.isArray(value) ? value.join(", ") : value)}" ${autocomplete} ${k === "title" || (framingOnly && k === "shot_size") ? "required" : ""}></label>`;
         },
@@ -883,10 +904,14 @@ async function mountLibrary(el, ctx) {
     ctx.state.shotRecoveryOrigin = location.hash;
     ctx.go("shot-archive");
   };
-  const facetRows = field => facets[field === "tag" ? "tags" : field === "color" ? "colors" : field] || [];
+  const facetRows = field => {
+    const rows = facets[field === "tag" ? "tags" : field === "color" ? "colors" : field] || [];
+    return field === "people_count" ? [...rows].sort((a, b) => peopleCounts.indexOf(a.value) - peopleCounts.indexOf(b.value)) : rows;
+  };
   function facetOptions(field, placeholder, showCount = false) {
     const selected = facetValues(f[field]);
-    return `<option value="">${h(placeholder)}</option>${selected.length ? `<option selected disabled hidden>Add another (${selected.length} selected)</option>` : ""}${facetRows(field).map(({value, count}) =>
+    const choice = selected.length === 1 ? selected[0] : `${selected.length} selected`;
+    return `<option value="">${h(placeholder)}</option>${selected.length ? `<option selected disabled hidden>${h(choice)}</option>` : ""}${facetRows(field).map(({value, count}) =>
       `<option value="${h(value)}" ${selected.includes(value) ? "disabled" : ""}>${h(value)}${showCount ? ` (${count})` : ""}</option>`
     ).join("")}`;
   }
@@ -935,14 +960,45 @@ async function mountLibrary(el, ctx) {
     });
   }
   if (importDeck) importDeck.onclick = () => importShotDeck(ctx);
+  function narrowFilters(input) {
+    const term = input.value.trim().toLocaleLowerCase();
+    let visible = 0;
+    for (const select of $$("[data-filter]", filterBox)) {
+      const byName = filterLabel(select.dataset.filter).toLocaleLowerCase().includes(term);
+      let byValue = false;
+      for (const option of select.options) {
+        if (!option.value) continue;
+        option.hidden = !byName && !option.value.toLocaleLowerCase().includes(term);
+        if (!option.hidden) byValue = true;
+      }
+      select.closest("label").hidden = !(byName || byValue);
+      if (byName || byValue) visible++;
+    }
+    const output = $("[data-filter-status]", filterBox);
+    output.textContent = visible ? (term ? `${visible} ${visible === 1 ? "filter" : "filters"}` : "") :
+      term ? "No matches. Try a filter name or another value." : "Add details to a shot to filter by them.";
+  }
   function filterControls() {
+    const before = $("[data-filter-search]", filterBox);
+    const query = before?.value || "";
+    const restoreFocus = before && document.activeElement === before;
     const opts = Object.keys(labels).filter(field => !Object.hasOwn(quickFilters, field) && facetRows(field).length);
     filterBox.innerHTML = `<div class="filter-fields">${opts.map(field => `<label>${h(filterLabel(field))}<select data-filter="${field}">${facetOptions(field, "All", true)}</select></label>`).join("")}</div><div class="row">${imageMode() ? "" : "<button data-save>Save search</button>"}<button data-reset>Reset filters</button></div>${state.desk.searches.length ? `<h3>Saved searches</h3><div class="saved-list">${state.desk.searches.map((s, i) => `<span><button data-load="${i}">${h([...new URLSearchParams(s)].filter(([field]) => field !== "seed" && field !== "page").map(([field, value]) => filterValueLabel(field, value)).join(" / "))}</button><button data-forget="${i}" aria-label="Remove saved search">${icon("close")}</button></span>`).join("")}</div>` : ""}`;
+    filterBox.insertAdjacentHTML("afterbegin", `<div class="filter-finder">
+      <input type="search" data-filter-search aria-label="Find a filter" placeholder="Find a filter or value" maxlength="300" autocomplete="off">
+      <span role="status" data-filter-status></span>
+    </div>`);
+    const finder = $("[data-filter-search]", filterBox);
+    finder.value = query;
+    finder.oninput = () => narrowFilters(finder);
+    narrowFilters(finder);
+    if (restoreFocus) finder.focus({preventScroll:true});
     $$("[data-filter]", filterBox).forEach(
       (s) =>
         (s.onchange = guard(() => setFilter(s.dataset.filter, s.value))),
     );
     $("[data-reset]", filterBox).onclick = guard(async () => {
+      finder.value = "";
       resetFilters();
       await applyFilters();
     });
@@ -1350,8 +1406,9 @@ async function mountLibrary(el, ctx) {
   }
   $("#filters", el).onclick = () => {
     filterBox.hidden = !filterBox.hidden;
+    if (filterBox.hidden) filterBox.replaceChildren();
     $("#filters", el).setAttribute("aria-expanded", String(!filterBox.hidden));
-    if (facets) filterControls();
+    if (facets && !filterBox.hidden) filterControls();
   };
   const search = guard(async () => {
     clearTimeout(timer);
@@ -1493,7 +1550,8 @@ function importShot(ctx) {
   );
   const form = $("form", box);
   form.elements.tags.closest("label").insertAdjacentHTML("afterend", performerField() + collectionField() +
-    '<label>Time period<input name="time_period" placeholder="Story setting, e.g. 1940s" maxlength="300"></label>');
+    '<label>Time period<input name="time_period" placeholder="Story setting, e.g. 1940s" maxlength="300"></label>' +
+    `<details class="capture-details"><summary>People, lighting and optics</summary><div class="form-grid">${Object.keys(captureFields).map(key => captureField(key)).join("")}</div></details>`);
   form.file.onchange = () => {
     if (!form.title.value && form.file.files[0])
       form.title.value = form.file.files[0].name.replace(/\.[^.]+$/, "");

@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from . import browse_index, inbox_options, search_index, shot_lifecycle
+from .camera_fields import CAMERA_FIELDS, TITLE_CAMERA_FIELDS, missing_camera_fields, normalize_camera_field
 from .reference_privacy import (PRIVATE_SHOTDECK_FIELD, exact_motion_source_id,
                                 is_private_shotdeck_reference, retained_shotdeck_source)
 from .search import CatalogQuery, annotation_words
@@ -34,10 +35,12 @@ from .shotdeck import (INBOX_NAME, RIGHTS_FIELDS, SOURCE_HOME,
 SEED_DIR = Path(__file__).parent / "seeds"
 MAX_IMAGE = 16 * 1024 * 1024
 USER_AGENT = "Director/0.1 (+https://github.com/TheCrypDough/Director)"
-FIELDS = ("film", "media_type", "year", "time_period", "director", "cinematographer", "shot_size", "composition",
-          "lighting", "time_of_day", "interior_exterior", "location", "aspect_ratio", "genre", "camera_angle", "lens", "camera", "movement")
+SHOT_FIELDS = ("film", "media_type", "year", "time_period", "director", "cinematographer", "shot_size", "composition",
+               "lighting", "time_of_day", "interior_exterior", "location", "aspect_ratio", "genre", "camera_angle", "lens", "camera", "movement")
+FIELDS = SHOT_FIELDS + CAMERA_FIELDS
 LIST_FIELDS = ("tags", "colors", "shot_type")
-FACET_OUTPUT_FIELDS = FIELDS + LIST_FIELDS + ("source_name",)
+BROWSE_FIELDS = SHOT_FIELDS + LIST_FIELDS + ("source_name",)
+FACET_OUTPUT_FIELDS = BROWSE_FIELDS + CAMERA_FIELDS
 SEARCH_FIELDS = ("title", "description") + FIELDS + LIST_FIELDS
 FACET_FIELDS = {**{name: name for name in FIELDS + ("source_name", "shot_type")}, "tag": "tags", "color": "colors"}
 DIRECTOR_ORIGINAL = "director_original"
@@ -51,7 +54,8 @@ LEGACY_EDITORIAL = "Original film screen credits or source catalog for credits. 
 SOURCE_TIMECODE_FIELDS = ("source_timecode", "source_timecode_fps")
 MEDIA_TYPES = {label.casefold(): label for label in ("Movie", "TV", "Commercial", "Music video")}
 UNCLASSIFIED_MEDIA = "Unclassified"
-TITLE_FILTER_FIELDS = ("year", "camera", "lens", "aspect_ratio", "time_period", "tag", "media_type")
+TITLE_FRAME_FILTER_FIELDS = ("camera", "lens", "aspect_ratio", "time_period", "tag") + TITLE_CAMERA_FIELDS
+TITLE_FILTER_FIELDS = ("year", "media_type") + TITLE_FRAME_FILTER_FIELDS
 
 
 def now():
@@ -130,6 +134,8 @@ def visible_shot(shot):
     shot.pop("lifecycle_at", None)
     shot.setdefault("shot_type", [])
     shot["media_type"] = media_type_metadata(shot.get("media_type"))
+    for field in CAMERA_FIELDS:
+        shot[field] = normalize_camera_field(field, shot.get(field))
     if shot.get("provenance_kind") == "shotdeck_reference":
         shot["subject_title"] = shot["title"]
         if shot["shot_size"]:
@@ -144,13 +150,15 @@ def facet_values(shot, field):
         return shot.get(field, [])
     if field == "media_type":
         return [shot["media_type"] or UNCLASSIFIED_MEDIA]
+    if field in CAMERA_FIELDS:
+        return [normalize_camera_field(field, shot.get(field))]
     return [shot.get(field)]
 
 
 def browse_projection(raw):
     shot = visible_shot(json.loads(raw))
     terms = {}
-    for field in FACET_OUTPUT_FIELDS:
+    for field in BROWSE_FIELDS:
         for position, value in enumerate(facet_values(shot, field)):
             if value:
                 key = (field, str(value))
@@ -466,8 +474,9 @@ class Catalog:
                 provenance = {key: shot.get(key, "") for key in RIGHTS_FIELDS}
             updates["original_provenance"] = dict(provenance, source_url=source["source_url"])
         if labels and not shot.get("metadata_edited_at"):
+            updates.update(missing_camera_fields(labels, shot))
             for key, value in labels.items():
-                if shot.get(key) or (key in SOURCE_TIMECODE_FIELDS and shot.get("source_timecode")):
+                if key in CAMERA_FIELDS or shot.get(key) or (key in SOURCE_TIMECODE_FIELDS and shot.get("source_timecode")):
                     continue
                 if key in LIST_FIELDS:
                     value = list_metadata(key, value)
@@ -517,6 +526,8 @@ class Catalog:
                 payload["shot_size"] = detected
                 payload["metadata_origin"] = "Shot type from an explicit filename or embedded JPEG metadata label in the imported deck."
         media_type = media_type_metadata(payload.get("media_type"), strict=source is None)
+        camera = {name: normalize_camera_field(name, payload.get(name), strict=source is None)
+                  for name in CAMERA_FIELDS}
         timecode = source_timecode_metadata(payload) if user_import else {}
         if source and source["kind"] == "json":
             # A publisher may use unsupported timecode notation. Keep the frame
@@ -573,6 +584,7 @@ class Catalog:
                             restored_metadata["media_type"] = media_type
                         if not shot.get("source_timecode"):
                             restored_metadata.update(timecode)
+                    restored_metadata.update(missing_camera_fields(camera, shot))
                     if retired or restored_metadata:
                         shot.update(restored_metadata)
                         db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
@@ -609,7 +621,8 @@ class Catalog:
                     db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
                 return visible_shot(shot), False
             sid = "shot-" + digest[:20]
-            shot = {key: clean(payload.get(key), 300) for key in FIELDS}
+            shot = {key: clean(payload.get(key), 300) for key in SHOT_FIELDS}
+            shot.update(camera)
             shot["media_type"] = media_type
             for key in LIST_FIELDS:
                 shot[key] = list_metadata(key, payload.get(key, []))
@@ -741,10 +754,13 @@ class Catalog:
                 if "subject_title" not in payload and shot["shot_size"]:
                     subject = subject.removeprefix(shot["shot_size"] + " · ")
                 payload = dict(payload, title=subject)
-            for key in FIELDS + ("title", "description") + (() if rights_locked else rights_fields):
+            for key in SHOT_FIELDS + ("title", "description") + (() if rights_locked else rights_fields):
                 if key in payload:
                     shot[key] = (media_type_metadata(payload[key], strict=True) if key == "media_type" else
                                  clean(payload[key], 4000 if key == "description" else 2000 if key in rights_fields else 300))
+            for key in CAMERA_FIELDS:
+                if key in payload:
+                    shot[key] = normalize_camera_field(key, payload[key], strict=True)
             for key in LIST_FIELDS:
                 if key in payload:
                     shot[key] = list_metadata(key, payload[key])

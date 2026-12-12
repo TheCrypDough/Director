@@ -1073,25 +1073,59 @@ function writeDeck(file, images, stem) {
   await page.locator('#dialog [name=time_period]').fill('1940s');
   await page.locator('#dialog [name=camera]').fill('Studio camera');
   await page.locator('#dialog [name=lens]').fill('45 mm');
+  const optics = {lens_size: 'Medium', optical_format: 'Anamorphic', film_format: '35 mm'};
+  for (const [field, value] of Object.entries({...optics, lighting_type: 'Practical'}))
+    await page.locator(`#dialog [name=${field}]`).fill(value);
+  await page.locator('#dialog [name=people_count]').selectOption('2');
   await page.locator('#dialog [name=aspect_ratio]').fill('1.85:1');
   await page.getByRole('button', {name: 'Save metadata', exact: true}).click();
   await page.locator('[data-appearances]').getByText('Rey Park, Jr.', {exact: true}).waitFor();
   await page.locator('[data-memberships]').getByText('Glass, smoke', {exact: true}).waitFor();
+  await page.locator('#dialog .specs').getByText('Anamorphic', {exact:true}).waitFor();
   await page.locator('#close-dialog').click();
+  await page.locator('#filters').click();
+  const filterFinder = page.getByRole('searchbox', {name:'Find a filter'});
+  await filterFinder.fill('unknown option test');
+  await page.getByText('No matches. Try a filter name or another value.', {exact:true}).waitFor();
+  await filterFinder.fill('anamorp');
+  assert.deepEqual(await page.locator('[data-filter]:visible').evaluateAll(els => els.map(el => el.dataset.filter)), ['optical_format']);
+  await page.locator('[data-filter=optical_format]').selectOption('Anamorphic');
+  await chip('Optical format', 'Anamorphic').waitFor();
+  assert.equal(await filterFinder.inputValue(), 'anamorp');
+  await filterFinder.fill('people');
+  await page.locator('[data-filter=people_count]').selectOption('2');
+  await chip('Number of people', '2').waitFor();
+  await filterFinder.fill('lighting type');
+  const [litResults] = await Promise.all([
+    libraryResponse('director_originals', {optical_format:'Anamorphic', people_count:'2', lighting_type:'Practical'}),
+    page.locator('[data-filter=lighting_type]').selectOption('Practical'),
+  ]);
+  assert.deepEqual((await litResults.json()).shots.map(shot => shot.id), [directorOriginal.id]);
+  await chip('Lighting type', 'Practical').waitFor();
+  await page.reload();
+  await chip('Number of people', '2').waitFor();
+  assert.deepEqual(await visibleShotIds(), [directorOriginal.id]);
+  await page.locator('#filters').click();
+  await page.locator('.filter-drawer [data-reset]').click();
+  await chip('Number of people', '2').waitFor({state:'detached'});
+  check('Filter lookup finds labels and values, persists selections through reload and clears them together');
   await page.getByRole('link', {name: 'Titles', exact: true}).click();
   const titleFilters = {camera: 'Studio camera', lens: '45 mm', 'aspect-ratio': '1.85:1',
+    'lens-size': 'Medium', 'optical-format': 'Anamorphic', 'film-format': '35 mm',
     'time-period': '1940s', collections: 'Collection: Glass, smoke'};
   for (const [field, option] of Object.entries(titleFilters)) {
     await page.locator('#title-' + field).selectOption(option);
     await page.locator('#title-results:not([aria-busy]) .film-tile').first().waitFor();
   }
   assert.equal(await page.locator('.film-tile .title-cover-size').innerText(), 'Wide shot');
+  const opticalRelease = libraryResponse('director_originals', {...optics,film:'The Lantern Room'});
   await page.getByRole('button', {name: 'Details for The Lantern Room', exact: true}).click();
+  assert.equal((await (await opticalRelease).json()).total, 1);
   const releaseFrame = page.locator('[data-release-frame]');
   await releaseFrame.waitFor();
   assert.equal(await releaseFrame.getAttribute('data-release-frame'), directorOriginal.id);
   const [scopedRelease] = await Promise.all([
-    libraryResponse('director_originals', {camera: 'Studio camera', lens: '45 mm', aspect_ratio: '1.85:1',
+    libraryResponse('director_originals', {...optics, camera: 'Studio camera', lens: '45 mm', aspect_ratio: '1.85:1',
       time_period: '1940s', tag: 'Collection: Glass, smoke'}),
     page.getByRole('button', {name: 'Browse 1 shot', exact: true}).click(),
   ]);

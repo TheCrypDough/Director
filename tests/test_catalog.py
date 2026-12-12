@@ -329,6 +329,23 @@ with closing(sqlite3.connect(path)) as db, db:
         self.assertEqual(titles("submarines shot from above outside after dark"), [])
         self.assertEqual(titles("from above", camera_angle="from above"), [])
 
+    def test_reported_counts_take_priority_over_framing_in_people_queries(self):
+        for index, count in enumerate(("0", "1", "2", "3", "4", "5", "6+", "")):
+            self.catalog._store(dict(title=f"Table {index}", people_count=count,
+                                     shot_size="Two-shot" if count in ("3", "") else "Wide shot",
+                                     time_of_day="Night"), self.image + bytes([index]))
+
+        def counts(text):
+            return [s["people_count"] for s in self.catalog.search({"q": text})["shots"]]
+
+        self.assertEqual(counts("two people after dark"), ["2", ""])
+        self.assertEqual(counts("2 people"), ["2", ""])
+        self.assertEqual(set(counts("two-shot")), {"3", ""})
+        self.assertEqual(set(counts("night without two people")), {"0", "1", "3", "4", "5", "6+"})
+        for query, expected in (("no people", "0"), ("one person", "1"), ("three people", "3"),
+                                ("4 people", "4"), ("five people", "5"), ("six or more people", "6+")):
+            self.assertEqual(counts(query), [expected])
+
     def test_concept_ranking_and_field_boundaries(self):
         target = dict(title="Street study", shot_size="Medium two-shot", lens="35 mm",
                       movement="Dolly in", colors=["Grayscale"], tags=["Dialogue", "Shallow focus"])
