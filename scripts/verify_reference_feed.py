@@ -45,6 +45,12 @@ def validate_shot(shot, origins, media, digests):
         raise ValueError(f"Missing collection tag on {shot['title']}")
     if not isinstance(shot.get("shot_type"), list) or shot["shot_size"] not in shot["shot_type"]:
         raise ValueError(f"Missing matching shot type on {shot['title']}")
+    if "source_timecode" in shot or "source_timecode_fps" in shot:
+        rate = shot.get("source_timecode_fps")
+        position = re.fullmatch(r"[0-9]{2}:[0-5][0-9]:[0-5][0-9](?::([0-9]{2}))?", str(shot.get("source_timecode")))
+        if not position or (position[1] is None and rate is not None) or (
+                position[1] is not None and (type(rate) is not int or not int(position[1]) < rate <= 100)):
+            raise ValueError(f"Invalid source timecode on {shot['title']}")
     origin = shot.get("origin", "")
     if not isinstance(origin, str) or not re.fullmatch(r"community:[a-z0-9-]+:[a-z0-9-]+", origin) or origin in origins:
         raise ValueError(f"Invalid or repeated origin: {origin}")

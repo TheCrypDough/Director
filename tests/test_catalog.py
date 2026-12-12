@@ -57,6 +57,20 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(restored["media_type"], "TV")
         self.assertEqual(self.catalog.count(), 1)
 
+    def test_feed_timecode_survives_reopen_and_never_overwrites_edits(self):
+        self.only_feed()
+        row = dict(self.remote_row(), source_timecode="00:00:04:23", source_timecode_fps=24)
+        shot, imported = self.catalog._store(row, self.image, source=self.feed())
+        self.assertTrue(imported)
+        reopened = Catalog(self.catalog.data_dir).get(shot["id"])
+        self.assertEqual(reopened["source_timecode"], row["source_timecode"])
+        self.assertEqual(reopened["source_timecode_fps"], 24)
+        self.catalog.update_shot(shot["id"], {"source_timecode": "00:00:01"})
+        saved, imported = self.catalog._store(row, self.image, source=self.feed())
+        self.assertFalse(imported)
+        self.assertEqual(saved["source_timecode"], "00:00:01")
+        self.assertNotIn("source_timecode_fps", saved)
+
     def test_provider_timecode_in_an_unknown_format_does_not_block_feed_storage(self):
         self.only_feed()
         shot, imported = self.catalog._store(

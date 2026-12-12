@@ -1465,20 +1465,27 @@ function writeDeck(file, images, stem) {
   await cardFor(recoveryFirst).waitFor();
   check('individual shot Archive and Trash restore media and pins, keep metadata editing scoped, and clear selection across routes');
 
+  const evidenceVideo = await (await page.request.get(origin + filmSource)).body();
   const sample = await api('/api/desk/import-clip', {
     title: 'Rendered evidence clip',
     media_type: 'Music video',
     source_timecode: '00:01:04',
-    video_base64: (await (await page.request.get(origin + filmSource)).body()).toString('base64')
+    video_base64: evidenceVideo.toString('base64')
   });
   assert.equal(sample.source_timecode, '00:01:04');
-  const clipPath = (await api('/api/desk/state')).clips[sample.id];
+  const evidenceClips = (await api('/api/desk/state')).clips;
+  const clipPath = evidenceClips[sample.id];
+  const clipRange = '#t=0.5,1.5';
+  const missingClip = '/clips/ffffffffffffffffffffffffffffffff.mp4';
   const references = path.join(fixture, 'Evidence references');
   fs.mkdirSync(references);
   fs.writeFileSync(path.join(references, 'Evidence index.md'), [
     '# Evidence index', '', `[Open reference still](http://127.0.0.1:7123/media/${ids[0]})`,
-    `[Open timed example](http://127.0.0.1:7123${clipPath}#t=0.5,1.5)`,
-    '[Unsafe link](javascript:alert())',
+    `[Open timed example](http://127.0.0.1:7123${clipPath}${clipRange})`,
+    '[Missing reference still](/media/nonexistent-field-guide-fixture)',
+    `[Missing reference clip](${missingClip})`,
+    `[External clip link](https://example.invalid${clipPath})`,
+    '[Unsafe link](<javascript:alert()>)',
     'Early reference row with camera notes and related evidence.\n'.repeat(1350),
     ('A long source note that wraps in the preview. '.repeat(22) + '\n').repeat(16),
     '## Source notes', 'Later reference row with timecodes and lens notes.\n'.repeat(80),
@@ -1490,21 +1497,98 @@ function writeDeck(file, images, stem) {
     '[outer](<' + 'x'.repeat(80010) + ` [Inactive nested still](/media/${ids[0]})>)`);
   execFileSync(python, ['-m','director.knowledge','import','--data-dir',workspace,'--source',references], {cwd: root});
   await page.goto(origin + '/#book');
+  await page.getByRole('heading', {name: 'Field guide', exact: true}).waitFor();
+  const projectsToggle = page.getByRole('button', {name: 'Projects', exact: true});
+  if (await projectsToggle.getAttribute('aria-expanded') !== 'true') await projectsToggle.click();
+  await projects.getByRole('button', {name: 'New project', exact: true}).click();
+  await page.getByLabel('Project title', {exact: true}).fill('Field guide pin fixture');
+  await page.getByRole('button', {name: 'Create project', exact: true}).click();
+  await page.locator('#dialog[open]').waitFor({state: 'hidden'});
+  const guideBoard = (await api('/api/studio/boards')).boards.find(board => board.title === 'Field guide pin fixture');
+  const guideBoardPath = `/api/studio/boards/${guideBoard.id}`;
+  if (await projectsToggle.getAttribute('aria-expanded') === 'true') await projectsToggle.click();
+  if (await drawer.isVisible()) await drawer.getByRole('button', {name: 'Close canvas', exact: true}).click();
   await page.getByRole('button', {name: 'Documents & maps', exact: true}).click();
   await page.locator('.knowledge-card').filter({hasText:'Evidence index'}).click();
   const documentText = page.locator('.knowledge-detail .knowledge-content');
   const documentPages = page.getByRole('navigation', {name:'Document preview pages',exact:true});
   await documentPages.getByText('Page 1 of 2', {exact:true}).waitFor();
   assert((await documentText.textContent()).length <= 80000);
-  await page.getByRole('link', {name:'Open reference still',exact:true}).click();
   const inspector = page.locator('#dialog[open]');
+  const guideStill = documentText.getByRole('link', {name: 'Open reference still', exact: true});
+  const guideClip = documentText.getByRole('link', {name: 'Open timed example', exact: true});
+  await guideStill.and(page.locator('[draggable="true"]')).waitFor();
+  await guideClip.and(page.locator('[draggable="true"]')).waitFor();
+  const savedGuideFrames = async (pin, expectedShotIds) => {
+    const [response] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === guideBoardPath &&
+        response.request().method() === 'PUT', {timeout: 6000}),
+      pin(),
+    ]);
+    assert(response.ok());
+    const {board} = await response.json();
+    assert.deepEqual(board.frames.map(frame => frame.shot_id), expectedShotIds);
+    await drawer.locator(`.mini-frame[data-edit="${board.frames.at(-1).id}"]`).waitFor();
+    return board.frames;
+  };
+  await savedGuideFrames(() => guideStill.dragTo(canvasToggle), [ids[0]]);
+  await savedGuideFrames(() => guideClip.dragTo(drawer.locator('.drawer-drop')), [ids[0], sample.id]);
+  assert.equal(await inspector.count(), 0);
+  assert.equal(await guideClip.getAttribute('href'), clipPath + clipRange);
+  await guideStill.click();
   await inspector.getByRole('button', {name:'Pin to canvas',exact:true}).waitFor();
   await page.locator('#close-dialog').click();
-  await page.getByRole('link', {name:'Open timed example',exact:true}).click();
-  await inspector.getByRole('link', {name:'Download clip',exact:true}).waitFor();
-  await page.waitForFunction(() => document.querySelector('#dialog[open] video')?.currentTime === 0.5);
+  await guideClip.click();
+  const guideDownload = inspector.getByRole('link', {name: 'Download clip', exact: true});
+  const guidePreview = inspector.getByRole('button', {name: 'Make playable preview', exact: true});
+  await guideDownload.waitFor();
+  const waitForGuideClipStart = source => page.waitForFunction(({source, clipRange}) => {
+    const player = document.querySelector('#dialog[open] video');
+    return player?.currentSrc.startsWith(source) && player.currentSrc.endsWith(clipRange) &&
+      !player.seeking && Math.abs(player.currentTime - 0.5) < 0.03;
+  }, {source, clipRange});
+  await waitForGuideClipStart(origin + clipPath);
+  assert.equal(await guideDownload.getAttribute('href'), clipPath);
+  const [previewResponse] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/desk/clip-preview' &&
+      response.request().method() === 'POST', {timeout: 60000}),
+    guidePreview.click(),
+  ]);
+  assert.equal(previewResponse.status(), 200);
+  assert.deepEqual(previewResponse.request().postDataJSON(), {id: sample.id});
+  await waitForGuideClipStart('blob:');
+  assert.equal(await guideDownload.getAttribute('href'), clipPath);
+  const keptGuideFrames = await savedGuideFrames(() =>
+    inspector.getByRole('button', {name: 'Pin to canvas', exact: true}).click(), [ids[0], sample.id, sample.id]);
+  await inspector.waitFor({state: 'hidden'});
+  const savedClips = (await api('/api/desk/state')).clips;
+  assert.deepEqual(savedClips, evidenceClips);
+  const savedClipPath = savedClips[keptGuideFrames.at(-1).shot_id];
+  assert.equal(savedClipPath, clipPath);
+  assert.deepEqual(await (await page.request.get(origin + savedClipPath)).body(), evidenceVideo);
+  check('stale local Field guide links drag to Canvas and a playable timed preview still pins the full original clip');
+
+  for (const label of ['Unsafe link', 'External clip link']) {
+    assert((await documentText.textContent()).includes(`[${label}]`));
+    assert.equal(await documentText.getByRole('link', {name: label, exact: true}).count(), 0);
+  }
+  const unavailableStill = documentText.getByRole('link', {name: 'Missing reference still', exact: true});
+  const unavailableClip = documentText.getByRole('link', {name: 'Missing reference clip', exact: true});
+  for (const link of [unavailableStill, unavailableClip]) {
+    assert.equal(await link.evaluate(element => element.draggable), false);
+    await link.dragTo(drawer.locator('.drawer-drop'));
+  }
+  await unavailableStill.click();
+  await page.getByText('Shot not found.', {exact: true}).waitFor();
+  assert.equal(await inspector.count(), 0);
+  await unavailableClip.click();
+  await guideDownload.waitFor();
+  assert.equal(await inspector.getByRole('button', {name: 'Pin to canvas', exact: true}).count(), 0);
+  assert.equal(await guidePreview.count(), 0);
   await page.locator('#close-dialog').click();
-  assert.equal(await page.getByRole('link', {name:'Unsafe link',exact:true}).count(), 0);
+  assert.deepEqual((await api(guideBoardPath)).board.frames, keptGuideFrames);
+  await drawer.getByRole('button', {name: 'Close canvas', exact: true}).click();
+  check('missing Field guide media cannot be pinned and untrusted links remain text');
   await page.getByText('Document outline · 2 sections', {exact:true}).click();
   await page.getByRole('button', {name:'Source notes',exact:true}).click();
   await documentPages.getByText('Page 2 of 2', {exact:true}).waitFor();
@@ -1546,6 +1630,11 @@ function writeDeck(file, images, stem) {
   assert.match(await documentText.textContent(), /\[Inactive nested still\]/);
   assert.equal(await page.getByRole('link', {name:'Inactive nested still',exact:true}).count(), 0);
   check('Field guide opens timed clips, pages large Markdown and CSV files, and restores the prior page and scroll');
+
+  await projectsToggle.click();
+  await projects.locator(`[data-project="${restoredOriginals.id}"]`).click();
+  await projects.locator(`[data-project="${restoredOriginals.id}"].chosen`).waitFor();
+  await projectsToggle.click();
 
   const toneClip = path.join(fixture, 'synthetic-tone.mp4');
   const renderer = execFileSync(python, ['-c', 'from director.studio import ffmpeg_path; print(ffmpeg_path() or "")'], {

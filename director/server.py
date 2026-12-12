@@ -200,7 +200,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json":
                 return self.reply({"error": "Expected JSON."}, 415)
             size = int(self.headers.get("Content-Length", "0"))
-            limit = 4096 if path == "/api/desk/clip-preview" else MAX_BODY
+            limit = {"/api/desk/clip-preview": 4096, "/api/desk/guide-media": 256 * 1024}.get(path, MAX_BODY)
             if not 0 <= size <= limit:
                 return self.reply({"error": "File exceeds the request limit."}, 413)
             params = json.loads(self.rfile.read(size) or b"{}")
