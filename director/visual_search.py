@@ -9,6 +9,7 @@ import threading
 from collections import OrderedDict
 
 from .catalog import MAX_IMAGE, image_extension
+from .shotdeck import jpeg_dimensions
 from .studio import ffmpeg_path
 
 
@@ -34,9 +35,20 @@ def _decode_still(binary, data, pixel_format, channels):
     if not 0 < len(data) <= MAX_IMAGE:
         raise ValueError("Choose a still image up to 16 MiB.")
     codec = {".jpg": "mjpeg", ".png": "png", ".webp": "webp"}[image_extension(data)]
+    options = ["-max_pixels", "40000000"]
+    if codec == "mjpeg" and pixel_format == "rgba":
+        # Local palettes also cover high-resolution camera exports. FFmpeg
+        # checks coded dimensions before applying its half-size JPEG decoder.
+        try:
+            width, height = jpeg_dimensions(data)
+        except ValueError:
+            pass  # Preserve the normal decoder's handling of other JPEG variants.
+        else:
+            if width * height > 40_000_000:
+                options = ["-max_pixels", "100000000", "-lowres", "1"]
     command = [
         binary, "-hide_banner", "-v", "error", "-nostdin", "-protocol_whitelist", "pipe",
-        "-max_alloc", "134217728", "-max_pixels", "40000000", "-threads", "1",
+        "-max_alloc", "134217728", *options, "-threads", "1",
         "-f", "image2pipe", "-c:v", codec, "-i", "pipe:0",
         "-filter_threads", "1", "-vf", "scale=32:32:flags=area", "-frames:v", "1",
         "-threads", "1", "-pix_fmt", pixel_format, "-f", "rawvideo", "pipe:1",

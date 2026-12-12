@@ -1,0 +1,178 @@
+/* Hallmark: Director screening room, with a gel sample strip beside precise color controls. */
+/* Critique: large samples retain their own color and the surrounding labels indicate selection. */
+.color-picker {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.color-picker-controls {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 8.5rem) minmax(0, 1fr);
+  align-items: end;
+  gap: 12px;
+}
+
+.color-picker .color-picker-field,
+.color-picker-current {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.color-picker input.color-picker-native {
+  width: 100%;
+  min-width: 58px;
+  height: 44px;
+  padding: 4px;
+  cursor: pointer;
+}
+
+.color-picker-native::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.color-picker-native::-webkit-color-swatch {
+  border: 1px solid var(--edge);
+  border-radius: 2px;
+}
+
+.color-picker-native::-moz-color-swatch {
+  border: 1px solid var(--edge);
+  border-radius: 2px;
+}
+
+.color-picker input.color-picker-hex {
+  width: 100%;
+  height: 44px;
+  padding: 8px;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.color-picker input[aria-invalid="true"] {
+  border-color: var(--issue);
+}
+
+.color-picker input:not([aria-invalid="true"]):hover {
+  border-color: var(--muted);
+}
+
+.color-picker :is(input, button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.color-picker-selection {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 620;
+  overflow-wrap: anywhere;
+}
+
+.color-picker-error {
+  margin: 8px 0 0;
+  color: var(--issue);
+  font-size: 13px;
+}
+
+.color-picker-gels {
+  margin: 16px 0 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+
+.color-picker-gels legend {
+  margin-bottom: 8px;
+  padding: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 620;
+}
+
+.color-picker-strip {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--shade);
+}
+
+.color-picker button.color-picker-gel {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 62px;
+  padding: 4px 4px 8px;
+  border-color: transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.2;
+  text-align: left;
+}
+
+.color-picker button.color-picker-gel:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+
+.color-picker button.color-picker-gel:active {
+  border-color: var(--muted);
+}
+
+.color-picker button.color-picker-gel[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.color-picker-gel-sample {
+  min-height: 32px;
+  border: 1px solid var(--edge);
+  border-radius: 2px;
+  background: var(--gel-sample);
+}
+
+.color-picker-gel-label {
+  overflow-wrap: anywhere;
+}
+
+.color-picker-caption {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@container (max-width: 38rem) {
+  .color-picker-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 19rem) {
+  .color-picker-controls {
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .color-picker-current {
+    grid-column: 1 / -1;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .color-picker-selection {
+    min-height: 0;
+  }
+}

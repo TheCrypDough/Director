@@ -257,6 +257,14 @@ def read_media_inbox_metadata(stream, digest, *, kind):
 
 def check_jpeg(data, framing_filename=None):
     """Validate frame and scan markers without altering the original bytes."""
+    return _inspect_jpeg(data, framing_filename)[0]
+
+
+def jpeg_dimensions(data):
+    return _inspect_jpeg(data, None)[1:]
+
+
+def _inspect_jpeg(data, framing_filename):
     if not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
         raise ValueError("The JPEG is invalid or incomplete.")
     offset = 2
@@ -288,7 +296,8 @@ def check_jpeg(data, framing_filename=None):
             has_frame = 0 < height * width <= 100_000_000
         if marker == 0xDA:
             if has_frame and length >= 8 and end < len(data) - 2:
-                return resolve_labels(framing_filename, packets) if framing_filename else ""
+                label = resolve_labels(framing_filename, packets) if framing_filename else ""
+                return label, width, height
             break
         offset = end
     raise ValueError("The JPEG lacks a valid frame and image scan.")

@@ -16,6 +16,7 @@ import { offerShotLink } from "./attach-shot-link.js";
 import { dragShot } from "./canvas-dock.js";
 import {openVisualSearch} from "./visual-search.js";
 import {mountShotPalette} from "./shot-palette.js";
+import {openColorSearch} from "./color-search.js";
 import {mountTitles} from "./titles.js";
 import {bindShotOrganization, shotOrganization} from "./shot-lifecycle.js";
 import {mountClipPreview} from "./clip-preview.js";
@@ -595,7 +596,9 @@ function renderShotDetail(shot, ctx, box, signal, onAttached) {
   }
   if (active && !clip && shot.provenance_kind === "shotdeck_reference" && !shot.shotdeck_id && shot.original_sha256)
     offerShotLink(info, shot, ctx, signal, onAttached);
-  mountShotPalette($(".specs", info), shot, ctx.api);
+  mountShotPalette($(".specs", info), shot, ctx.api, color =>
+    openColorSearch(ctx, (match, matches, position) => detail(match, ctx, matches, position), color,
+      ["discover", "titles"].includes(ctx.state.page) ? ctx.state.libraryCollection : collectionForShot(shot)));
   const edit = document.createElement("button");
   edit.textContent = "Edit shot metadata";
   edit.onclick = () => editMetadata(shot, ctx);
@@ -846,7 +849,7 @@ async function mountLibrary(el, ctx) {
       <button type="button" id="import-deck" hidden>${icon("plus")} Import from ShotDeck</button>
     </div>
   </div>`}
-  <form class="searchbar" role="search">${icon("search")}<input id="search" type="search" autocomplete="off" aria-label="Search shots" placeholder="Search light, subject, composition, or film…" value="${h(f.q || "")}"><div class="search-actions">${isFav ? "" : `<select id="search-mode" aria-label="Search mode"><option value="metadata">Metadata</option><option value="image">Image content</option></select><button type="button" id="visual-search">Find by image</button>`}<button type="button" id="filters" aria-expanded="false">${icon("filter")} Filters</button></div></form>
+  <form class="searchbar" role="search">${icon("search")}<input id="search" type="search" autocomplete="off" aria-label="Search shots" placeholder="Search light, subject, composition, or film…" value="${h(f.q || "")}"><div class="search-actions">${isFav ? "" : `<select id="search-mode" aria-label="Search mode"><option value="metadata">Metadata</option><option value="image">Image content</option></select><button type="button" id="visual-search">Find by image</button><button type="button" id="color-search" aria-label="Find by color">Color</button>`}<button type="button" id="filters" aria-expanded="false">${icon("filter")} Filters</button></div></form>
   ${isFav ? "" : '<div class="image-search-status row" hidden><p class="muted" role="status"></p><button type="button" data-download-search hidden>Download search model</button></div>'}
   <div class="quick-filters" hidden></div><div class="filter-drawer" hidden></div><div class="query-chips chips"></div><div id="library-body" aria-live="polite"></div>`;
 
@@ -877,6 +880,9 @@ async function mountLibrary(el, ctx) {
     : isOriginals() && field === "film" ? "Project" : labels[field];
   const filterValueLabel = (field, value) => field === "motion" && Object.hasOwn(motionModes, value)
     ? motionModes[value] : value;
+  if (!isFav) $("#color-search", el).onclick = () => openColorSearch(
+    ctx, (match, matches, position) => detail(match, ctx, matches, position),
+  );
   if (!isFav) $("#visual-search", el).onclick = () => openVisualSearch(
     ctx, collection(), (match, matches, position) => detail(match, ctx, matches, position),
   );

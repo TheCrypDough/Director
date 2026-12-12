@@ -283,7 +283,7 @@ function writeDeck(file, images, stem) {
   const paletteReply = page.waitForResponse(response => new URL(response.url()).pathname === '/api/shot-palette' && response.ok());
   await shotPalette.getByRole('button', {name: 'Calculate still palette', exact: true}).click();
   const palette = (await (await paletteReply).json()).colors;
-  await shotPalette.getByText('Calculated from this still.', {exact: true}).waitFor();
+  await shotPalette.getByText('Select a color to find similar shots.', {exact: true}).waitFor();
   assert(palette.length >= 2 && palette.length <= 5);
   assert(palette.every(color => /^#[0-9A-F]{6}$/.test(color)));
   assert.deepEqual(await shotPalette.locator('[data-palette-swatches] code').allTextContents(), palette);

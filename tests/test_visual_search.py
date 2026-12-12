@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from director.server import LocalServer
+from director.shotdeck import jpeg_dimensions
 from director.studio import ffmpeg_path
 from director.visual_search import _decode_still, descriptor
 from media_fixtures import PATTERN_JPEG
@@ -27,6 +28,31 @@ def split_png(left, right, vertical=True):
     color_type = 6 if len(left) == 4 else 2
     header = struct.pack(">IIBBBBB", 32, 32, 8, color_type, 0, 0, 0)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+class HighResolutionPalette(unittest.TestCase):
+    def test_only_large_local_jpeg_palettes_use_reduced_decoding(self):
+        offset = PATTERN_JPEG.index(b"\xff\xc0") + 5
+        def frame(width, height):
+            return PATTERN_JPEG[:offset] + struct.pack(">HH", height, width) + PATTERN_JPEG[offset + 4:]
+
+        large = frame(8192, 5464)
+        self.assertEqual(jpeg_dimensions(large), (8192, 5464))
+        for data, mode, channels, reduced in (
+            (large, "rgba", 4, True), (large, "rgb24", 3, False),
+            (frame(8000, 5000), "rgba", 4, False),
+            (frame(10001, 10000), "rgba", 4, False),
+        ):
+            with self.subTest(mode=mode, reduced=reduced), patch("director.visual_search.subprocess.run") as run:
+                run.return_value.returncode = 0
+                run.return_value.stdout = bytes(1024 * channels)
+                _decode_still("ffmpeg", data, mode, channels)
+                args = run.call_args.args[0]
+                self.assertEqual(args[args.index("-max_pixels") + 1], "100000000" if reduced else "40000000")
+                self.assertEqual("-lowres" in args, reduced)
+                if reduced:
+                    self.assertEqual(args[args.index("-lowres") + 1], "1")
+                    self.assertLess(args.index("-lowres"), args.index("-i"))
 
 
 class VisualSearchHTTP(unittest.TestCase):
