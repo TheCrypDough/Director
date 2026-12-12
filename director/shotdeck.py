@@ -38,8 +38,10 @@ INBOX_MAX_ENTRIES = 4096
 SIDECAR_SUFFIX = ".metadata.json"
 MAX_SIDECAR = 4 * 1024 * 1024
 SHA256 = re.compile(r"[0-9a-fA-F]{64}")
-REFERENCE_FIELDS = {"source_url", "shotdeck_id", "shot_size", "shot_type"}
-CLIP_DESCRIPTION_FIELDS = ("title", "film", "year")
+REFERENCE_TEXT = ("film", "year", "media_type", "time_period", "camera", "lens", "aspect_ratio",
+                  "director", "cinematographer", "genre")
+REFERENCE_LABELS = (*REFERENCE_TEXT, "shot_size", "shot_type", "tags")
+REFERENCE_FIELDS = {"source_url", "shotdeck_id", *REFERENCE_LABELS}
 PAIR_NAME = re.compile(r"([^./\\][^/\\]*)_([A-Z0-9]{8})\.(?i:jpg|jpeg|mp4)")
 
 
@@ -158,7 +160,7 @@ def read_sidecar(stream):
 
 
 def inbox_reference_metadata(row, digest, *, kind="JPEG"):
-    from .catalog import list_metadata
+    from .catalog import clean, list_metadata, media_type_metadata
 
     item = exact_source(row, digest, kind=kind)
     if not item:
@@ -171,16 +173,29 @@ def inbox_reference_metadata(row, digest, *, kind="JPEG"):
         if size in (None, "?"):
             raise ValueError("ShotDeck metadata shot_size must be a recognized framing label.")
         item["shot_size"] = size
-    if "shot_type" in row:
-        values = row["shot_type"]
+    for key in REFERENCE_TEXT:
+        if key not in row:
+            continue
+        value = row[key]
+        if key == "year":
+            if type(value) is int:
+                value = str(value)
+            if not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]{3}", value):
+                raise ValueError(f"ShotDeck {kind} metadata year must contain four digits.")
+        if not isinstance(value, str) or not 1 <= len(value) <= 300 or not value.isprintable() or not clean(value):
+            raise ValueError(f"ShotDeck {kind} metadata {key} must contain 1–300 printable characters.")
+        item[key] = media_type_metadata(value, strict=True) if key == "media_type" else clean(value, 300)
+    for key in ("shot_type", "tags"):
+        if key not in row:
+            continue
+        values = row[key]
         if (not isinstance(values, list) or not 1 <= len(values) <= 40 or
                 any(not isinstance(value, str) or not 1 <= len(value) <= 80
                     or not value.isprintable() or not value.strip() for value in values)):
-            raise ValueError("ShotDeck metadata shot_type must contain 1–40 text labels up to 80 characters each.")
-        classifications = list_metadata("shot_type", values)
-        if not classifications:
-            raise ValueError("ShotDeck metadata shot_type must contain a nonempty classification.")
-        item["shot_type"] = classifications
+            raise ValueError(f"ShotDeck metadata {key} must contain 1–40 text labels up to 80 characters each.")
+        item[key] = list_metadata(key, values)
+        if not item[key]:
+            raise ValueError(f"ShotDeck metadata {key} must contain a nonempty classification.")
     return item
 
 
@@ -196,7 +211,7 @@ def read_inbox_metadata(stream):
         if digest in metadata:
             raise ValueError("The ShotDeck metadata sidecar contains a duplicate JPEG SHA-256.")
         if not isinstance(row, dict) or row.keys() - REFERENCE_FIELDS:
-            raise ValueError("ShotDeck metadata entries accept only source_url, shotdeck_id, shot_size and shot_type.")
+            raise ValueError("ShotDeck metadata entries accept only " + ", ".join(sorted(REFERENCE_FIELDS)) + ".")
         item = inbox_reference_metadata(dict(row, original_sha256=digest), digest)
         metadata[digest] = dict(item, original_sha256=digest)
     return metadata
@@ -206,22 +221,15 @@ def read_clip_inbox_metadata(stream, digest):
     row = read_sidecar(stream)
     required = {"original_sha256", "source_url"}
     if (not isinstance(row, dict) or not required <= row.keys()
-            or row.keys() - (REFERENCE_FIELDS | required | set(CLIP_DESCRIPTION_FIELDS))):
+            or row.keys() - (REFERENCE_FIELDS | required | {"title"})):
         raise ValueError("Provide original_sha256 and source_url in the MP4 metadata sidecar. "
-                         "Optional fields are shotdeck_id, title, film, year, shot_size and shot_type.")
+                         "Use title and supported shot labels for optional metadata.")
     item = inbox_reference_metadata(row, digest, kind="MP4")
-    for key in CLIP_DESCRIPTION_FIELDS:
-        if key not in row:
-            continue
-        value = row[key]
-        if key == "year":
-            if type(value) is int and 1000 <= value <= 9999:
-                value = str(value)
-            if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}", value):
-                raise ValueError("ShotDeck MP4 metadata year must contain four digits.")
-        elif not isinstance(value, str) or not 1 <= len(value) <= 300 or not value.isprintable() or not value.strip():
-            raise ValueError(f"ShotDeck MP4 metadata {key} must contain 1–300 printable characters.")
-        item[key] = value.strip()
+    if "title" in row:
+        value = row["title"]
+        if not isinstance(value, str) or not 1 <= len(value) <= 300 or not value.isprintable() or not value.strip():
+            raise ValueError("ShotDeck MP4 metadata title must contain 1–300 printable characters.")
+        item["title"] = value.strip()
     return item
 
 
@@ -322,7 +330,7 @@ def import_deck(catalog, archive, defaults=None, *, complete=None, deck_metadata
                         name = PurePosixPath(member.filename).name
                         row = dict(metadata, title=name, original_filename=name)
                         entry = pending_metadata.pop(hashlib.sha256(data).hexdigest(), None) if pending_metadata else None
-                        labels = {key: entry[key] for key in ("shot_size", "shot_type") if entry and key in entry}
+                        labels = {key: entry[key] for key in REFERENCE_LABELS if entry and key in entry}
                         row = {**labels, **row}
                         shot, added = catalog._store(row, data, shotdeck=True, transaction=db, rollback=rollback)
                         if entry:

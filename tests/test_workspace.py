@@ -464,6 +464,74 @@ class WorkspaceHTTP(unittest.TestCase):
         self.assertEqual(title["count"], self.fetch("/api/shots?film=Tide+Line")["total"])
         self.assertEqual(set(title["directors"]), {"Avery Hart", "Andrea West"})
 
+    def test_title_filters_scope_covers_counts_and_credits_to_matching_active_shots(self):
+        period = dict(year="1984", camera="Straße Vista", lens="Master Prime", aspect_ratio="2.39:1",
+                      time_period="1940s", tags=["Car, rain", "Night"])
+        rows = [
+            dict(period, media_type="Movie", shot_size="Close-up", director="First director"),
+            dict(period, film="TIDE LINE", camera="STRASSE VISTA", shot_size="Medium shot", director="Other director"),
+            dict(year="2024", media_type="Movie", shot_size="Wide shot", director="Remake director",
+                 camera="Alexa 35", lens="Signature Prime", aspect_ratio="1.85:1", time_period="Present day", tags=["Traffic"]),
+            dict(year="2028", camera="Archived camera"),
+            dict(year="2029", camera="Off-collection camera", provenance_kind="director_original"),
+            dict(film="", year="2030", camera="Titleless camera"),
+        ]
+        shots = []
+        for index, row in enumerate(rows):
+            image = JPEG[:2] + b"\xff\xfe\x00\x03" + bytes([index]) + JPEG[2:]
+            payload = dict(film="Tide Line", title=f"Frame {index}", provenance_kind="shotdeck_reference",
+                           image_base64=base64.b64encode(image).decode())
+            shots.append(self.fetch("/api/shots", dict(payload, **row)))
+        self.fetch("/api/shot-lifecycle", {"ids": [shots[3]["id"]], "action": "archive"})
+
+        all_titles = self.fetch("/api/titles?collection=shotdeck")
+        self.assertEqual(set(all_titles), {"titles"})
+        title, = all_titles["titles"]
+        self.assertEqual((title["count"], title["cover"]), (3, shots[2]["thumbnail_url"]))
+        self.assertNotIn("cover_size", title)
+        self.assertNotIn("cover_size", title["by_media_type"]["Movie"])
+
+        path = "/api/titles?collection=shotdeck&facets=1"
+        picked = dict(year="1984", camera=" strasse vista ", lens="master PRIME", aspect_ratio="2.39:1",
+                      time_period="1940S", tag="car, rain")
+        for field, value in picked.items():
+            with self.subTest(field=field):
+                query = urllib.parse.urlencode({field: value})
+                title, = self.fetch(path + "&" + query)["titles"]
+                matching = self.fetch("/api/shots?collection=shotdeck&film=Tide+Line&" + query)
+                self.assertEqual(title["count"], matching["total"])
+                self.assertEqual(title["cover"], matching["shots"][0]["thumbnail_url"])
+
+        matches = self.fetch(path + "&" + urllib.parse.urlencode(picked))
+        self.assertEqual(matches["facets"], {
+            "year": ["1984", "2024"], "camera": ["Alexa 35", "STRASSE VISTA", "Straße Vista"],
+            "lens": ["Master Prime", "Signature Prime"], "aspect_ratio": ["1.85:1", "2.39:1"],
+            "time_period": ["1940s", "Present day"], "tag": ["Car, rain", "Night", "Traffic"],
+            "media_type": ["Movie", "Unclassified"],
+        })
+        title, = matches["titles"]
+        self.assertEqual((title["title"], title["count"], title["year"]), ("TIDE LINE", 2, "1984"))
+        self.assertEqual((title["cover"], title["cover_size"]), (shots[1]["thumbnail_url"], "Medium shot"))
+        self.assertEqual(title["directors"], ["Other director", "First director"])
+        movie = title["by_media_type"]["Movie"]
+        self.assertEqual((movie["count"], movie["cover"], movie["cover_size"]), (1, shots[0]["thumbnail_url"], "Close-up"))
+        self.assertLess(movie["recent_order"], title["recent_order"])
+
+        unclassified, = self.fetch(path + "&media_type=UNCLASSIFIED")["titles"]
+        self.assertEqual(set(unclassified["by_media_type"]), {"Unclassified"})
+        self.assertEqual(unclassified["count"], self.fetch(
+            "/api/shots?collection=shotdeck&film=Tide+Line&media_type=UNCLASSIFIED")["total"])
+        self.assertEqual(unclassified["cover"], shots[1]["thumbnail_url"])
+        self.assertEqual(self.fetch(path + "&year=1984&time_period=Present+day"), dict(matches, titles=[]))
+
+    def test_title_filters_reject_invalid_query_parameters(self):
+        for query in ("facets=true", "camera=A&camera=B", "media_type=Podcast", "genre=Drama", "collection=unknown"):
+            with self.subTest(query=query):
+                with self.assertRaises(urllib.error.HTTPError) as rejected:
+                    self.fetch("/api/titles?" + query)
+                self.assertEqual(rejected.exception.code, 400)
+                rejected.exception.close()
+
     def test_source_timecode_round_trips_with_the_original_still(self):
         image = base64.b64encode(JPEG).decode()
         shot = self.fetch("/api/shots", {"image_base64": image, "title": "Lantern",

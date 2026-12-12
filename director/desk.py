@@ -29,7 +29,7 @@ _MATCHED_FRAME_LOCK = Lock()
 _CLIP_PREVIEW_LOCK = Lock()
 _CLIP_FRAME_LOCK = Lock()
 _CLIP_CUTS_LOCK = Lock()
-CLIP_METADATA_FIELDS = ("film", "year", "media_type", "director", "cinematographer", "genre")
+CLIP_METADATA_FIELDS = ("film", "year", "media_type", "director", "cinematographer", "genre", "time_period")
 
 
 class Desk:

@@ -33,7 +33,7 @@ def reference_text(value):
 
 def describe_shotdeck_reference(board_id, frame, shot):
     fields = ("film", "year", "director", "cinematographer", "shot_size", "composition", "lighting",
-              "camera_angle", "lens", "movement", "aspect_ratio", "time_of_day", "interior_exterior")
+              "camera_angle", "lens", "movement", "aspect_ratio", "time_period", "time_of_day", "interior_exterior")
     metadata = {key: text for key in fields if (text := reference_text(shot.get(key)))}
     colors = shot.get("colors")
     if isinstance(colors, list):

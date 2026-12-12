@@ -6,7 +6,8 @@ from unicodedata import category
 from urllib.parse import quote
 
 from . import browse_index
-from .catalog import COLLECTION_PROVENANCE, UNCLASSIFIED_MEDIA, browse_projection, https_address, media_type_metadata
+from .catalog import (COLLECTION_PROVENANCE, UNCLASSIFIED_MEDIA, browse_projection, https_address,
+                      media_type_metadata, search_scope)
 
 
 class TitleDetailsError(ValueError):
@@ -123,20 +124,27 @@ class TitleDetails:
         return film, COLLECTION_PROVENANCE[collection]
 
     @staticmethod
-    def _editions(db, film, provenance):
+    def _editions(db, film, provenance, facets=None):
         editions = {}
-        for raw_year, raw_type, shot in browse_index.film_edition_rows(db, provenance, film.casefold()):
+        for raw_year, raw_type, shot, framing in browse_index.film_edition_rows(db, provenance, film.casefold(), facets):
             year = str(raw_year).strip() if type(raw_year) in (str, int) else ""
             media_type = media_type_metadata(raw_type) or UNCLASSIFIED_MEDIA
             key = year.casefold(), media_type
-            editions.setdefault(key, dict(year=year, media_type=media_type, cover="/media/" + quote(shot, safe="")))
+            entry = dict(year=year, media_type=media_type, cover="/media/" + quote(shot, safe=""))
+            if framing:
+                entry["cover_size"] = framing
+            editions.setdefault(key, entry)
         return editions
 
     def list(self, params):
         film, provenance = self._scope(params)
         with self.catalog._db() as db:
             browse_index.snapshot(db, browse_projection)
-            editions = self._editions(db, film, provenance)
+            # Technical filters narrow the frames available for each edition.
+            # Shared synopsis and watch links still belong to the release.
+            fields = ("time_period", "camera", "lens", "aspect_ratio", "tag")
+            _, facets, _, _ = search_scope({key: params.get(key) for key in fields})
+            editions = self._editions(db, film, provenance, facets)
             notes = _title_notes(db, film) if editions else {}
             for edition in editions.values():
                 key = _note_key(notes, (film, edition["year"], edition["media_type"]))

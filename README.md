@@ -34,6 +34,8 @@ Use `py -3 -m director` on Windows or `python3 -m director` on macOS and Linux i
 
 Try a craft description such as “two people talking” or “close-up at night without handheld camera” in **Search shots**. Filter the library and **Titles** by media type when that information is available. Open a shot to browse related frames, see its recorded source timecode, or choose **Calculate still palette** to sample the local image. **Find by image** and **Find visually similar stills** compare colors and light placement with local FFmpeg. [Source and matching guide](docs/sources.md#visual-matching-and-title-discovery)
 
+In **Titles**, combine camera, lens, aspect ratio, release year and story period. Choose **Details** to compare frames and drag one onto **Canvas**. Create a collection across films by entering its name under **Collections** when you import or edit each shot. [Title filters and collections](docs/sources.md#visual-matching-and-title-discovery)
+
 Open **Discover** to browse releases and search for directors, cinematographers or performers in the selected collection. Click a card to see its matches, or drag its image to **Canvas** to pin that frame. To explore the library in a different order, choose **Random** under **Sort shots**. The order survives page changes and reloads. **Shuffle again** starts a new order on page one.
 
 Choose **Image content** in the library to search for what’s visible in your stills. Use **Download search model** for the one-time 155 MB download. Director then indexes and searches your stills on this computer, inside the current collection and filters. Use **Metadata** to search for a film, lens, camera or recorded shot type. [Local image search](docs/sources.md#image-content-search)

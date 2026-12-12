@@ -33,7 +33,7 @@ from .shotdeck import (INBOX_NAME, RIGHTS_FIELDS, SOURCE_HOME,
 SEED_DIR = Path(__file__).parent / "seeds"
 MAX_IMAGE = 16 * 1024 * 1024
 USER_AGENT = "Director/0.1 (+https://github.com/TheCrypDough/Director)"
-FIELDS = ("film", "media_type", "year", "director", "cinematographer", "shot_size", "composition",
+FIELDS = ("film", "media_type", "year", "time_period", "director", "cinematographer", "shot_size", "composition",
           "lighting", "time_of_day", "interior_exterior", "location", "aspect_ratio", "genre", "camera_angle", "lens", "camera", "movement")
 LIST_FIELDS = ("tags", "colors", "shot_type")
 FACET_OUTPUT_FIELDS = FIELDS + LIST_FIELDS + ("source_name",)
@@ -50,6 +50,7 @@ LEGACY_EDITORIAL = "Original film screen credits or source catalog for credits. 
 SOURCE_TIMECODE_FIELDS = ("source_timecode", "source_timecode_fps")
 MEDIA_TYPES = {label.casefold(): label for label in ("Movie", "TV", "Commercial", "Music video")}
 UNCLASSIFIED_MEDIA = "Unclassified"
+TITLE_FILTER_FIELDS = ("year", "camera", "lens", "aspect_ratio", "time_period", "tag", "media_type")
 
 
 def now():
@@ -766,13 +767,18 @@ class Catalog:
             return {}
         return {"shotdeck_revision": browse_index.shotdeck_revision(db)}
 
-    def titles(self, collection=None):
+    def titles(self, collection=None, *, filters=None, include_facets=False):
         where, args = self._collection_filter(collection)
+        _, chosen_facets, _, _ = search_scope(filters or {})
+        available_facets = {key: set() for key in TITLE_FILTER_FIELDS} if include_facets else {}
         groups = {}
 
         def summary(shot, order):
-            return {"cover": shot.get("thumbnail_url", ""), "count": 0, "recent_order": order,
-                    "year": "", "directors": [], "cinematographers": [], "genres": []}
+            entry = {"cover": shot.get("thumbnail_url", ""), "count": 0, "recent_order": order,
+                     "year": "", "directors": [], "cinematographers": [], "genres": []}
+            if include_facets:
+                entry["cover_size"] = str(shot.get("shot_size") or "")
+            return entry
 
         def accumulate(entry, shot):
             entry["count"] += 1
@@ -789,12 +795,22 @@ class Catalog:
                 title = shot.get("film")
                 if not title:
                     continue
-                media_type = media_type_metadata(shot.get("media_type")) or UNCLASSIFIED_MEDIA
+                shot["media_type"] = media_type_metadata(shot.get("media_type"))
+                for key, values in available_facets.items():
+                    values.update(str(value) for value in facet_values(shot, FACET_FIELDS[key]) if value)
+                if any(chosen.isdisjoint(str(value).casefold() for value in facet_values(shot, field) if value)
+                       for field, chosen in chosen_facets.items()):
+                    continue
+                media_type = shot["media_type"] or UNCLASSIFIED_MEDIA
                 entry = groups.setdefault(title.casefold(), dict(summary(shot, order), title=title, by_media_type={}))
                 variant = entry["by_media_type"].setdefault(media_type, summary(shot, order))
                 accumulate(entry, shot)
                 accumulate(variant, shot)
-        return {"titles": list(groups.values())}
+        result = {"titles": list(groups.values())}
+        if include_facets:
+            result["facets"] = {key: sorted(values, key=lambda value: (value.casefold(), value))
+                                for key, values in available_facets.items()}
+        return result
 
     def search(self, params: dict, *, motion_availability=None):
         collection = params.get("collection")

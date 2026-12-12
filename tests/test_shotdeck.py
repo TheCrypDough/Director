@@ -442,6 +442,36 @@ class ShotDeckImportTests(unittest.TestCase):
         self.assertEqual(reopened.sync()["shotdeck_inbox"]["enriched"], 0)
         self.assertEqual(reopened.get(waiting["id"]), waiting)
 
+    def test_inbox_technical_labels_are_searchable_and_scope_release_details(self):
+        from director.title_details import TitleDetails
+        folder = self.root / "shotdeck-inbox"
+        (folder / "set.zip").write_bytes(deck(("a.jpg", JPEG), ("b.jpg", PATTERN_JPEG)).getvalue())
+        labels = {"film": "The Annex", "year": 2026, "media_type": "movie",
+                  "lens": "35 mm", "camera": "Studio camera", "aspect_ratio": "1.85:1",
+                  "time_period": "1970s", "director": "A. North", "tags": ["Collection: Rain, glass"]}
+        sidecar = folder / "set.zip.metadata.json"
+        sidecar.write_text(json.dumps({
+            hashlib.sha256(JPEG).hexdigest(): dict(labels, source_url="https://shotdeck.com/shots?shotId=AbCd1234",
+                                                   shot_size="Insert shot"),
+            hashlib.sha256(PATTERN_JPEG).hexdigest(): dict(labels, source_url="https://shotdeck.com/shots?shotId=AbCd1235",
+                                                           lens="85 mm", shot_size="Wide shot"),
+        }), encoding="utf-8")
+        result = self.catalog.sync()
+        self.assertEqual(result["imported"], 2, result)
+        filters = dict(collection="shotdeck", film="The Annex", tag="Collection: Rain, glass",
+                       time_period="1970s", lens="35 MM", camera="studio camera", aspect_ratio="1.85:1")
+        opened = Catalog(self.root)
+        shot, = opened.search(filters)["shots"]
+        self.assertEqual((shot["year"], shot["media_type"], shot["director"]), ("2026", "Movie", "A. North"))
+        self.assertEqual(opened.media_path(shot["id"]).read_bytes(), JPEG)
+        details = TitleDetails(opened)
+        edition, = details.list(filters)["editions"]
+        self.assertEqual((edition["cover"], edition["cover_size"]), (shot["image_url"], shot["shot_size"]))
+        self.assertEqual(details.list(dict(filters, time_period="2026"))["editions"], [])
+        opened.update_shot(shot["id"], {"time_period": "1980s"})
+        self.assertEqual(opened.search(filters)["total"], 0)
+        self.assertEqual(opened.search(dict(filters, time_period="1980s"))["total"], 1)
+
     def test_bad_inbox_metadata_rolls_back_and_repair_or_removal_retries_immediately(self):
         folder = self.root / "shotdeck-inbox"
         archive = folder / "new.zip"
@@ -457,6 +487,10 @@ class ShotDeckImportTests(unittest.TestCase):
             ("accept only", json.dumps({digest: dict(entry, license="Public domain")})),
             ("recognized framing label", json.dumps({digest: dict(entry, shot_size="Maybe quite wide")})),
             ("text labels", json.dumps({digest: dict(entry, shot_type="Establishing shot")})),
+            ("text labels", json.dumps({digest: dict(entry, tags=[""])})),
+            ("printable", json.dumps({digest: dict(entry, lens={"mm": 28})})),
+            ("four digits", json.dumps({digest: dict(entry, year=True)})),
+            ("Media type", json.dumps({digest: dict(entry, media_type="Unsupported")})),
             ("exact ShotDeck shot URL", json.dumps({digest: dict(entry, source_url="https://shotdeck.com/")})),
             ("exact ShotDeck shot URL", json.dumps({digest: dict(entry, shotdeck_id="Wrong123")})),
         )

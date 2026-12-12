@@ -18,7 +18,8 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from . import __version__
 from .runtime import WorkspaceInUse, WorkspaceLock, default_data_dir
-from .catalog import Catalog, FACET_FIELDS
+from .catalog import (COLLECTION_PROVENANCE, FACET_FIELDS, TITLE_FILTER_FIELDS, UNCLASSIFIED_MEDIA,
+                      Catalog, media_type_metadata)
 from .shotdeck import MAX_ARCHIVE, initialize_private_feed, private_feed, receive_deck
 from .shotdeck_notices import TuesdayDrops
 from .chat import Conversations
@@ -182,8 +183,10 @@ class Handler(BaseHTTPRequestHandler):
         method = "GET" if self.command == "HEAD" else self.command
         clip_action = re.fullmatch(r"/api/shots/([^/]+)/(frame|cuts)", path) if method == "POST" else None
         params = {}
-        query_limit = 82 if method == "GET" and path == "/api/shots" else 80
-        for key, value in parse_qsl(parsed.query, keep_blank_values=True, max_num_fields=query_limit):
+        # 74 selected titles, seven title facets and seven library controls.
+        query_limit = 88 if method == "GET" and path == "/api/shots" else 80
+        query_pairs = parse_qsl(parsed.query, keep_blank_values=True, max_num_fields=query_limit)
+        for key, value in query_pairs:
             if path == "/api/shots" and method == "GET" and key in FACET_FIELDS:
                 params.setdefault(key, []).append(value)
             else:
@@ -252,7 +255,21 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/shotdeck/feed" and method == "GET":
             return self.reply(private_feed(server.catalog, params))
         if path == "/api/titles" and method == "GET":
-            return self.reply(server.catalog.titles(params.get("collection")))
+            if params.keys() - {"collection", "facets", *TITLE_FILTER_FIELDS}:
+                raise ValueError("Use supported title filters.")
+            if len(params) != len(query_pairs):
+                raise ValueError("Supply each title query parameter once.")
+            collection = params.get("collection")
+            if collection not in (None, "", "all") and collection not in COLLECTION_PROVENANCE:
+                raise ValueError("Choose a reference collection.")
+            facets = params.get("facets")
+            if facets not in (None, "1"):
+                raise ValueError("Use facets=1 to include title filters.")
+            media_type = params.get("media_type", "").strip()
+            if media_type and media_type.casefold() != UNCLASSIFIED_MEDIA.casefold() and not media_type_metadata(media_type):
+                raise ValueError("Choose Movie, TV, Commercial, Music video, or Unclassified.")
+            filters = {key: params[key] for key in TITLE_FILTER_FIELDS if key in params}
+            return self.reply(server.catalog.titles(collection, filters=filters, include_facets=facets == "1"))
         if path == "/api/discover" and method == "GET":
             return self.reply(discover(server.catalog, params.get("collection", "all")))
         if path == "/api/title-details" and method == "GET":
