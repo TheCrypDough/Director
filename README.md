@@ -72,6 +72,8 @@ The public installation includes **27 production skills** for direction, blockin
 
 ## Data and sharing
 
+For a working session on the same local network, choose **Live review** on the full canvas. Invite a viewer or editor with a private code. Editors can adjust captions, durations and order. Notes and eligible previews are optional. Two people with an identical reference can opt in to match their own local copies. [Start a live review](docs/sharing.md#live-review-on-a-local-network)
+
 For a review link, an operator can connect Director to an existing HTTPS static host. In the canvas export dialog, select the frames and public notes, check their rights, and publish a snapshot. You can replace or revoke its link from the same project. Local file export works without a host. [Public sharing setup](docs/sharing.md)
 
 Director binds its editor to loopback. Boards, conversations, cached stills, imported clips and exports belong to the local workspace. Close Director before copying the entire data directory for a backup. The editable project export carries the selected canvas, reference stills and imported clip media, up to 210 MiB of media per project file. Keep a workspace backup to retain every project, conversation, and private source file. [Workspace and install details](docs/install.md)

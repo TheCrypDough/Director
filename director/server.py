@@ -24,6 +24,7 @@ from .shotdeck_notices import TuesdayDrops
 from .chat import Conversations
 from .desk import Desk
 from .knowledge import Knowledge
+from .live_review import LiveReview
 from .semantic_model import SemanticModel
 from .semantic_search import SemanticSearch
 from .studio import HiggsfieldReconnectRequired, Studio
@@ -57,6 +58,7 @@ class LocalServer(ThreadingHTTPServer):
             self.desk = Desk(data_dir, self.catalog)
             self.studio.clip_path = self.desk.clip_path
             self.sharing = Sharing(data_dir, self.catalog, self.studio)
+            self.live_review = LiveReview(self.studio, self.catalog)
             self.visual_search = VisualSearch(self.catalog)
             self.semantic_model = SemanticModel(data_dir)
             self.semantic_search = SemanticSearch(self.catalog, self.semantic_model, desk_db=self.desk.db)
@@ -200,7 +202,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json":
                 return self.reply({"error": "Expected JSON."}, 415)
             size = int(self.headers.get("Content-Length", "0"))
-            limit = {"/api/desk/clip-preview": 4096, "/api/desk/guide-media": 256 * 1024}.get(path, MAX_BODY)
+            limit = {"/api/desk/clip-preview": 4096, "/api/desk/guide-media": 256 * 1024,
+                     "/api/live/board": 4096, "/api/live/image": 4096, "/api/live/edit": 128 * 1024,
+                     "/api/live/matches": 32 * 1024}.get(path, MAX_BODY)
             if not 0 <= size <= limit:
                 return self.reply({"error": "File exceeds the request limit."}, 413)
             params = json.loads(self.rfile.read(size) or b"{}")
@@ -282,6 +286,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(server.studio.handle(method, path, params))
         if path.startswith("/api/sharing/"):
             return self.reply(server.sharing.handle(method, path, params))
+        if method == "POST" and path.startswith("/api/live/"):
+            review = server.live_review
+            actions = {"board": review.board, "image": review.image, "edit": review.edit, "matches": review.matches}
+            if action := actions.get(path.removeprefix("/api/live/")):
+                return self.reply(action(params))
         if path == "/api/chat-skills" and method == "GET":
             return self.reply({"skills": server.chats.skills(), "private_skills": server.knowledge.private_chat_skills()})
         if re.fullmatch(r"/api/chat/[0-9a-f]{32}", path):

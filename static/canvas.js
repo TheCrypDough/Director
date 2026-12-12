@@ -1,3 +1,4 @@
+import { liveSession } from "./live-session.js";
 import {mountSharing} from "./sharing.js";
 import { takePlayer } from "./take-player.js";
 import { dragPin, movePin, pinDrag, shotDrag, transferPinDrag } from "./canvas-dock.js";
@@ -380,12 +381,13 @@ function importProject(ctx) {
 async function mountCanvas(el, ctx) {
   const b = ctx.state.board;
   if (!b) {
-    el.innerHTML = '<header class="page-head"><h1>Canvas</h1></header><div class="stack canvas-empty"><p>Create a project or restore one from Archive or Trash.</p><div class="row"><button type="button" class="primary" data-new-project>New project</button><button type="button" data-import>Import project</button></div></div>';
+    el.innerHTML = '<header class="page-head"><h1>Canvas</h1></header><div class="stack canvas-empty"><p>Create a project or restore one from Archive or Trash.</p><div class="row"><button type="button" class="primary" data-new-project>New project</button><button type="button" data-import>Import project</button><button type="button" data-live>Live review</button></div></div>';
     $("[data-new-project]", el).onclick = () => newProject(ctx);
     $("[data-import]", el).onclick = () => importProject(ctx);
+    $("[data-live]", el).onclick = () => liveSession(ctx, b);
     return;
   }
-  el.innerHTML = `<header class="page-head"><div><h1>${h(b.title)}</h1><p class="subhead">${b.frames.length} items on canvas</p></div><button data-settings>Project settings</button></header><div class="canvas-tools row"><button data-note>${icon("plus")} Note</button><button data-share>Export</button><button data-import>Import project</button><button data-sheet>Sequence</button><label>Zoom <select data-zoom><option value=".5">50%</option><option value=".75" selected>75%</option><option value="1">100%</option></select></label><button class="primary" data-film>${icon("film")} Produce film</button></div><div class="stage-view"><div class="stage-inner"><div class="stage"></div></div></div><div class="sequence" hidden><h2>Sequence</h2><div class="mini-list">${miniFrames(b.frames)}</div></div>`;
+  el.innerHTML = `<header class="page-head"><div><h1>${h(b.title)}</h1><p class="subhead">${b.frames.length} items on canvas</p></div><button data-settings>Project settings</button></header><div class="canvas-tools row"><button data-note>${icon("plus")} Note</button><button data-share>Export</button><button data-import>Import project</button><button data-live>Live review</button><button data-sheet>Sequence</button><label>Zoom <select data-zoom><option value=".5">50%</option><option value=".75" selected>75%</option><option value="1">100%</option></select></label><button class="primary" data-film>${icon("film")} Produce film</button></div><div class="stage-view"><div class="stage-inner"><div class="stage"></div></div></div><div class="sequence" hidden><h2>Sequence</h2><div class="mini-list">${miniFrames(b.frames)}</div></div>`;
   const viewport = $(".stage-view", el),
     inner = $(".stage-inner", el),
     stage = $(".stage", el);
@@ -484,6 +486,7 @@ async function mountCanvas(el, ctx) {
   $("[data-film]", el).onclick = () => ctx.go("film");
   $("[data-share]", el).onclick = () => share(ctx, b);
   $("[data-import]", el).onclick = () => importProject(ctx);
+  $("[data-live]", el).onclick = () => liveSession(ctx, b);
   $("[data-note]", el).onclick = guard(async () => {
     const next = structuredClone(b),
       id = crypto.randomUUID();

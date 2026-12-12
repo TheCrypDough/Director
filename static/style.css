@@ -1035,6 +1035,24 @@ dialog.wide {
 #dialog-body {
   padding: 20px;
 }
+.live-session > *, .live-session [data-setup] > * { min-width: 0; }
+.live-session p { margin: 0; max-width: 68ch; line-height: 1.5; text-wrap: pretty; }
+.live-session textarea[data-code],
+.live-session textarea[data-offer],
+.live-session textarea[data-reply] {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 9px;
+  resize: vertical;
+  font: 13px/1.4 ui-monospace, monospace;
+  word-break: break-all;
+}
+.live-session [data-code] { color: var(--accent); background: var(--shade); }
+.live-session label.live-choice { display: flex; align-items: center; gap: 9px; }
+.live-session [data-controls] { justify-content: space-between; }
+.live-session [data-controls] select { margin-left: 6px; }
+.live-session [data-live-status]:empty, .live-session [data-deck]:has(.live-deck[hidden]) { display: none; }
 .stack {
   gap: 14px;
 }
