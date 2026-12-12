@@ -197,6 +197,16 @@ Authenticated local imports can set `provenance_kind` to `director_original` on 
 
 For a batch of finished original images, place each `path`, `title`, `film`, and `shot_size` in a JSON array. Add an optional `sha256` and any available craft labels. Relative paths resolve from the manifest directory. From a source checkout, run `python tools/import_originals.py originals.json --check` to validate the files, then `python tools/import_originals.py originals.json --origin http://127.0.0.1:7123` to import into the running workspace and verify the served bytes. Replays keep existing IDs and edited labels.
 
+## Find by color
+
+Choose **Color** in the shot library. Sample a custom color, enter six hex digits or choose a gel preview. The eight gels approximate an on-screen look. Actual lighting depends on the source, filter and camera. To start from a reference, open its inspector, choose **Calculate still palette**, then select a swatch.
+
+**Find closest shots** keeps the current collection. In the library, **Keep library filters** also applies the active metadata search, shot filters and motion availability. Uncheck it to widen the search without clearing the library. Image descriptions are excluded. A clip is represented by its poster frame. Select a result to inspect it, or drag it onto **Canvas** in the dialog header.
+
+Director samples up to five representative colors from visible pixels using local FFmpeg. It ranks each shot by the nearest sample in OKLab color space. **Close colors only** limits results to a distance of 0.10 or less. A color occupying a very small part of the frame may be missing from its palette. Catalog color tags remain unchanged.
+
+The first search reads 32 frames at a time and saves palettes in this workspace. A later search reuses them while the source file is unchanged. Large JPEGs over 40 and up to 100 megapixels use half-resolution decoding for palette extraction. The original stays untouched. **Stop and show results** finishes the current group and labels the results as partial. Run the search again to finish checking the collection.
+
 ## Visual matching and title discovery
 
 In **Search shots**, describe the framing, light or camera movement you want. Use an exclusion such as `close-up at night without handheld camera` or `two people outside after dark, not backlit`. Director shows the interpreted exclusion beneath the search field. Craft exclusions use affirmative craft labels and tags. A frame with no movement or lighting label can still appear. Exact film and shot titles remain searchable.

@@ -24,6 +24,7 @@ from .catalog import (COLLECTION_PROVENANCE, FACET_FIELDS, TITLE_FILTER_FIELDS, 
 from .shotdeck import MAX_ARCHIVE, initialize_private_feed, private_feed, receive_deck, receive_reference_jpeg
 from .shotdeck_notices import TuesdayDrops
 from .chat import Conversations
+from .color_search import ColorSearch
 from .desk import Desk
 from .discover import discover
 from .knowledge import Knowledge
@@ -40,6 +41,7 @@ MAX_BODY = 48 * 1024 * 1024
 SHOT_LINK_POST_LIMITS = {"/api/shotdeck/links": shot_links.MAX_BODY,
                          "/api/shotdeck/links/remove": shot_links.MAX_BODY,
                          "/api/shotdeck/links/attach": 4096}
+COLOR_SEARCH_POST_LIMIT = 32 * 1024
 
 
 def unique_json_fields(pairs):
@@ -75,6 +77,7 @@ class LocalServer(ThreadingHTTPServer):
             self.sharing = Sharing(data_dir, self.catalog, self.studio)
             self.live_review = LiveReview(self.studio, self.catalog)
             self.visual_search = VisualSearch(self.catalog)
+            self.color_search = ColorSearch(self.catalog, self.desk.motion_availability)
             self.semantic_model = SemanticModel(data_dir)
             self.semantic_search = SemanticSearch(self.catalog, self.semantic_model, desk_db=self.desk.db)
             if schedule:
@@ -230,13 +233,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"error": "Expected JSON."}, 415)
             size = int(self.headers.get("Content-Length", "0"))
             limit = 4096 if clip_action else {"/api/shotdeck/inbox/options": 4096, **SHOT_LINK_POST_LIMITS,
+                     "/api/color-search": COLOR_SEARCH_POST_LIMIT,
                      "/api/desk/clip-preview": 4096, "/api/desk/guide-media": 256 * 1024,
                      "/api/live/board": 4096, "/api/live/image": 4096, "/api/live/edit": 128 * 1024,
                      "/api/live/matches": 32 * 1024}.get(path, MAX_BODY)
             if not 0 <= size <= limit:
                 return self.reply({"error": "File exceeds the request limit."}, 413)
             body = self.rfile.read(size) or b"{}"
-            if path in SHOT_LINK_POST_LIMITS:
+            if path in SHOT_LINK_POST_LIMITS or path == "/api/color-search":
                 try:
                     params = json.loads(body, object_pairs_hook=unique_json_fields)
                 except RecursionError as error:
@@ -261,6 +265,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(server.catalog.set_shot_lifecycle(params))
         if path == "/api/visual-search" and method == "POST":
             return self.reply(server.visual_search.search(params))
+        if path == "/api/color-search" and method == "POST":
+            return self.reply(server.color_search.search(params))
         if path == "/api/semantic-model" and method == "GET":
             return self.reply(server.semantic_model.status())
         if path == "/api/semantic-model/install" and method == "POST":

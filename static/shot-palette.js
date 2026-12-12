@@ -1,6 +1,6 @@
 import {$, h} from "./ui.js";
 
-export function mountShotPalette(anchor, shot, api) {
+export function mountShotPalette(anchor, shot, api, search) {
   const panel = document.createElement("section");
   panel.className = "inspection-palette";
   panel.setAttribute("aria-label", "Still palette");
@@ -32,11 +32,16 @@ export function mountShotPalette(anchor, shot, api) {
         sample.style.backgroundColor = color;
         const code = document.createElement("code");
         code.textContent = color;
-        item.append(sample, code);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.setAttribute("aria-label", "Find shots by color " + color);
+        button.onclick = () => search(color);
+        button.append(sample, code);
+        item.append(button);
         return item;
       }));
       swatches.hidden = !colors.length;
-      status.textContent = colors.length ? "Calculated from this still." : "This still has no visible colors.";
+      status.textContent = colors.length ? "Select a color to find similar shots." : "This still has no visible colors.";
     } catch (error) {
       if (visible()) status.textContent = error.message || "Could not calculate a palette for this still.";
     } finally {
