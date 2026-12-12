@@ -23,6 +23,7 @@ from .shotdeck import MAX_ARCHIVE, initialize_private_feed, private_feed, receiv
 from .shotdeck_notices import TuesdayDrops
 from .chat import Conversations
 from .desk import Desk
+from .discover import discover
 from .knowledge import Knowledge
 from .live_review import LiveReview
 from .semantic_model import SemanticModel
@@ -181,7 +182,8 @@ class Handler(BaseHTTPRequestHandler):
         method = "GET" if self.command == "HEAD" else self.command
         clip_action = re.fullmatch(r"/api/shots/([^/]+)/(frame|cuts)", path) if method == "POST" else None
         params = {}
-        for key, value in parse_qsl(parsed.query, keep_blank_values=True, max_num_fields=80):
+        query_limit = 82 if method == "GET" and path == "/api/shots" else 80
+        for key, value in parse_qsl(parsed.query, keep_blank_values=True, max_num_fields=query_limit):
             if path == "/api/shots" and method == "GET" and key in FACET_FIELDS:
                 params.setdefault(key, []).append(value)
             else:
@@ -251,6 +253,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(private_feed(server.catalog, params))
         if path == "/api/titles" and method == "GET":
             return self.reply(server.catalog.titles(params.get("collection")))
+        if path == "/api/discover" and method == "GET":
+            return self.reply(discover(server.catalog, params.get("collection", "all")))
         if path == "/api/title-details" and method == "GET":
             return self.reply(server.title_details.list(params))
         if path == "/api/title-details" and method == "POST":

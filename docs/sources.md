@@ -116,7 +116,11 @@ Use **Find by image** in the library with a JPEG, PNG, or WebP up to 16 MiB. Fro
 
 Choose **Calculate still palette** in the inspector to sample the saved image with local FFmpeg. The palette shows representative hex colors alongside any catalog color annotations. The image stays in the workspace.
 
-**Discover** shows recently added frames in the active collection and craft studies built from matching metadata. **Titles** uses available title, media type, year, director, cinematographer, and genre annotations. Select **Details** to see those fields and open that title's shots. A media-type selection scopes the frames, cover, and credits to the matching entries.
+Choose a collection in **Shot library**, then open **Discover**. Releases with a known year appear newest first. Cards separate media types. A card with no year opens every edition of that title and media type. **Find people** searches credits, with the most represented people first. A card opens its matching shots. Dragging it onto **Canvas** pins the pictured frame. Scroll down for recent additions and craft studies.
+
+Use **Edit shot metadata → Performers in this shot** to enter one name per line. Keep a suffix such as “Jr.” on the same line. Each name travels with the shot as a `Performer: Name` tag, including in editable project files. A cast list alone does not establish who appears in a frame. Director reads the names you supply and does no face recognition. For directors and cinematographers, separate shared credits with semicolons.
+
+**Titles** uses available title, media type, year, director, cinematographer, and genre annotations. Select **Details** to see those fields and open that title's shots. A media-type selection scopes the frames, cover, and credits to the matching entries.
 
 In **Details**, choose a release when a title has more than one edition. Use **Add synopsis or links** to write a synopsis and save up to six named HTTPS links to a distributor, streaming service, or other source. The details stay in your local workspace and follow the release across collection views. Director opens a link only when you select it. Check availability on the linked site.
 

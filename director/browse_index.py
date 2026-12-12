@@ -1,7 +1,8 @@
-"""Durable counts and facets for browsing the newest shots."""
+"""Durable counts and facets for browsing shots."""
+import hashlib
 import json
 from collections import Counter
-from functools import lru_cache
+from functools import lru_cache, partial
 from unicodedata import unidata_version
 
 
@@ -309,17 +310,32 @@ def candidate_orders(db, provenance, chosen_facets, selected_ids):
     return f"WITH candidates AS ({candidates}) {matches}", args
 
 
-def filter_page(db, provenance, chosen_facets, selected_ids, offset, limit):
+def shuffle_key(seed, shot_id):
+    """Rank a shot by stable identity in a seeded permutation."""
+    return hashlib.blake2b(shot_id.encode(), key=seed, digest_size=8).digest()
+
+
+def filter_page(db, provenance, chosen_facets, selected_ids, offset, limit, *,
+                shuffle_seed=None, total=None):
     """Count and page indexed facet/ID matches while leaving shot payloads on disk."""
     matches, args = candidate_orders(db, provenance, chosen_facets, selected_ids)
     args.update(offset=offset, limit=limit)
     query = f"WITH matches AS ({matches}) "
-    total = db.execute(query + "SELECT count(*) FROM matches", args).fetchone()[0]
+    if total is None:
+        total = db.execute(query + "SELECT count(*) FROM matches", args).fetchone()[0]
     if offset >= total:
         return total, ()
-    return total, db.execute(query + """
+    if shuffle_seed is None:
+        ranked = "SELECT library_order FROM matches"
+        order = "library_order DESC"
+    else:
+        db.create_function("director_shuffle_key", 1, partial(shuffle_key, shuffle_seed), deterministic=True)
+        ranked = """SELECT matches.library_order, shot.id AS shot_id, director_shuffle_key(shot.id) AS shuffle_rank
+            FROM matches CROSS JOIN shots AS shot ON shot.rowid=matches.library_order"""
+        order = "shuffle_rank, shot_id"
+    return total, db.execute(query + f"""
         SELECT s.payload FROM (
-            SELECT library_order FROM matches ORDER BY library_order DESC LIMIT :limit OFFSET :offset
+            {ranked} ORDER BY {order} LIMIT :limit OFFSET :offset
         ) AS page
         CROSS JOIN shots AS s ON s.rowid=page.library_order
-        ORDER BY page.library_order DESC""", args)
+        ORDER BY {order}""", args)

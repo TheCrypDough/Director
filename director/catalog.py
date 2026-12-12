@@ -805,7 +805,13 @@ class Catalog:
         selected_ids, chosen_facets, page, page_size = search_scope(params)
         offset = (page - 1) * page_size
         sort = params.get("sort", "relevance" if query else "newest")
-        browse = not query and sort in ("newest", "relevance")
+        shuffle_seed = None
+        if sort == "random":
+            seed = params.get("seed")
+            shuffle_seed = bytes(8)
+            if isinstance(seed, str) and re.fullmatch("[0-9a-f]{16}", seed):
+                shuffle_seed = bytes.fromhex(seed)
+        browse = not query and sort in ("newest", "relevance", "random")
         with self._db() as db:
             browse_index.snapshot(db, browse_projection)
             orders = None if browse else self._search_candidate_orders(db, query)
@@ -816,9 +822,12 @@ class Catalog:
                 eligible, clip_urls, revision["motion_revision"] = motion_availability(db, provenance)
                 selected_ids = eligible if selected_ids is None else selected_ids & eligible
             if browse:
-                if selected_ids is not None or chosen_facets:
+                filtered = selected_ids is not None or bool(chosen_facets)
+                if filtered or shuffle_seed is not None:
                     total, payloads = browse_index.filter_page(db, provenance, chosen_facets,
-                                                               selected_ids, offset, page_size)
+                                                               selected_ids, offset, page_size,
+                                                               shuffle_seed=shuffle_seed,
+                                                               total=None if filtered else library_total)
                 else:
                     total = library_total
                     payloads = (db.execute(newest_sql + " LIMIT ? OFFSET ?", (*args, page_size, offset))
@@ -836,6 +845,8 @@ class Catalog:
                 candidates = [visible_shot(json.loads(raw)) for raw, in candidates]
         if not browse:
             results = self._rank_shots(candidates, selected_ids, chosen_facets, query, sort)
+            if shuffle_seed is not None:
+                results.sort(key=lambda shot: (browse_index.shuffle_key(shuffle_seed, shot["id"]), shot["id"]))
             total = len(results)
             shots = results[offset:offset + page_size]
         for shot in shots:
