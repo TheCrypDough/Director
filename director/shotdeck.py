@@ -14,7 +14,7 @@ import time
 import zipfile
 import zlib
 
-from . import browse_index
+from . import browse_index, inbox_options
 from .framing import PHOTOSHOP_APP13, XMP_APP1, label, resolve_labels
 
 ZIP_READ_ERRORS = (zipfile.BadZipFile, NotImplementedError, EOFError, zlib.error, lzma.LZMAError)
@@ -56,6 +56,14 @@ class MotionPair:
     code: str
     jpeg_signature: str
     video_signature: str
+
+
+@dataclass(frozen=True)
+class OriginalExport:
+    film: str
+    code: str
+    signature: str
+    companion: tuple[str, tuple[str, str]] | None = None
 
 
 def initialize_private_feed(catalog):
@@ -318,6 +326,13 @@ def store_reference_jpeg(catalog, db, rollback, name, data, defaults, entry):
     return shot["id"], added, changed and not added
 
 
+def original_jpeg_metadata(film, code, digest, shot_size=None):
+    fields = dict(original_sha256=digest, source_url=SOURCE_HOME + "shots?shotId=" + code, film=film)
+    if shot_size:
+        fields["shot_size"] = shot_size
+    return dict(inbox_reference_metadata(fields, digest), original_sha256=digest, title=film)
+
+
 def import_deck(catalog, archive, defaults=None, *, complete=None, deck_metadata=None):
     if isinstance(archive, (str, os.PathLike)):
         with open(archive, "rb") as source:
@@ -379,13 +394,7 @@ def receive_reference_jpeg(catalog, stream, size, params):
     data = stream.read(size)
     if len(data) != size:
         raise ValueError("The JPEG upload was incomplete.")
-    digest = hashlib.sha256(data).hexdigest()
-    fields = dict(original_sha256=digest, source_url=SOURCE_HOME + "shots?shotId=" + name[2],
-                  film=name[1].strip())
-    if params.get("shot_size"):
-        fields["shot_size"] = params["shot_size"]
-    entry = inbox_reference_metadata(fields, digest)
-    entry.update(original_sha256=digest, title=fields["film"])
+    entry = original_jpeg_metadata(name[1].strip(), name[2], hashlib.sha256(data).hexdigest(), params.get("shot_size"))
     with catalog._lock, ExitStack() as rollback:
         with catalog._db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -414,10 +423,15 @@ def inbox_location(catalog, db):
     return (Path(row[0]), True) if row else (catalog.data_dir / INBOX_NAME, False)
 
 
-def inbox_status(catalog):
-    with catalog._db() as db:
-        db.execute("BEGIN")
+def inbox_status(catalog, *, transaction=None):
+    with ExitStack() as scope:
+        db = transaction
+        if db is None:
+            db = scope.enter_context(catalog._db())
+            db.execute("BEGIN")
         path, custom = inbox_location(catalog, db)
+        filename_imports = inbox_options.enabled(db)
+        folder_token = inbox_options.token(db)
         decks, clips, clip_receipts, retries, pairs, jpegs = db.execute("""SELECT
             count(*) FILTER (WHERE error='' AND lower(substr(name,-4))='.zip'),
             count(*) FILTER (WHERE error='' AND lower(substr(name,-4))='.mp4'),
@@ -429,7 +443,10 @@ def inbox_status(catalog):
         folder = db.execute("SELECT error FROM shotdeck_inbox_status WHERE id=1").fetchone()
         failed = db.execute("SELECT name,error FROM shotdeck_inbox WHERE error!='' ORDER BY checked DESC LIMIT 1").fetchone()
     error = (folder[0] if folder else "") or (f"{failed[0]}: {failed[1]}" if failed else "")
-    result = dict(folder=path.name, custom_folder=custom, imported_decks=decks, retrying=retries, last_error=error)
+    result = dict(folder=path.name, custom_folder=custom, folder_token=folder_token,
+                  imported_decks=decks, retrying=retries, last_error=error)
+    if filename_imports:
+        result["filename_imports"] = True
     if clip_receipts:
         result["imported_clips"] = clips
     if pairs:
@@ -474,12 +491,13 @@ def custom_inbox_path(folder):
     return path
 
 
-def inbox_files(folder, *, custom=False):
+def inbox_files(folder, *, custom=False, filename_imports=False):
     if not custom:
         folder.mkdir(exist_ok=True)
     directory = check_inbox_directory(folder, canonical=custom)
     files = {}
     pairs = {}
+    originals = {}
     with os.scandir(folder) as entries:
         for index, entry in enumerate(entries):
             if index >= INBOX_MAX_ENTRIES:
@@ -496,7 +514,9 @@ def inbox_files(folder, *, custom=False):
             except FileNotFoundError:
                 continue
             regular = stat.S_ISREG(info.st_mode) and not is_link(info)
+            signature = file_signature(info) if regular else None
             sidecar = None
+            sidecar_fits = True
             if regular:
                 try:
                     sidecar = file_signature((folder / (entry.name + SIDECAR_SUFFIX)).lstat())
@@ -506,12 +526,19 @@ def inbox_files(folder, *, custom=False):
                     # A long JPEG filename can fit even when appending the sidecar suffix cannot.
                     if not jpeg or error.errno != errno.ENAMETOOLONG:
                         raise
+                    sidecar_fits = False
                 if extension == ".zip" or sidecar is not None:
-                    files[entry.name] = (file_signature(info), sidecar)
+                    files[entry.name] = (signature, sidecar)
             if pair and pair[1].strip():
                 # Never guess between multiple extensions or bypass explicit metadata.
                 group = pairs.setdefault(os.path.splitext(entry.name)[0], [])
-                group.append((entry.name, file_signature(info) if regular and sidecar is None else None))
+                group.append((entry.name, signature if sidecar is None else None))
+                if filename_imports:
+                    original = None
+                    if (signature and sidecar is None and sidecar_fits and len(entry.name) <= 255
+                            and ":" not in entry.name and PureWindowsPath(entry.name).name == entry.name):
+                        original = OriginalExport(pair[1].strip(), pair[2], signature)
+                    originals.setdefault(pair[2], []).append((entry.name, original))
     for group in pairs.values():
         if len(group) != 2 or not all(sig for _, sig in group):
             continue
@@ -521,6 +548,22 @@ def inbox_files(folder, *, custom=False):
             (video, video_signature), = [item for item in group if item[0] != filename]
             film, code = PAIR_NAME.fullmatch(filename).groups()
             files[video] = MotionPair(filename, film.strip(), code, jpeg_signature, video_signature)
+    for group in originals.values():
+        if len(group) == 1:
+            (name, original), = group
+            if original:
+                files[name] = original
+        elif len(group) == 2:
+            pictures = [name for name, _ in group if name.lower().endswith(JPEG_SUFFIXES)]
+            if len(pictures) != 1:
+                continue
+            (jpeg_name,) = pictures
+            (video, original), = [item for item in group if item[0] != jpeg_name]
+            jpeg_signatures = files.get(jpeg_name)
+            if (original and jpeg_signatures and jpeg_signatures[1] is not None
+                    and Path(video).stem == Path(jpeg_name).stem):
+                files[video] = OriginalExport(original.film, original.code, original.signature,
+                                              (jpeg_name, jpeg_signatures))
     check_inbox_directory(folder, canonical=custom, expected=directory)
     return directory, files
 
@@ -555,8 +598,22 @@ def inbox_stream(path, signature, kind):
 def combined_signature(signatures):
     if isinstance(signatures, MotionPair):
         return f"pair-v1|{signatures.video_signature}|{signatures.jpeg_signature}|{signatures.filename}"
+    if isinstance(signatures, OriginalExport):
+        signature = f"original-v1|{signatures.signature}"
+        if signatures.companion:
+            name, jpeg_signatures = signatures.companion
+            signature += f"|{combined_signature(jpeg_signatures)}|{name}"
+        return signature
     archive, sidecar = signatures
     return archive if sidecar is None else archive + "|" + sidecar
+
+
+def check_no_sidecar(folder, name):
+    try:
+        (folder / (name + SIDECAR_SUFFIX)).lstat()
+    except FileNotFoundError:
+        return
+    raise ValueError("Metadata arrived during the import. Director will check the files again.")
 
 
 def import_inbox_pair(catalog, folder, name, pair, checked, check_folder):
@@ -573,11 +630,7 @@ def import_inbox_pair(catalog, folder, name, pair, checked, check_folder):
             check_image()
             check_video()
             for filename in (name, pair.filename):
-                try:
-                    (folder / (filename + SIDECAR_SUFFIX)).lstat()
-                except FileNotFoundError:
-                    continue
-                raise ValueError("Metadata arrived during the import. Director will check the files again.")
+                check_no_sidecar(folder, filename)
 
         def complete(db):
             check_sources()
@@ -625,27 +678,41 @@ def import_inbox_jpeg(catalog, folder, name, signatures, checked, check_folder):
 
     if not 1 <= len(name) <= 255 or not name.isprintable() or ":" in name or PureWindowsPath(name).name != name:
         raise ValueError("Provide the original ShotDeck JPEG filename without a directory.")
-    image_signature, sidecar_signature = signatures
+    original = isinstance(signatures, OriginalExport)
+    image_signature, sidecar_signature = (signatures.signature, None) if original else signatures
     check_folder()
-    with (inbox_stream(folder / name, image_signature, "JPEG") as (image, check_image),
-          inbox_stream(folder / (name + SIDECAR_SUFFIX), sidecar_signature,
-                       "ShotDeck metadata sidecar") as (sidecar, check_sidecar)):
+    with ExitStack() as files:
+        image, check_image = files.enter_context(inbox_stream(folder / name, image_signature, "JPEG"))
         data = image.read(MAX_IMAGE + 1)
         if not 0 < len(data) <= MAX_IMAGE:
             raise ValueError("Choose a JPEG up to 16 MiB.")
         digest = hashlib.sha256(data).hexdigest()
-        entry = read_media_inbox_metadata(sidecar, digest, kind="JPEG")
-        canonical = PAIR_NAME.fullmatch(name)
-        if canonical and canonical[2] != entry["shotdeck_id"]:
-            raise ValueError("The ShotDeck shot URL must match the shot ID in the original JPEG filename.")
-        entry["original_sha256"] = digest
+        if original:
+            entry = original_jpeg_metadata(signatures.film, signatures.code, digest)
+            check_no_sidecar(folder, name)
+        else:
+            sidecar, check_sidecar = files.enter_context(inbox_stream(
+                folder / (name + SIDECAR_SUFFIX), sidecar_signature, "ShotDeck metadata sidecar"))
+            entry = read_media_inbox_metadata(sidecar, digest, kind="JPEG")
+            canonical = PAIR_NAME.fullmatch(name)
+            if canonical and canonical[2] != entry["shotdeck_id"]:
+                raise ValueError("The ShotDeck shot URL must match the shot ID in the original JPEG filename.")
+            entry["original_sha256"] = digest
         with catalog._lock, ExitStack() as rollback:
             with catalog._db() as db:
                 db.execute("BEGIN IMMEDIATE")
+                if original and db.execute("""SELECT 1 FROM shots
+                    WHERE json_extract(payload, '$.provenance_kind')='shotdeck_reference'
+                      AND json_extract(payload, '$.shotdeck_id')=? AND digest IS NOT ?""",
+                    (signatures.code, digest)).fetchone():
+                    raise ValueError("A different JPEG already uses this ShotDeck shot ID.")
                 _, added, enriched = store_reference_jpeg(catalog, db, rollback, name, data, {}, entry)
                 check_folder()
                 check_image()
-                check_sidecar()
+                if original:
+                    check_no_sidecar(folder, name)
+                else:
+                    check_sidecar()
                 db.execute("INSERT OR REPLACE INTO shotdeck_inbox VALUES (?,?,?,0,0,'')",
                            (name, combined_signature(signatures), checked))
             rollback.pop_all()
@@ -693,41 +760,116 @@ def import_inbox_clip(catalog, folder, name, signatures, checked, check_folder):
         desk.import_clip_bytes(payload, raw, check=check_sources, complete=complete, verify_full=True)
 
 
+def import_original_clip(catalog, folder, name, original, checked, check_folder):
+    from .desk import MAX_CLIP_BYTES
+    from .inbox_motion import NoMatchingStill, import_library_clip
+
+    check_folder()
+    with ExitStack() as files:
+        video, check_video = files.enter_context(inbox_stream(folder / name, original.signature, "MP4"))
+        if original.companion:
+            jpeg_name, (jpeg_signature, sidecar_signature) = original.companion
+            _, check_image = files.enter_context(inbox_stream(folder / jpeg_name, jpeg_signature, "JPEG"))
+            _, check_sidecar = files.enter_context(inbox_stream(folder / (jpeg_name + SIDECAR_SUFFIX),
+                                                               sidecar_signature, "ShotDeck metadata sidecar"))
+
+        def check_sources():
+            check_folder()
+            check_video()
+            check_no_sidecar(folder, name)
+            if original.companion:
+                check_image()
+                check_sidecar()
+
+        def complete(db):
+            check_sources()
+            db.execute("INSERT OR REPLACE INTO main.shotdeck_inbox VALUES (?,?,?,0,0,'')",
+                       (name, combined_signature(original), checked))
+
+        raw = video.read(MAX_CLIP_BYTES + 1)
+        if not 0 < len(raw) <= MAX_CLIP_BYTES:
+            raise ValueError("Choose an MP4 up to 32 MiB.")
+        check_sources()
+        try:
+            return import_library_clip(catalog, filename=name, film=original.film, code=original.code,
+                                       mp4=raw, complete=complete)
+        except NoMatchingStill:
+            return None
+
+
+def active_still_codes(db, codes):
+    if not codes:
+        return set()
+    return {code for code, in db.execute("""SELECT DISTINCT json_extract(payload, '$.shotdeck_id')
+        FROM active_catalog_shots
+        WHERE json_extract(payload, '$.provenance_kind')='shotdeck_reference'
+          AND json_extract(payload, '$.shotdeck_id') IN (SELECT value FROM json_each(?))
+          AND (lower(substr(media,-4))='.jpg' OR lower(substr(media,-5))='.jpeg')""",
+        (json.dumps(sorted(codes)),))}
+
+
+def ready_original_clip(original, active_codes, records):
+    if original.code not in active_codes:
+        return False
+    if not original.companion:
+        return True
+    name, signatures = original.companion
+    previous, failures, _ = records.get(name, (None, 0, 0))
+    return not failures and previous == combined_signature(signatures)
+
+
 def refresh_inbox(catalog, *, manual=False):
     batch_size = MANUAL_INBOX_BATCH if manual else INBOX_BATCH
     deadline = time.monotonic() + MANUAL_INBOX_SECONDS if manual else None
     with catalog._db() as db:
         folder, custom = inbox_location(catalog, db)
+        filename_imports = inbox_options.enabled(db)
     checked = time.time()
     result = dict(attempted=0, processed=0, imported=0, enriched=0, queued=0)
     try:
-        directory, files = inbox_files(folder, custom=custom)
+        directory, files = inbox_files(folder, custom=custom, filename_imports=filename_imports)
     except (OSError, ValueError) as error:
         message = error.strerror if isinstance(error, OSError) else str(error)
         with catalog._db() as db:
             db.execute("INSERT OR REPLACE INTO shotdeck_inbox_status VALUES (1,?)", (message or "Inbox unavailable",))
         return dict(result, **inbox_status(catalog))
+    candidates = []
+    waiting = 0
     with catalog._db() as db:
         db.execute("DELETE FROM shotdeck_inbox_status WHERE id=1")
         records = {name: (sig, failures, retry_at) for name, sig, failures, retry_at in
                    db.execute("SELECT name,signature,failures,retry_at FROM shotdeck_inbox")}
         db.executemany("DELETE FROM shotdeck_inbox WHERE name=?", ((name,) for name in records.keys() - files.keys()))
+        ready_codes = active_still_codes(db, {item.code for name, item in files.items()
+                                             if isinstance(item, OriginalExport) and name.lower().endswith(".mp4")})
+        waiting_failures = []
+        for name, signatures in files.items():
+            signature = combined_signature(signatures)
+            previous, failures, retry_at = records.get(name, (None, 0, 0))
+            if previous == signature and not failures:
+                continue
+            if (isinstance(signatures, OriginalExport) and name.lower().endswith(".mp4")
+                    and not ready_original_clip(signatures, ready_codes, records)):
+                waiting += 1
+                if failures:
+                    waiting_failures.append((name,))
+            elif previous != signature or retry_at <= checked:
+                candidates.append((failures if previous == signature else 0, name, signatures))
+        db.executemany("DELETE FROM shotdeck_inbox WHERE name=?", waiting_failures)
     if any(name.lower().endswith(".mp4") for name in files):
         result["processed_clips"] = 0
         result["imported_clips"] = 0
     if any(name.lower().endswith(JPEG_SUFFIXES) for name in files):
         result["processed_jpegs"] = 0
-    candidates = []
-    for name, signatures in files.items():
-        signature = combined_signature(signatures)
-        previous, failures, retry_at = records.get(name, (None, 0, 0))
-        if previous != signature or (failures and retry_at <= checked):
-            candidates.append((failures if previous == signature else 0, name, signatures))
+
     def check_folder():
         check_inbox_directory(folder, canonical=custom, expected=directory)
 
-    for failures, name, signatures in sorted(candidates)[:batch_size]:
-        if result["attempted"] and deadline is not None and time.monotonic() >= deadline:
+    departed = 0
+    for failures, name, signatures in sorted(candidates):
+        if result["attempted"] + departed >= batch_size:
+            break
+        if (result["attempted"] or departed) and deadline is not None and time.monotonic() >= deadline:
             break
         result["attempted"] += 1
         try:
@@ -738,7 +880,20 @@ def refresh_inbox(catalog, *, manual=False):
                 result["processed_pairs"] = result.get("processed_pairs", 0) + 1
                 result["processed_clips"] += 1
             elif name.lower().endswith(".mp4"):
-                import_inbox_clip(catalog, folder, name, signatures, checked, check_folder)
+                if isinstance(signatures, OriginalExport):
+                    batch = import_original_clip(catalog, folder, name, signatures, checked, check_folder)
+                    if batch is None:
+                        result["attempted"] -= 1
+                        departed += 1
+                        waiting += 1
+                        if name in records and records[name][1]:
+                            with catalog._db() as db:
+                                db.execute("DELETE FROM shotdeck_inbox WHERE name=?", (name,))
+                        continue
+                    result["imported"] += batch["imported"]
+                    result["enriched"] += batch["enriched"]
+                else:
+                    import_inbox_clip(catalog, folder, name, signatures, checked, check_folder)
                 result["processed_clips"] += 1
             elif name.lower().endswith(JPEG_SUFFIXES):
                 batch = import_inbox_jpeg(catalog, folder, name, signatures, checked, check_folder)
@@ -757,5 +912,7 @@ def refresh_inbox(catalog, *, manual=False):
             with catalog._db() as db:
                 db.execute("INSERT OR REPLACE INTO shotdeck_inbox VALUES (?,?,?,?,?,?)",
                            (name, combined_signature(signatures), failed_at, failures + 1, retry_at, (message or "Inbox file unavailable")[:300]))
-    result["queued"] = len(candidates) - result["attempted"]
+    result["queued"] = len(candidates) - result["attempted"] - departed
+    if waiting:
+        result["waiting_for_still"] = waiting
     return dict(result, **inbox_status(catalog))

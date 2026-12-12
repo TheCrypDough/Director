@@ -867,7 +867,9 @@ function writeDeck(file, images, stem) {
 
   await page.locator('a[href="#feeds"]').click();
   const inboxStatus = page.getByRole('region', {name: 'ShotDeck inbox', exact: true});
+  const filenameImports = inboxStatus.getByRole('checkbox', {name: 'Import by filename', exact: true});
   await inboxStatus.getByText('Decks cinéma', {exact: true}).waitFor();
+  assert.equal(await filenameImports.isChecked(), false);
   assert(!(await inboxStatus.textContent()).includes(fixture));
   await inboxStatus.getByText('1 deck processed', {exact: true}).waitFor();
   const notices = page.getByRole('region', {name: 'ShotDeck Tuesday Drops', exact: true});
@@ -2110,6 +2112,7 @@ function writeDeck(file, images, stem) {
   assert.equal(manualResult.shotdeck_inbox.queued, 0);
   assert.equal(manualResult.shotdeck_inbox.imported_decks, beforeManualInbox.imported_decks + 3);
   await page.getByText('1 clip processed', {exact: true}).waitFor();
+  await page.getByRole('link', {name: 'View stills with matching clips', exact: true}).waitFor();
   assert((await api('/api/desk/state')).clips[soundShot.id]);
   assert.equal(await processInbox.evaluate(button => document.activeElement === button), true);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -3409,8 +3412,9 @@ function writeDeck(file, images, stem) {
   check('Canvas direction and sequence edits retain signed fractional placement and a measured 100-frame take in an exact 124-frame film');
 
   await page.goto(origin + '/#feeds');
-  await page.getByText('How to pair a still and clip', {exact: true}).click();
-  await page.getByText('Film_AB12CD34.jpg', {exact: true}).waitFor();
+  const pairHelp = inboxStatus.locator('details').filter({hasText: 'How to pair a still and clip'});
+  await pairHelp.getByText('How to pair a still and clip', {exact: true}).click();
+  await pairHelp.getByText('Film_AB12CD34.jpg', {exact: true}).waitFor();
   for (const width of [390, 1440]) {
     await page.setViewportSize({width, height: 844});
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -3548,6 +3552,134 @@ function writeDeck(file, images, stem) {
   await page.locator('#dialog').waitFor({state:'hidden'});
   assert.equal((await api('/api/shotdeck/arrivals?limit=0')).unread, 1);
   check('selecting original JPEGs alongside deck ZIPs preserves existing imports and read history');
+
+  const timelineFilm = 'Shot time fixture';
+  const timelineImages = await page.evaluate(() => Array.from({length: 25}, (_, index) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 94;
+    canvas.height = 62;
+    const drawing = canvas.getContext('2d');
+    drawing.fillStyle = `rgb(${index * 9}, 42, 161)`;
+    drawing.fillRect(0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg').split(',')[1];
+  }));
+  const timelineDeck = path.join(fixture, 'shot-time-fixture.zip');
+  const timelineMetadata = Object.fromEntries(timelineImages.map((image, index) => {
+    const digest = createHash('sha256').update(Buffer.from(image, 'base64')).digest('hex');
+    const id = String(index).padStart(4, '0');
+    const observation = [{source_timecode: '00:01:03'}, {source_timecode: '00:01:02:12', source_timecode_fps: 24}][index];
+    return [digest, {film: timelineFilm, source_url: `https://shotdeck.com/shots?shotId=TIME${id}`, ...observation}];
+  }));
+  writeDeck(timelineDeck, timelineImages, 'Chronology frame');
+  const watchedTimeline = path.join(inbox, path.basename(timelineDeck));
+  fs.writeFileSync(watchedTimeline + '.metadata.json', JSON.stringify(timelineMetadata));
+  fs.renameSync(timelineDeck, watchedTimeline);
+  await api('/api/shotdeck/inbox/process', {});
+  const timelineQuery = new URLSearchParams({collection: 'shotdeck', film: timelineFilm});
+  const timelineDeadline = Date.now() + 20000;
+  let timelineCount = 0;
+  while (timelineCount < timelineImages.length && Date.now() < timelineDeadline) {
+    timelineCount = (await api('/api/shots?' + timelineQuery)).total;
+    if (timelineCount < timelineImages.length) await delay(250);
+  }
+  assert.equal(timelineCount, timelineImages.length);
+
+  await page.goto(origin + '/#library?' + timelineQuery);
+  const timelineSort = page.getByRole('combobox', {name: 'Sort shots', exact: true});
+  const timingLabels = page.locator('.shot-card-timecode');
+  await page.getByText('Page 1 of 2', {exact: true}).waitFor();
+  assert.equal(await timingLabels.count(), 0);
+  const sortedTimelineResponse = pageNumber => libraryResponse('shotdeck', {film: [timelineFilm], sort: 'shot_time', page: String(pageNumber)});
+  await Promise.all([sortedTimelineResponse(1), timelineSort.selectOption({label: 'Shot time'})]);
+  await timingLabels.first().waitFor();
+  assert.deepEqual(await timingLabels.allTextContents(), ['Source timecode 00:01:02:12', 'Source timecode 00:01:03']);
+  await Promise.all([sortedTimelineResponse(2), page.getByRole('button', {name: 'Next', exact: true}).click()]);
+  await page.getByText('Page 2 of 2', {exact: true}).waitFor();
+  assert.equal(await timingLabels.count(), 0);
+  await Promise.all([sortedTimelineResponse(2), page.reload()]);
+  await page.getByText('Page 2 of 2', {exact: true}).waitFor();
+  assert.equal(await timelineSort.inputValue(), 'shot_time');
+  await Promise.all([sortedTimelineResponse(1), page.getByRole('button', {name: 'Previous', exact: true}).click()]);
+  await timingLabels.first().waitFor();
+  assert.deepEqual(await timingLabels.allTextContents(), ['Source timecode 00:01:02:12', 'Source timecode 00:01:03']);
+  check('a ShotDeck title sorts observed source timecodes before untimed stills, retains page and sort on reload, and only shows timecodes in Shot time');
+
+  await page.goto(origin + '/#feeds');
+  await filenameImports.waitFor();
+  const originalFilenameJpeg = Buffer.from(await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 121;
+    canvas.height = 64;
+    const drawing = canvas.getContext('2d');
+    drawing.fillStyle = '#3668a0';
+    drawing.fillRect(12, 12, 97, 40);
+    return canvas.toDataURL('image/jpeg').split(',')[1];
+  }), 'base64');
+  const originalFilenamePath = path.join(inbox, 'Filename fixture_FNAME001.jpg');
+  fs.writeFileSync(originalFilenamePath, originalFilenameJpeg);
+  const findFilenameImport = async () => (await api('/api/shots?collection=shotdeck&q=Filename+fixture')).shots
+    .find(shot => shot.shotdeck_id === 'FNAME001');
+  await api('/api/shotdeck/inbox/process', {});
+  assert.equal(await findFilenameImport(), undefined);
+
+  async function toggleFilenameImport() {
+    await inboxStatus.locator('#inbox-filename-imports:enabled').waitFor();
+    const [response] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/shotdeck/inbox/options'),
+      filenameImports.press('Space'),
+    ]);
+    return response;
+  }
+  const initialOptions = (await api('/api/sources')).shotdeck_inbox;
+  const enabledFilenameImport = await toggleFilenameImport();
+  assert(enabledFilenameImport.ok(), await enabledFilenameImport.text());
+  assert.deepEqual(enabledFilenameImport.request().postDataJSON(), {filename_imports: true, folder_token: initialOptions.folder_token});
+  await inboxStatus.getByText('Filename import is on. Select Process inbox to start now.', {exact: true}).waitFor();
+  assert.equal(await filenameImports.evaluate(checkbox => document.activeElement === checkbox), true);
+  await page.reload();
+  await filenameImports.waitFor();
+  assert.equal(await filenameImports.isChecked(), true);
+  fs.copyFileSync(toneClip, path.join(inbox, 'Pending still_WAIT0001.mp4'));
+  await processInbox.press('Enter');
+  const filenameDeadline = Date.now() + 20000;
+  let filenameShot;
+  while (!filenameShot && Date.now() < filenameDeadline) {
+    filenameShot = await findFilenameImport();
+    if (!filenameShot) await delay(250);
+  }
+  assert(filenameShot, 'Opting in should import an original JPEG already in the chosen folder');
+  assert.deepEqual(await (await page.request.get(origin + '/media/' + filenameShot.id)).body(), originalFilenameJpeg);
+  const waitingForStill = inboxStatus.getByText('1 clip is waiting for a matching still.', {exact: false});
+  await processInbox.and(page.locator('button:enabled')).waitFor();
+  if (!await waitingForStill.isVisible()) await processInbox.press('Enter');
+  await waitingForStill.waitFor();
+  const disabledFilenameImport = await toggleFilenameImport();
+  assert(disabledFilenameImport.ok(), await disabledFilenameImport.text());
+  await inboxStatus.getByText('Filename import is off.', {exact: true}).waitFor();
+  const enabledAgain = await toggleFilenameImport();
+  assert(enabledAgain.ok(), await enabledAgain.text());
+  await inboxStatus.getByText('Filename import is on. Select Process inbox to start now.', {exact: true}).waitFor();
+  check('Shot sources opts in an existing original JPEG, restores the setting after reload, and turns it back off by keyboard');
+
+  const nextInbox = path.join(fixture, 'Another ShotDeck folder');
+  fs.mkdirSync(nextInbox);
+  const folderDeadline = Date.now() + 20000;
+  for (;;) {
+    try {
+      execFileSync(python, ['desktop_launcher.py', '--set-shotdeck-inbox', nextInbox, '--data-dir', workspace], {cwd: root, stdio: 'pipe'});
+      break;
+    } catch (error) {
+      if (Date.now() >= folderDeadline || !String(error.stderr).includes('refresh to finish')) throw error;
+      await delay(250);
+    }
+  }
+  const staleFilenameImport = await toggleFilenameImport();
+  assert.equal(staleFilenameImport.status(), 400);
+  await inboxStatus.getByText('Another ShotDeck folder', {exact: true}).waitFor();
+  await inboxStatus.getByText('The inbox changed. Review the current folder and try again.', {exact: true}).waitFor();
+  assert.equal(await filenameImports.isChecked(), false);
+  assert.deepEqual(fs.readFileSync(originalFilenamePath), originalFilenameJpeg);
+  check('changing the desktop inbox resets filename import, displays the current folder after a stale change, and preserves the original JPEG');
 
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');

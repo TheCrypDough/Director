@@ -63,6 +63,7 @@ const shotSorts = [
   ["title", "Shot title"],
   ["film", "Film title"],
   ["year", "Release year"],
+  ["shot_time", "Shot time"],
 ];
 const facetValues = value => Array.isArray(value) ? value : value ? [value] : [];
 // A preference write may finish after the user navigates to another gallery.
@@ -92,8 +93,10 @@ function readLibraryFilters(params) {
   }
   if (filters.sort === "random") {
     const seed = params.get("seed");
-    const page = Number(params.get("page"));
     if (/^[0-9a-f]{16}$/.test(seed || "")) filters.seed = seed;
+  }
+  if (filters.sort === "random" || filters.sort === "shot_time") {
+    const page = Number(params.get("page"));
     if (Number.isSafeInteger(page) && page > 1) filters.page = String(page);
   }
   return filters;
@@ -116,12 +119,14 @@ function collectionForShot(shot) {
   if (shot.provenance_kind === "shotdeck_reference") return "shotdeck";
   return "all";
 }
-function card(shot, ctx) {
+function card(shot, ctx, showTimecode) {
   const saved = ctx.state.desk.favorites.includes(shot.id),
     selected = ctx.state.selected.has(shot.id);
   const subject = shot.subject_title ?? shot.title;
   const showSource = shot.film && collectionForShot(shot) === originalsCollection;
   const classifications = shot.shot_type?.length ? `<p>${h(shot.shot_type.join(" · "))}</p>` : "";
+  const timecode = showTimecode && shot.source_timecode
+    ? `<p class="shot-card-timecode"><span class="sr">Source timecode </span>${h(shot.source_timecode)}</p>` : "";
   return `<article class="shot-card${selected ? " selected" : ""}" data-shot="${h(shot.id)}">
     <div class="still"><button data-inspect aria-label="Inspect ${h(shot.title)}"><img src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}" loading="lazy"></button>
       <label class="select-shot"><input type="checkbox" aria-label="Select ${h(shot.title)}" ${selected ? "checked" : ""}></label>
@@ -131,6 +136,7 @@ function card(shot, ctx) {
       <button class="bare shot-type${shot.shot_size ? "" : " missing-type"}" data-edit-type>${h(shot.shot_size || "Set shot type")}</button>
       <div class="shot-description">${classifications}${subject ? `<button class="bare shot-title" data-inspect>${h(subject)}</button>` : ""}
         <p>${h(shot.film || shot.source_name)}${shot.year ? ` <span>(${h(shot.year)})</span>` : ""}${showSource ? ` · ${h(shot.source_name)}` : ""}</p>
+        ${timecode}
       </div>
     </div><button class="icon-btn favorite ${saved ? "active" : ""}" aria-pressed="${saved}" data-fave aria-label="Favorite ${h(shot.title)}">${icon("star")}</button></div>
   </article>`;
@@ -794,6 +800,7 @@ async function mountLibrary(el, ctx) {
   if (imageMode() && f.motion === "clip") state.librarySearchMode = "metadata";
   const allowsRandomSort = () => !isFav && !imageMode();
   const usesRandomSort = () => allowsRandomSort() && f.sort === "random";
+  const keepsSortedPage = () => usesRandomSort() || (f.sort === "shot_time" && !(imageMode() && state.imageQuery.trim()));
   function currentLayout() {
     const saved = pendingShotLayout ?? state.shotLayout;
     return Object.hasOwn(shotLayouts, saved) ? saved : "contact";
@@ -827,7 +834,7 @@ async function mountLibrary(el, ctx) {
     checkingArrivals = false,
     loading = false,
     request = 0,
-    page = usesRandomSort() ? Number(f.page || 1) : 1,
+    page = keepsSortedPage() ? Number(f.page || 1) : 1,
     facets = null,
     selection = false;
   const body = $("#library-body", el),
@@ -889,8 +896,8 @@ async function mountLibrary(el, ctx) {
     ctx.syncLibraryHistory();
     return load().finally(scheduleArrivals);
   }
-  function rememberRandomPage(options) {
-    if (!usesRandomSort()) return;
+  function rememberSortedPage(options) {
+    if (!keepsSortedPage()) return;
     if (page > 1) f.page = String(page);
     else delete f.page;
     ctx.syncLibraryHistory(options);
@@ -1060,9 +1067,9 @@ async function mountLibrary(el, ctx) {
       return;
     }
     const waitingForImageResults = Boolean(imageQuery && r.semantic?.state !== "ready");
-    if (!waitingForImageResults && (f.motion || imageQuery || random) && page > Math.max(1, r.pages)) {
+    if (!waitingForImageResults && (f.motion || imageQuery || keepsSortedPage()) && page > Math.max(1, r.pages)) {
       page = Math.max(1, r.pages);
-      rememberRandomPage({replace: true});
+      rememberSortedPage({replace: true});
       return load({ background });
     }
     const scrollTop = background ? window.scrollY : 0;
@@ -1163,7 +1170,7 @@ async function mountLibrary(el, ctx) {
       ${random ? `<button type="button" class="quiet" id="shuffle-again" ${r.total < 2 ? "disabled" : ""}>Shuffle again</button>` : ""}
       ${canFullscreen ? `<button type="button" class="quiet" id="shot-fullscreen" ${document.fullscreenElement ? "hidden" : ""}>Full screen</button>` : ""}
       <button class="quiet" id="multi">${selection ? "Done" : "Select"}</button>
-    </div></div><div class="multi-actions row" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button><button id="add-many">Add selected to project…</button><button type="button" data-presentation-pdf ${state.selected.size ? "" : "disabled"}>Download presentation PDF</button>${shotOrganization(`Organize selected (${state.selected.size})`)}</div><div id="shot-results" class="shot-grid ${selection ? "selecting" : ""}" data-layout="${layout}">${r.shots.map((s) => card(s, ctx)).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : "No matching shots"}</h2><p>${emptyMessage}</p></div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
+    </div></div><div class="multi-actions row" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button><button id="add-many">Add selected to project…</button><button type="button" data-presentation-pdf ${state.selected.size ? "" : "disabled"}>Download presentation PDF</button>${shotOrganization(`Organize selected (${state.selected.size})`)}</div><div id="shot-results" class="shot-grid ${selection ? "selecting" : ""}" data-layout="${layout}">${r.shots.map((s) => card(s, ctx, sort === "shot_time")).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : "No matching shots"}</h2><p>${emptyMessage}</p></div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
     $("#shot-layout", body).onchange = guard(async (event) => {
       const layout = event.target.value;
       pendingShotLayout = layout;
@@ -1265,7 +1272,7 @@ async function mountLibrary(el, ctx) {
       if (!isCurrent()) return;
       if (page > 1) {
         page = 1;
-        rememberRandomPage({replace: true});
+        rememberSortedPage({replace: true});
       }
       await finishSelection();
     });
@@ -1273,7 +1280,7 @@ async function mountLibrary(el, ctx) {
       (b) =>
         (b.onclick = guard(async () => {
           page += Number(b.dataset.page);
-          rememberRandomPage();
+          rememberSortedPage();
           await load();
           el.scrollIntoView();
         })),
@@ -1571,7 +1578,7 @@ function watchTuesdayDrops(section, ctx, signal, backgroundRefresh) {
   return stop;
 }
 
-async function mountSources(el, ctx, signal, lastRefresh, view = {generation: 0}) {
+async function mountSources(el, ctx, signal, lastAction, view = {generation: 0}) {
   const generation = ++view.generation;
   const status = await ctx.api("/api/sources");
   if (signal.aborted || generation !== view.generation || !el.isConnected) return;
@@ -1585,19 +1592,25 @@ async function mountSources(el, ctx, signal, lastRefresh, view = {generation: 0}
     <div>
       <h2 id="inbox-source">ShotDeck inbox</h2>
       <p>${inboxLocation} Use the Director desktop window to choose another folder.</p>
-      <p>Save a deck ZIP, an individual JPEG with its metadata file, or a matching JPEG and MP4 here. <a href="#arrivals">Review arrivals</a></p>
+      <p>Save ShotDeck exports here. <a href="#arrivals">Review arrivals</a></p>
+      <div class="inbox-filename-option">
+        <label><input id="inbox-filename-imports" type="checkbox" aria-describedby="inbox-filename-help inbox-filename-scope" ${inbox.filename_imports === true ? "checked" : ""}> Import by filename</label>
+        <p id="inbox-filename-help">Director reads the shot ID from original filenames like <code>Film_AB12CD34.jpg</code> and checks files already in this folder. An MP4 waits for its matching still. Director checks that the still appears in the clip before linking them.</p>
+        <p id="inbox-filename-scope">When present during import, metadata files take priority. Originals stay in place. Choosing another folder turns this off.</p>
+        <p id="inbox-filename-status" role="status"></p>
+      </div>
       <details><summary>How to import an individual JPEG</summary>
         <p>For <code>scene.jpg</code>, save <code>scene.jpg.metadata.json</code> beside it. Include the file’s SHA-256 checksum as <code>original_sha256</code> and its ShotDeck link as <code>source_url</code>. Add <code>shot_size</code> for the caption.</p>
-        <p>Use this option for a still without a video. For automatic video pairing, keep both original filenames and omit the metadata file.</p>
+        <p>For automatic video pairing, keep both original filenames and omit the metadata file.</p>
       </details>
       <details><summary>How to pair a still and clip</summary>
-        <p>Keep both original filenames, such as <code>Film_AB12CD34.jpg</code> and <code>Film_AB12CD34.mp4</code>. The title and eight-character ID must match. Both files wait until the pair is ready.</p>
+        <p>Keep both original filenames, such as <code>Film_AB12CD34.jpg</code> and <code>Film_AB12CD34.mp4</code>. The title and eight-character ID must match. With Import by filename off, a still without metadata also waits for its clip.</p>
         <p>Pairing requires FFmpeg. For an MP4 without a matching JPEG filename, supply a <code>.mp4.metadata.json</code> file with its checksum and shot link. Deck ZIPs accept optional metadata.</p>
       </details>
       <p>${inbox.imported_decks} ${inbox.imported_decks === 1 ? "deck" : "decks"} processed${inbox.retrying ? ` · ${inbox.retrying} awaiting retry` : ""}</p>
       ${clipCount ? `<p>${clipCount} ${clipCount === 1 ? "clip" : "clips"} processed</p>` : ""}
       ${inbox.imported_jpegs ? `<p>${inbox.imported_jpegs} individual ${inbox.imported_jpegs === 1 ? "JPEG" : "JPEGs"} processed</p>` : ""}
-      ${inbox.imported_pairs ? '<p><a href="#library?collection=shotdeck&amp;motion=matched">View stills with matching clips</a></p>' : ""}
+      ${inbox.imported_pairs || clipCount ? '<p><a href="#library?collection=shotdeck&amp;motion=matched">View stills with matching clips</a></p>' : ""}
       ${inbox.last_error ? `<p>${h(inbox.last_error)}</p>` : ""}
       <p><a href="/api/shotdeck/feed" target="_blank" rel="noopener noreferrer">Open private ShotDeck feed</a></p>
       <button id="process-inbox" type="button" aria-describedby="inbox-process-status">Process inbox</button>
@@ -1620,31 +1633,64 @@ async function mountSources(el, ctx, signal, lastRefresh, view = {generation: 0}
   const remount = (refresh) => mountSources(el, ctx, signal, refresh, view);
   const sync = $("#sync", el);
   const processInbox = $("#process-inbox", el);
+  const filenameImports = $("#inbox-filename-imports", el);
+  const sourceControls = $$("#sync, #process-inbox, #inbox-filename-imports, [data-feed], [data-interval], #add-feed input, #add-feed button", el);
+  const setControlsBusy = (busy) => sourceControls.forEach(control => {
+    control.disabled = busy;
+  });
+  let filenameSettings = inbox;
+  filenameImports.onchange = async () => {
+    const feedback = $("#inbox-filename-status", el);
+    const requested = filenameImports.checked;
+    setControlsBusy(true);
+    feedback.textContent = "Saving…";
+    try {
+      const { shotdeck_inbox } = await ctx.api("/api/shotdeck/inbox/options", {
+        filename_imports: requested,
+        folder_token: filenameSettings.folder_token,
+      });
+      if (signal.aborted || !filenameImports.isConnected) return;
+      filenameSettings = shotdeck_inbox;
+      filenameImports.checked = filenameSettings.filename_imports === true;
+      feedback.textContent = filenameImports.checked
+        ? "Filename import is on. Select Process inbox to start now."
+        : "Filename import is off.";
+    } catch (error) {
+      if (signal.aborted || !filenameImports.isConnected) return;
+      filenameImports.checked = filenameSettings.filename_imports === true;
+      const message = error.status ? error.message : "Couldn’t save filename import. Try again.";
+      feedback.textContent = message;
+      await remount({ controlId: filenameImports.id, statusId: "#inbox-filename-status", message }).catch(() => {});
+    } finally {
+      setControlsBusy(false);
+      if (filenameImports.isConnected && document.activeElement === document.body) filenameImports.focus();
+    }
+  };
   function refreshAction(button, endpoint, statusId, pending) {
     button.onclick = guard(async () => {
       const feedback = $(statusId, el);
       const previous = feedback.textContent;
-      const controls = $$("#sync, #process-inbox, [data-feed], [data-interval], #add-feed input, #add-feed button", el)
-        .filter(control => !control.disabled);
-      controls.forEach(control => { control.disabled = true; });
+      setControlsBusy(true);
       feedback.textContent = pending;
       try {
         const result = await ctx.api(endpoint, {});
         void ctx.refreshArrivalCount();
-        if (button.isConnected) await remount({ buttonId: button.id, statusId, result });
+        if (button.isConnected) await remount({ controlId: button.id, statusId, result });
       } catch (error) {
         feedback.textContent = previous;
         throw error;
       } finally {
-        controls.forEach(control => { control.disabled = false; });
+        setControlsBusy(false);
       }
     });
   }
   refreshAction(sync, "/api/sync", "#sync-status", "Checking sources…");
   refreshAction(processInbox, "/api/shotdeck/inbox/process", "#inbox-process-status", "Processing local exports…");
-  if (lastRefresh) {
-    const { buttonId, statusId, result } = lastRefresh;
-    const { processed, imported, enriched, processed_clips: clips, processed_pairs: pairs, queued, retrying } = result.shotdeck_inbox ?? {};
+  if (lastAction?.message) {
+    $(lastAction.statusId, el).textContent = lastAction.message;
+  } else if (lastAction) {
+    const { statusId, result } = lastAction;
+    const { processed, imported, enriched, processed_clips: clips, processed_pairs: pairs, queued, retrying, waiting_for_still: waiting } = result.shotdeck_inbox ?? {};
     const updates = [];
     const singles = result.shotdeck_inbox?.processed_jpegs;
     if (singles) updates.push(`Processed ${singles} individual ${singles === 1 ? "JPEG" : "JPEGs"}.`);
@@ -1654,13 +1700,14 @@ async function mountSources(el, ctx, signal, lastRefresh, view = {generation: 0}
     if (enriched) updates.push(`Applied ${enriched} metadata ${enriched === 1 ? "update" : "updates"}.`);
     if (clips) updates.push(`Processed ${clips} ${clips === 1 ? "clip" : "clips"}.`);
     if (pairs) updates.push(`Verified ${pairs} ${pairs === 1 ? "motion pair" : "motion pairs"}.`);
+    if (waiting) updates.push(`${waiting} ${waiting === 1 ? "clip is waiting for a matching still" : "clips are waiting for matching stills"}.`);
     if (queued) updates.push(`${queued} ${queued === 1 ? "export is" : "exports are"} ready. Select Process inbox to continue.`);
     if (retrying) updates.push(`${retrying} ${retrying === 1 ? "export is" : "exports are"} awaiting retry.`);
     if (statusId === "#inbox-process-status" && !updates.length)
       updates.push(inbox.last_error ? "Check the inbox error above." : "No new inbox exports.");
     if (updates.length) $(statusId, el).textContent = updates.join(" ");
-    $("#" + buttonId, el).focus();
   }
+  if (lastAction) $("#" + lastAction.controlId, el).focus();
   $$("[data-feed],[data-interval]", el).forEach(
     (b) =>
       (b.onchange = guard(async () => {

@@ -8,6 +8,7 @@ import hashlib
 import html
 import ipaddress
 import json
+import math
 import os
 import re
 import socket
@@ -22,7 +23,7 @@ import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from . import browse_index, search_index, shot_lifecycle
+from . import browse_index, inbox_options, search_index, shot_lifecycle
 from .reference_privacy import (PRIVATE_SHOTDECK_FIELD, exact_motion_source_id,
                                 is_private_shotdeck_reference, retained_shotdeck_source)
 from .search import CatalogQuery, annotation_words
@@ -88,6 +89,20 @@ def source_timecode_metadata(payload, existing=None):
     if int(frame) >= rate:
         raise ValueError("The source timecode frame number must be smaller than its nominal frame rate.")
     return {"source_timecode": timecode, "source_timecode_fps": rate}
+
+
+def _source_timecode_seconds(timecode, nominal_fps):
+    try:
+        metadata = source_timecode_metadata({"source_timecode": timecode, "source_timecode_fps": nominal_fps})
+    except ValueError:
+        return None
+    if not metadata:
+        return None
+    hours, minutes, seconds, *frames = map(int, metadata["source_timecode"].split(":"))
+    position = (hours * 60 + minutes) * 60 + seconds
+    if frames:
+        position += frames[0] / metadata["source_timecode_fps"]
+    return position
 
 
 def list_metadata(key, values):
@@ -330,6 +345,7 @@ class Catalog:
                     id INTEGER PRIMARY KEY CHECK (id=1), folder TEXT NOT NULL);
             """)
             db.execute("BEGIN IMMEDIATE")
+            inbox_options.initialize(db)
             shot_lifecycle.initialize(db)
             inbox, custom = inbox_location(self, db)
             if not custom:
@@ -834,7 +850,8 @@ class Catalog:
             shuffle_seed = bytes(8)
             if isinstance(seed, str) and re.fullmatch("[0-9a-f]{16}", seed):
                 shuffle_seed = bytes.fromhex(seed)
-        browse = not query and sort in ("newest", "relevance", "random")
+        shot_time_key = _source_timecode_seconds if sort == "shot_time" else None
+        browse = not query and sort in ("newest", "relevance", "random", "shot_time")
         with self._db() as db:
             browse_index.snapshot(db, browse_projection)
             orders = None if browse else self._search_candidate_orders(db, query)
@@ -846,10 +863,10 @@ class Catalog:
                 selected_ids = eligible if selected_ids is None else selected_ids & eligible
             if browse:
                 filtered = selected_ids is not None or bool(chosen_facets)
-                if filtered or shuffle_seed is not None:
+                if filtered or shuffle_seed is not None or shot_time_key is not None:
                     total, payloads = browse_index.filter_page(db, provenance, chosen_facets,
                                                                selected_ids, offset, page_size,
-                                                               shuffle_seed=shuffle_seed,
+                                                               shuffle_seed=shuffle_seed, shot_time_key=shot_time_key,
                                                                total=None if filtered else library_total)
                 else:
                     total = library_total
@@ -917,6 +934,13 @@ class Catalog:
         results = [shot for score, shot in scored if score >= 0]
         if sort in ("title", "film", "year"):
             results.sort(key=lambda shot: str(shot.get(sort, "")).casefold())
+        elif sort == "shot_time":
+            def position(shot):
+                seconds = _source_timecode_seconds(shot.get("source_timecode"), shot.get("source_timecode_fps"))
+                return math.inf if seconds is None else seconds
+
+            # Both text candidate paths arrive newest first, including ties.
+            results.sort(key=position)
         return results
 
     def _sources(self):
@@ -928,9 +952,8 @@ class Catalog:
             folder, _ = inbox_location(self, db)
             return folder
 
-    def set_shotdeck_inbox(self, folder: str | Path | None) -> None:
-        default = (self.data_dir / INBOX_NAME).absolute()
-        selected = custom_inbox_path(folder) if folder is not None else default
+    @contextmanager
+    def _inbox_settings(self):
         busy = "Wait for the current shot source refresh to finish before changing the inbox."
         with ExitStack() as locks:
             if not self._sync_lock.acquire(blocking=False):
@@ -941,16 +964,27 @@ class Catalog:
             locks.callback(self._sync_lease.release)
             with self._db() as db:
                 db.execute("BEGIN IMMEDIATE")
-                current, _ = inbox_location(self, db)
-                if selected == current.absolute():
-                    return
-                if selected == default:
-                    db.execute("DELETE FROM shotdeck_inbox_settings WHERE id=1")
-                else:
-                    db.execute("INSERT OR REPLACE INTO shotdeck_inbox_settings VALUES (1,?)", (str(selected),))
-                # The inbox receipts are keyed by filename within its currently selected folder.
-                db.execute("DELETE FROM shotdeck_inbox")
-                db.execute("DELETE FROM shotdeck_inbox_status WHERE id=1")
+                yield db
+
+    def configure_inbox(self, payload):
+        with self._inbox_settings() as db:
+            inbox_options.configure(db, payload)
+            return {"shotdeck_inbox": inbox_status(self, transaction=db)}
+
+    def set_shotdeck_inbox(self, folder: str | Path | None) -> None:
+        default = (self.data_dir / INBOX_NAME).absolute()
+        selected = custom_inbox_path(folder) if folder is not None else default
+        with self._inbox_settings() as db:
+            current, _ = inbox_location(self, db)
+            if selected == current.absolute():
+                return
+            if selected == default:
+                db.execute("DELETE FROM shotdeck_inbox_settings WHERE id=1")
+            else:
+                db.execute("INSERT OR REPLACE INTO shotdeck_inbox_settings VALUES (1,?)", (str(selected),))
+            # The inbox receipts are keyed by filename within its currently selected folder.
+            db.execute("DELETE FROM shotdeck_inbox")
+            db.execute("DELETE FROM shotdeck_inbox_status WHERE id=1")
 
     def source_status(self):
         probe = SyncLease(self.data_dir)

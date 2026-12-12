@@ -6,6 +6,10 @@ A local filmmaking workspace for Windows, macOS and Linux. Search a library of f
 
 **Review arrivals.** Open **Arrivals** to see new ShotDeck stills grouped by import date. Filter to unread frames, inspect a still or drag it directly onto Canvas. If a new frame arrives during review, **Mark all as read** leaves it unread until you refresh. [Arrivals and individual JPEGs](docs/sources.md#review-arrivals)
 
+**Follow a film in order.** Filter the library to a single title and choose **Shot time**. Source timecodes appear alongside the shot captions. Frames without a recorded time follow the timed shots.
+
+**Add new shots as you save them.** Choose a dedicated inbox in the desktop window. Turn on **Import by filename** in **Shot sources** to pick up individual original JPEGs and connect later MP4s to stills already in your library. [Set up the watched folder](docs/sources.md#import-by-filename)
+
 **Build a contact sheet from clips.** Choose **All references** and filter for **Local clips**. Open a clip, choose **Save a frame**, then pick a moment from the filmstrip and enter its shot type. Director saves a full-resolution PNG, links it to the source clip and lets you pin it to the canvas. [Frame selection and source credits](docs/sources.md#save-a-frame-from-a-clip)
 
 To get a deck ZIP in ShotDeck, open the deck’s menu, choose **Export**, then choose **ZIP**. Director imports the files you select. It has no live entitlement to ShotDeck’s subscription catalog. [Official export guide](https://help.shotdeck.com/decks/export-a-deck/) · [ShotDeck image-use guidance](https://help.shotdeck.com/content/how-can-i-use-the-images-on-shotdeck/)

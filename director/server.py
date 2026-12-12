@@ -219,7 +219,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json":
                 return self.reply({"error": "Expected JSON."}, 415)
             size = int(self.headers.get("Content-Length", "0"))
-            limit = 4096 if clip_action else {"/api/desk/clip-preview": 4096, "/api/desk/guide-media": 256 * 1024,
+            limit = 4096 if clip_action else {"/api/shotdeck/inbox/options": 4096,
+                     "/api/desk/clip-preview": 4096, "/api/desk/guide-media": 256 * 1024,
                      "/api/live/board": 4096, "/api/live/image": 4096, "/api/live/edit": 128 * 1024,
                      "/api/live/matches": 32 * 1024}.get(path, MAX_BODY)
             if not 0 <= size <= limit:
@@ -263,6 +264,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(server.catalog.shotdeck_status())
         if path == "/api/shotdeck/inbox/process" and method == "POST":
             return self.reply(server.catalog.sync(inbox_only=True))
+        if path == "/api/shotdeck/inbox/options" and method == "POST":
+            if self.headers.get("Origin") != server.origin:
+                return self.reply({"error": "Change inbox settings in the local Director workspace."}, 403)
+            return self.reply(server.catalog.configure_inbox(params))
         if path == "/api/shotdeck/feed" and method == "GET":
             return self.reply(private_feed(server.catalog, params))
         if path == "/api/shotdeck/arrivals" and method == "GET":

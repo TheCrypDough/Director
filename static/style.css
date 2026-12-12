@@ -716,6 +716,9 @@ dialog.with-canvas > .drawer.right {
   margin: 3px 0 0;
   line-height: 1.35;
 }
+.shot-card-timecode {
+  font-variant-numeric: tabular-nums;
+}
 .favorite {
   min-height: 26px;
   padding: 3px;
@@ -1507,6 +1510,28 @@ dialog.wide {
 .source-row input[type="number"] {
   width: 60px;
   padding: 5px;
+}
+.inbox-filename-option {
+  max-width: 36rem;
+  margin: 0.65rem 0 0.9rem;
+}
+.source-row .inbox-filename-option label {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 0.55rem;
+  color: var(--ink);
+  font-weight: 550;
+  cursor: pointer;
+}
+.inbox-filename-option input {
+  margin: 0;
+}
+.inbox-filename-option label:has(:disabled) {
+  cursor: wait;
+}
+#inbox-filename-status:empty {
+  margin: 0;
 }
 .tuesday-drop-list {
   list-style: none;

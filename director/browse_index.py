@@ -312,7 +312,7 @@ def shuffle_key(seed, shot_id):
 
 
 def filter_page(db, provenance, chosen_facets, selected_ids, offset, limit, *,
-                shuffle_seed=None, total=None):
+                shuffle_seed=None, shot_time_key=None, total=None):
     """Count and page indexed facet/ID matches while leaving shot payloads on disk."""
     matches, args = candidate_orders(db, provenance, chosen_facets, selected_ids)
     args.update(offset=offset, limit=limit)
@@ -321,7 +321,18 @@ def filter_page(db, provenance, chosen_facets, selected_ids, offset, limit, *,
         total = db.execute(query + "SELECT count(*) FROM matches", args).fetchone()[0]
     if offset >= total:
         return total, ()
-    if shuffle_seed is None:
+    if shot_time_key is not None:
+        db.create_function("director_shot_time", 2, shot_time_key, deterministic=True)
+        # JSON booleans become SQL integers on extraction, so check their types first.
+        ranked = """SELECT matches.library_order,
+                CASE WHEN json_type(shot.payload, '$.source_timecode')='text'
+                      AND COALESCE(json_type(shot.payload, '$.source_timecode_fps') IN ('integer','text','null'), 1)
+                    THEN director_shot_time(json_extract(shot.payload, '$.source_timecode'),
+                                           json_extract(shot.payload, '$.source_timecode_fps'))
+                END AS shot_time
+            FROM matches CROSS JOIN shots AS shot ON shot.rowid=matches.library_order"""
+        order = "shot_time ASC NULLS LAST, library_order DESC"
+    elif shuffle_seed is None:
         ranked = "SELECT library_order FROM matches"
         order = "library_order DESC"
     else:
