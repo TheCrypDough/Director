@@ -508,6 +508,7 @@ class WorkspaceHTTP(unittest.TestCase):
             "lens": ["Master Prime", "Signature Prime"], "aspect_ratio": ["1.85:1", "2.39:1"],
             "time_period": ["1940s", "Present day"], "tag": ["Car, rain", "Night", "Traffic"],
             "media_type": ["Movie", "Unclassified"],
+            "lens_size": [], "film_format": [], "optical_format": [],
         })
         title, = matches["titles"]
         self.assertEqual((title["title"], title["count"], title["year"]), ("TIDE LINE", 2, "1984"))

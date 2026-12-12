@@ -6,7 +6,7 @@ from unicodedata import category
 from urllib.parse import quote
 
 from . import browse_index
-from .catalog import (COLLECTION_PROVENANCE, UNCLASSIFIED_MEDIA, browse_projection, https_address,
+from .catalog import (COLLECTION_PROVENANCE, TITLE_FRAME_FILTER_FIELDS, UNCLASSIFIED_MEDIA, browse_projection, https_address,
                       media_type_metadata, search_scope)
 
 
@@ -142,8 +142,7 @@ class TitleDetails:
             browse_index.snapshot(db, browse_projection)
             # Technical filters narrow the frames available for each edition.
             # Shared synopsis and watch links still belong to the release.
-            fields = ("time_period", "camera", "lens", "aspect_ratio", "tag")
-            _, facets, _, _ = search_scope({key: params.get(key) for key in fields})
+            _, facets, _, _ = search_scope({key: params.get(key) for key in TITLE_FRAME_FILTER_FIELDS})
             editions = self._editions(db, film, provenance, facets)
             notes = _title_notes(db, film) if editions else {}
             for edition in editions.values():

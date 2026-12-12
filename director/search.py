@@ -2,6 +2,7 @@
 import re
 from dataclasses import dataclass
 
+from .camera_fields import CAMERA_FIELDS
 from .framing import CODES, SIZES
 
 
@@ -37,10 +38,26 @@ RELATED_WORDS = ({"city", "urban"}, {"gray", "grey"}, {"dialogue", "dialog", "ta
 class Concept:
     fields: tuple
     labels: tuple
+    tag_labels: tuple | None = None
 
 
-WIDE_LENS = Concept(("lens",), ("wide", "wide angle"))
+LENS_FIELDS = ("lens", "lens_size")
+WIDE_LENS = Concept(LENS_FIELDS, ("wide", "wide angle"))
 WIDE_LENS_PHRASES = ("wide lens", "wide angle lens")
+NON_WIDE_LENS = ("telephoto", "normal", "standard lens")
+
+
+PEOPLE_PHRASES = {
+    "0": ("no people", "zero people", "0 people"),
+    "1": ("one person", "1 person"),
+    "2": ("two people", "2 people", "two people in the frame", "two people in frame",
+          "two people framed together"),
+    "3": ("three people", "3 people"),
+    "4": ("four people", "4 people"),
+    "5": ("five people", "5 people"),
+    "6+": ("six or more people", "6 or more people"),
+}
+PEOPLE_BY_PHRASE = {phrase: count for count, phrases in PEOPLE_PHRASES.items() for phrase in phrases}
 
 
 def craft_phrases():
@@ -63,7 +80,14 @@ def craft_phrases():
             fields = "shot_size shot_type"
         register(fields, "|".join(dict.fromkeys([label, *synonyms])))
 
-    register("shot_size shot_type composition", "two shot", "two people|two people in the frame|two people in frame|two people framed together")
+    for count, names in PEOPLE_PHRASES.items():
+        # Keep the previous two-shot interpretation for uncounted references.
+        if count == "2":
+            register("shot_size shot_type composition", "two shot", "|".join(names))
+        elif count == "3":
+            register("shot_size shot_type composition", "three shot", "|".join(names))
+        else:
+            register("people_count", "|".join(names))
     register("shot_size shot_type composition", "over the shoulder|over the shoulder shot|ots", "over someone's shoulder|over one shoulder")
     register("shot_size shot_type composition camera_angle", "point of view|point of view shot|pov", "through their eyes|through the character's eyes")
     register("camera_angle", "low angle", "looking up at|from below|shot from below|camera looks up at")
@@ -79,9 +103,9 @@ def craft_phrases():
     register("composition", "frame within a frame|frame within frame", "framed within a frame")
     register("composition lens", "shallow focus|shallow depth of field", "blurred background|blurry background")
     register("colors", "black and white|black & white|grayscale|greyscale", "black and white photography")
-    register("lighting", "backlight|backlit|backlighting|back light", "lit from behind|light from behind")
-    register("lighting", "sidelight|side light|sidelit|side lighting", "lit from the side|light from the side")
-    register("lighting", "window light|window lighting", "lit by a window|lit by window light")
+    register("lighting lighting_type", "backlight|backlit|backlighting|back light", "lit from behind|light from behind")
+    register("lighting lighting_type", "sidelight|side light|sidelit|side lighting", "lit from the side|light from the side")
+    register("lighting lighting_type", "window light|window lighting", "lit by a window|lit by window light")
     register("movement", "static|locked off|fixed camera", "camera stays still|camera doesn't move")
     register("movement", "handheld|hand held", "handheld camera")
     register("movement", "push in|dolly in", "camera moves closer|camera pushes in")
@@ -111,15 +135,21 @@ NEGATION_WORDS = {"no", "not", "without"}
 IDENTITY_FIELDS = {"title", "film", "director", "cinematographer"}
 
 
-def phrase_score(values, labels, weight):
+def phrase_score(values, labels, weight, *, affirmative=False):
     return max((weight + (value == label) for value in values for label in labels
-                if " " + label + " " in " " + value + " "), default=0)
+                if (affirmative_phrase((value,), (label,)) if affirmative else
+                    " " + label + " " in " " + value + " ")), default=0)
 
 
 def concept_at(tokens, pos):
     if tokens[pos + 1:pos + 2] == ("mm",) and re.fullmatch(r"\d+(?:\.\d+)?", tokens[pos]):
-        end = pos + (3 if tokens[pos + 2:pos + 3] == ("lens",) else 2)
-        return Concept(("lens",), (tokens[pos] + " mm",)), end
+        size = tokens[pos] + " mm"
+        if tokens[pos + 2:pos + 3] == ("lens",):
+            return Concept(LENS_FIELDS, (size,), (size + " lens", "lens " + size)), pos + 3
+        if tokens[pos + 2:pos + 3] == ("film",):
+            end = pos + (4 if tokens[pos + 3:pos + 4] == ("format",) else 3)
+            return Concept(("film_format",), (size,), (size + " film", "film " + size)), end
+        return Concept(LENS_FIELDS + ("film_format", "optical_format"), (size,)), pos + 2
     for end in range(min(len(tokens), pos + MAX_PHRASE), pos, -1):
         concept = PHRASES.get(tokens[pos:end])
         if concept:
@@ -163,17 +193,19 @@ def split_exclusions(text, tokens):
 
 
 def concept_score(concept, phrase, annotations):
-    best = max(phrase_score(annotations[field], concept.labels, 8) for field in concept.fields)
+    best = max(phrase_score(annotations[field], concept.labels, 8, affirmative=field in CAMERA_FIELDS)
+               for field in concept.fields)
     caption_phrases = (phrase,)
-    tag_labels = concept.labels
+    tag_labels = concept.tag_labels or concept.labels
     if concept == WIDE_LENS:
         # Wide framing can be captured on a telephoto lens. Outside the lens
         # field, only wording that names the optic is evidence.
-        if not best and phrase_score(annotations["lens"], ("telephoto", "normal", "standard lens"), 1):
+        if not best and any(phrase_score(annotations[field], NON_WIDE_LENS, 1, affirmative=field in CAMERA_FIELDS)
+                            for field in LENS_FIELDS):
             return 0
         tag_labels = caption_phrases = WIDE_LENS_PHRASES
-    best = max(best, phrase_score(annotations["tags"], tag_labels, 5))
-    if not best and any(phrase_score(annotations[field], caption_phrases, 2)
+    best = max(best, phrase_score(annotations["tags"], tag_labels, 5, affirmative=concept.tag_labels is not None))
+    if not best and any(phrase_score(annotations[field], caption_phrases, 2, affirmative=concept.tag_labels is not None)
                         for field in ("title", "description", "film", "director", "cinematographer")):
         best = 2
     return best
@@ -202,10 +234,10 @@ def exclusion_matches(concept, phrase, annotations):
     if any(affirmative_phrase(annotations[field], concept.labels) for field in concept.fields):
         return True
     if concept == WIDE_LENS:
-        if affirmative_phrase(annotations["lens"], ("telephoto", "normal", "standard lens")):
+        if any(affirmative_phrase(annotations[field], NON_WIDE_LENS) for field in LENS_FIELDS):
             return False
         return affirmative_phrase(annotations["tags"], WIDE_LENS_PHRASES)
-    return affirmative_phrase(annotations["tags"], concept.labels)
+    return affirmative_phrase(annotations["tags"], concept.tag_labels or concept.labels)
 
 
 class CatalogQuery:
@@ -238,7 +270,9 @@ class CatalogQuery:
             # Any field or tag match contains a label. A caption or exact
             # title/film match contains the original phrase. The wide-lens
             # exceptions use the same first token as its lens labels.
-            yield tuple(label.split()[0] for label in (*concept.labels, phrase))
+            anchors = tuple(label.split()[0] for label in (*concept.labels, phrase))
+            count = PEOPLE_BY_PHRASE.get(phrase)
+            yield anchors + (count.rstrip("+"),) if count else anchors
 
     def __bool__(self):
         return bool(self.text)
@@ -252,12 +286,22 @@ class CatalogQuery:
         if self.text in annotations["title"] or self.text in annotations["film"]:
             return 1000 + len(self.text)
         score = 0
+        count = shot.get("people_count")
         for concept, phrase in self.concepts:
+            if count and phrase in PEOPLE_BY_PHRASE:
+                if count != PEOPLE_BY_PHRASE[phrase]:
+                    return -1
+                score += 10
+                continue
             best = concept_score(concept, phrase, annotations)
             if not best:
                 return -1
             score += best
         for concept, phrase in self.exclusions:
+            if count and phrase in PEOPLE_BY_PHRASE:
+                if count == PEOPLE_BY_PHRASE[phrase]:
+                    return -1
+                continue
             if exclusion_matches(concept, phrase, annotations):
                 return -1
         if self.terms:

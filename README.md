@@ -6,6 +6,8 @@ A local filmmaking workspace for Windows, macOS and Linux. Search a library of f
 
 **Review arrivals.** Open **Arrivals** to see new ShotDeck stills grouped by import date. Filter to unread frames, inspect a still or drag it directly onto Canvas. If a new frame arrives during review, **Mark all as read** leaves it unread until you refresh. [Arrivals and individual JPEGs](docs/sources.md#review-arrivals)
 
+**Find a filter by name or value.** Open **Filters** and type a term such as `Anamorphic` or `people`. Select a value to narrow the contact sheet. The **Titles** browser also uses lens size, film format and optical format when choosing its covers and frames. [Camera and people filters](docs/sources.md#camera-and-people-filters)
+
 **Follow a film in order.** Filter the library to a single title and choose **Shot time**. Source timecodes appear alongside the shot captions. Frames without a recorded time follow the timed shots.
 
 **Add new shots as you save them.** Choose a dedicated inbox in the desktop window. Turn on **Import by filename** in **Shot sources** to pick up individual original JPEGs and connect later MP4s to stills already in your library. [Set up the watched folder](docs/sources.md#import-by-filename)

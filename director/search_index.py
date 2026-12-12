@@ -7,7 +7,7 @@ from unicodedata import unidata_version
 MAX_CANDIDATES = 4096
 MAX_ANCHORS = 8
 # Change the format version if the search fields or word projection change.
-INDEX_VERSION = "1:" + unidata_version
+INDEX_VERSION = "2:" + unidata_version
 
 
 @lru_cache(maxsize=8192)

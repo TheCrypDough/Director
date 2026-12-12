@@ -5,6 +5,7 @@ import json
 import stat
 from pathlib import Path, PureWindowsPath
 
+from .camera_fields import missing_camera_fields
 from .catalog import MAX_IMAGE, clean
 from .desk import Desk
 from .reference_privacy import (PRIVATE_SHOTDECK_FIELD, exact_motion_source_id,
@@ -49,7 +50,7 @@ def _confirm_jpeg(catalog, media, jpeg):
         raise ValueError("The saved JPEG no longer matches its catalog record.")
 
 
-def _link_clip(db, desk, shot_id, asset, digest, before, code, source_url, film):
+def _link_clip(db, desk, shot_id, asset, digest, before, code, source_url, film, companion):
     row = db.execute("""SELECT clip.asset, identity.digest, shot.payload FROM desk.clips AS clip
         JOIN shots AS shot ON shot.id=clip.shot
         JOIN desk.clip_identities AS identity ON identity.shot=clip.shot WHERE clip.shot=?""",
@@ -76,6 +77,8 @@ def _link_clip(db, desk, shot_id, asset, digest, before, code, source_url, film)
     updates = {"source_url": source_url, field: dict(history, source_url=source_url), PRIVATE_SHOTDECK_FIELD: True}
     if not shot.get("film") and not shot.get("metadata_edited_at"):
         updates["film"] = film
+    if companion is not None:
+        updates.update(missing_camera_fields(companion, shot))
     _confirm_provenance(before, dict(shot, **updates))
     if any(shot.get(key) != value for key, value in updates.items()):
         shot.update(updates)
@@ -101,9 +104,9 @@ def _import_verified_motion(catalog, *, mp4, film, code, source_url, complete, s
     desk = Desk(catalog.data_dir, catalog)
 
     def store_companion(db, rollback, clip, asset, previous_clip):
-        _link_clip(db, desk, clip["id"], asset, movie_digest, previous_clip or {}, code, source_url, clean(film, 300))
-        if store_still is not None:
-            store_still(db, rollback)
+        companion = store_still(db, rollback) if store_still is not None else None
+        _link_clip(db, desk, clip["id"], asset, movie_digest, previous_clip or {}, code, source_url,
+                   clean(film, 300), companion)
 
     desk.import_clip_bytes(motion_metadata, mp4, verify_full=True, store_companion=store_companion,
                            complete=lambda db, shot: complete(db))
@@ -152,6 +155,7 @@ def import_motion_pair(catalog, *, jpeg, mp4, filename, film, code, complete):
         _confirm_jpeg(catalog, media, jpeg)
         imported = int(added)
         enriched = int(not added and after != before)
+        return after
 
     _import_verified_motion(catalog, mp4=mp4, film=film, code=code, source_url=source_url,
                             complete=complete, store_still=store_still)

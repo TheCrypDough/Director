@@ -503,6 +503,30 @@ dialog.with-canvas > .drawer.right {
 }
 .filter-fields {
   margin-bottom: 15px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 155px), 1fr));
+}
+.filter-finder {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  color: var(--muted);
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+.filter-finder input {
+  width: min(100%, 22rem);
+  min-width: 0;
+}
+.capture-details summary {
+  padding-block: 8px;
+  cursor: pointer;
+}
+.capture-details[open] summary {
+  margin-bottom: 6px;
+}
+.filter-fields label {
+  min-width: 0;
 }
 .filter-fields label,
 .form-grid label,

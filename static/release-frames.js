@@ -2,7 +2,10 @@ import { $, h, modalSignal } from "./ui.js";
 import { dragShot } from "./canvas-dock.js";
 import { detail } from "./library.js";
 
-const filterFields = ["collection", "film", "year", "media_type", "camera", "lens", "aspect_ratio", "tag", "time_period"];
+const filterFields = [
+  "collection", "film", "year", "media_type", "camera", "lens", "lens_size", "optical_format", "film_format",
+  "aspect_ratio", "tag", "time_period",
+];
 const frameLimit = 6;
 const releaseLookups = new WeakMap();
 const shotId = /^shot-[0-9a-f]{20}$/;

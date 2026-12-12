@@ -12,11 +12,16 @@ const titleFacets = {
   year: {id: "year", label: "Release year", all: "years"},
   camera: {id: "camera", label: "Camera", all: "cameras"},
   lens: {id: "lens", label: "Lens", all: "lenses"},
+  lens_size: {id: "lens-size", label: "Lens size", all: "lens sizes"},
+  optical_format: {id: "optical-format", label: "Optical format", all: "optical formats"},
+  film_format: {id: "film-format", label: "Film format", all: "film formats"},
   aspect_ratio: {id: "aspect-ratio", label: "Aspect ratio", all: "aspect ratios"},
   time_period: {id: "time-period", label: "Time period", all: "time periods"},
   tag: {id: "collections", label: "Collections", all: "collections"},
 };
-const technicalFacets = ["camera", "lens", "aspect_ratio", "time_period", "tag"];
+const technicalFacets = [
+  "camera", "lens", "lens_size", "optical_format", "film_format", "aspect_ratio", "time_period", "tag",
+];
 const fold = value => value.toLocaleLowerCase();
 const coverShotId = cover => /^\/media\/(shot-[0-9a-f]{20})$/.exec(cover)?.[1];
 
