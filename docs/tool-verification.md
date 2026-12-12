@@ -1,6 +1,6 @@
 # REA and Craft Anything verification
 
-Version 9 · 2026-12-12. Canonical record of the member-screen walkthrough and local tool runs. The earlier REA runs on publisher documentation used inert local HTML with outbound requests blocked. The member observations come from the signed-in browser's visible controls. REA inspected Director separately on loopback.
+Version 10 · 2026-12-12. Canonical record of the member-screen walkthrough and local tool runs. The earlier REA runs on publisher documentation used inert local HTML with outbound requests blocked. The member observations come from the signed-in browser's visible controls. REA inspected Director separately on loopback.
 
 ## Scope and provenance
 
@@ -25,7 +25,9 @@ The paid walkthrough followed the main navigation and opened title, shot, deck, 
 | Export | The paid account offered full-size JPG ZIP or presentation PDF for the selected deck. | Private ShotDeck ZIP intake, Director still ZIPs, presentation PDFs from selected shots and canvases, printable contact sheets and editable project files. Select multiple source ZIPs to import independently in order. |
 | Share | The dialog exposes account invitations with access roles and a view-only link. | Revocable static snapshots and one-to-one live review with viewer and editor roles on the local network. Account invitations, persistent memberships and hosted multi-user editing remain outstanding. |
 | Community | A separate public editorial site covers news, Tuesday Drops, articles, interviews and recreations. | The sources screen links to the publisher's drop announcements. Director's field guide contains local craft resources. |
-| Notifications and account menu | All/Unread views and routes to account, help, title suggestions and gifting. | Source and production statuses are local. Publisher notifications and account services have no Director counterpart. |
+| Notifications and account menu | All/Unread views and routes to account, help, title suggestions and gifting. | Arrivals provides All and Unread views for imported original stills. Read status persists across restarts and restores. The badge follows local imports. Publisher account notifications, suggestions and gifting are outside the workspace. |
+
+On December 12, the signed-in shot inspector offered a JPEG export separately from the MP4. The selected still matched the source ID, film timecode and a decoded frame in an existing clip. The original JPEG and account details stay outside the repository. REA observed the Arrivals heading, read controls, unread filter and framing in an isolated Director workspace. The [browser regression](../tests/browser_smoke.cjs) exercises an additional inbox arrival during bulk review and verifies that it stays unread.
 
 REA 7.0.0 observed the 0.3.2 inspector and destination picker on a clean loopback fixture. The inspector showed its same-title comparison, return control, library link, the source timecode 00:01:04 and the swatch #554E76 calculated from a synthetic still. In Chromium, the comparison included another frame from the matching release year and omitted a different-year film with the same name. The picker exposed its search control, both selected projects and the two-destination status. The [browser regression](../tests/browser_smoke.cjs) also checks media-type selection, visual search across filtered views and opening the full canvas while a pin request completes.
 

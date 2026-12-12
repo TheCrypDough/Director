@@ -2,7 +2,9 @@
 
 A local filmmaking workspace for Windows, macOS and Linux. Search a library of film stills, pin references to a canvas, direct a sequence with your own AI subscription, and render a film on your computer.
 
-**Start in the shot library.** Import your own ShotDeck deck ZIPs to see the original JPEGs and set the framing beneath each image. Projects, reference pixels and captions stay in your local workspace.
+**Start in the shot library.** Choose original ShotDeck JPEGs and deck ZIPs together, then set the framing beneath each image. Keep the original JPEG filenames so Director can identify each shot. Projects, reference pixels and captions stay in your local workspace.
+
+**Review arrivals.** Open **Arrivals** to see new ShotDeck stills grouped by import date. Filter to unread frames, inspect a still or drag it directly onto Canvas. If a new frame arrives during review, **Mark all as read** leaves it unread until you refresh. [Arrivals and individual JPEGs](docs/sources.md#review-arrivals)
 
 **Build a contact sheet from clips.** Choose **All references** and filter for **Local clips**. Open a clip, choose **Save a frame**, then pick a moment from the filmstrip and enter its shot type. Director saves a full-resolution PNG, links it to the source clip and lets you pin it to the canvas. [Frame selection and source credits](docs/sources.md#save-a-frame-from-a-clip)
 

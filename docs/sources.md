@@ -4,7 +4,7 @@ Updated December 12, 2026. This is the canonical source, attribution, and refres
 
 ## ShotDeck references
 
-The **ShotDeck** view reads JPEGs imported into this workspace through **Import a ShotDeck deck** or previously exported Director projects carrying that provenance. To use specific contemporary film frames, export the corresponding personal deck as a ZIP in ShotDeck. Select one or several ZIPs in the same picker. Director imports each file independently, lists any failed ZIPs, and can retry those files while keeping completed imports. Each ZIP can contain up to 256 MiB of JPEGs, with a 16 MiB limit per image. The importer preserves the original JPEG bytes and filenames. Duplicate imports keep the existing IDs. An export with no supplied framing shows **Set shot type** until a reviewer enters it. [Export guide](https://help.shotdeck.com/decks/export-a-deck/) · [Use of images](https://help.shotdeck.com/content/how-can-i-use-the-images-on-shotdeck/)
+The **ShotDeck** view reads JPEGs imported into this workspace through **Import ShotDeck references** or previously exported Director projects carrying that provenance. To use specific contemporary film frames, export the corresponding personal deck as a ZIP in ShotDeck. Select one or several ZIPs in the same picker. Director imports each file independently, lists any failed ZIPs, and can retry those files while keeping completed imports. Each ZIP can contain up to 256 MiB of JPEGs, with a 16 MiB limit per image. The importer preserves the original JPEG bytes and filenames. Duplicate imports keep the existing IDs. An export with no supplied framing shows **Set shot type** until a reviewer enters it. [Export guide](https://help.shotdeck.com/decks/export-a-deck/) · [Use of images](https://help.shotdeck.com/content/how-can-i-use-the-images-on-shotdeck/)
 
 **How shot types appear.** A shot type you enter for the deck takes priority. Otherwise Director reads explicit filename labels such as `scene [Close-up].jpg`, `scene - full shot - 002.jpg`, `scene__shot-size=MCU__002.jpg` and `clip_07_medium_close_up.jpg`. It also recognizes whole framing keywords in a JPEG’s XMP Dublin Core subject list or Photoshop IPTC Keywords, and framing values in the XMP Dynamic Media `shotSize` field. Short codes such as `MCU` require a named framing field. [Adobe shot-size field](https://developer.adobe.com/xmp/docs/xmp-namespaces/xmp-dm/) · [IPTC keyword specification](https://iptc.org/std/photometadata/specification/IPTC-PhotoMetadata-2025.1.html)
 
@@ -102,6 +102,29 @@ Automatic pairing accepts JPEGs up to 16 MiB and non-fragmented MP4s up to 32 Mi
 ```
 
 Use the hash of the original MP4 and the verified source link for that export. You can also provide `shotdeck_id`, `film`, and `year`. A corrected sidecar makes the clip eligible again. Director uses FFmpeg to check the video, keeps the original bytes, and applies the same private-reference controls as a manual import. Shot sources counts clips separately from deck ZIPs. A still and its clip can arrive in either order. Open the still inspector after both have arrived to see **Matching motion**.
+
+## Review arrivals
+
+Choose **Arrivals** in the navigation rail. The count shows unread original ShotDeck stills in this workspace. The dates indicate when Director received them. **All** includes earlier imports, which start unread the first time you open this version. **Unread** narrows the list to frames you have yet to mark as read. Click a still to inspect it or drag it directly to Canvas.
+
+**Mark all as read** applies through the newest arrival in the loaded list, including older pages. If new frames arrive while you review, select **Refresh arrivals** to include them. You can mark any still unread again. Read status persists in the workspace. Moving a shot to Archive or Trash hides it and restoring it retains its read status. A file removed manually outside Director can still appear in the history as unavailable. The list tracks imports here, independently of Tuesday Drops announcements and notifications in a ShotDeck account.
+
+### Individual JPEGs
+
+For a manual import, select **Shot library** and **ShotDeck**, then **Import from ShotDeck** or **Choose JPEGs or ZIPs**. Select one or more JPEGs in the same picker as deck ZIPs. Keep the original filename with the eight-character shot ID, such as `Film_AB12CD34.jpg`. Director records the ID from the filename and computes the checksum locally. A filename is a label supplied by the user. Director makes no request to the publisher to authenticate it. Renamed images without the ID require the inbox method below or a deck ZIP.
+
+For unattended intake, save an original JPEG and its metadata file in the inbox. Use the complete filename plus `.metadata.json`, for example `scene.jpg.metadata.json`. Replace the example checksum and shot link with the values for your file. An ID in the original filename must agree with the link. The same optional fields used for deck frames are available.
+
+```json
+{
+  "original_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "source_url": "https://shotdeck.com/shots?shotId=AB12CD34",
+  "film": "Your film title",
+  "shot_size": "Wide shot"
+}
+```
+
+The inbox waits for the metadata file when a still arrives alone. For automatic pairing with a matching MP4, omit both metadata files and keep the two original names. If you provide separate metadata files for both, Director processes each export independently. A single original JPEG is limited to 16 MiB. Repeated imports of identical bytes preserve the existing record and read status.
 
 ## Private ShotDeck feed
 

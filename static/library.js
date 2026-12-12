@@ -811,7 +811,7 @@ async function mountLibrary(el, ctx) {
     <div class="reference-scopes" role="group" aria-label="Reference collection"><button type="button" data-reference-scope="${originalsCollection}">Director originals</button><button type="button" data-reference-scope="shotdeck">ShotDeck</button><button type="button" data-reference-scope="all">All references</button></div>
     <div class="row" id="shotdeck-actions" ${isShotDeck() ? "" : "hidden"}>
       <a href="${shotDeckNewReleases}" target="_blank" rel="noopener noreferrer">New on ShotDeck</a>
-      <button type="button" id="import-deck" hidden>${icon("plus")} Import ShotDeck deck</button>
+      <button type="button" id="import-deck" hidden>${icon("plus")} Import from ShotDeck</button>
     </div>
   </div>`}
   <form class="searchbar" role="search">${icon("search")}<input id="search" type="search" autocomplete="off" aria-label="Search shots" placeholder="Search light, subject, composition, or film…" value="${h(f.q || "")}"><div class="search-actions">${isFav ? "" : `<select id="search-mode" aria-label="Search mode"><option value="metadata">Metadata</option><option value="image">Image content</option></select><button type="button" id="visual-search">Find by image</button>`}<button type="button" id="filters" aria-expanded="false">${icon("filter")} Filters</button></div></form>
@@ -1086,7 +1086,7 @@ async function mountLibrary(el, ctx) {
       filterBox.hidden = true;
       $("#filters", el).setAttribute("aria-expanded", "false");
       $(".query-chips", el).replaceChildren();
-      body.innerHTML = `<div class="empty shotdeck-empty"><h2>Import a ShotDeck deck</h2><p>Choose a deck ZIP exported from your ShotDeck account.</p><div class="row"><button class="primary" data-choose-deck>${icon("plus")} Choose a deck ZIP</button><a href="${shotDeckExportHelp}" target="_blank" rel="noopener noreferrer">How to export a deck</a><a href="https://shotdeck.com/" target="_blank" rel="noopener noreferrer">Browse ShotDeck</a></div></div>`;
+      body.innerHTML = `<div class="empty shotdeck-empty"><h2>Import ShotDeck references</h2><p>Choose original JPEGs or deck ZIPs exported from your ShotDeck account.</p><div class="row"><button class="primary" data-choose-deck>${icon("plus")} Choose JPEGs or ZIPs</button><a href="${shotDeckExportHelp}" target="_blank" rel="noopener noreferrer">How to export a deck</a><a href="https://shotdeck.com/" target="_blank" rel="noopener noreferrer">Browse ShotDeck</a></div></div>`;
       $("[data-choose-deck]", body).onclick = () => importShotDeck(ctx);
       return;
     }
@@ -1384,6 +1384,7 @@ async function mountLibrary(el, ctx) {
       const metadataChanged = shotDeckRevision !== undefined && shotDeckRevision !== knownShotDeckRevision;
       const motionChanged = status.motion_revision !== undefined && status.motion_revision !== knownMotionRevision;
       if (version === request && (count !== knownSize || metadataChanged || motionChanged) && canRefresh()) {
+        if (metadataChanged || isShotDeck()) void ctx.refreshArrivalCount();
         if (!isShotDeck() && count !== knownSize) await ctx.refreshDesk();
         if (version !== request || !canRefresh()) return;
         await load({ background: true });
@@ -1398,9 +1399,10 @@ async function mountLibrary(el, ctx) {
 }
 function importShotDeck(ctx) {
   const box = modal(
-    "Import a ShotDeck deck",
+    "Import ShotDeck references",
     `<form class="stack">
-      <label>ShotDeck deck ZIP<input name="deck" type="file" accept=".zip,application/zip,application/x-zip-compressed" multiple required></label>
+      <label>ShotDeck JPEGs or deck ZIPs<input name="deck" type="file" accept=".jpg,.jpeg,image/jpeg,.zip,application/zip,application/x-zip-compressed" multiple required></label>
+      <p class="muted">Keep original JPEG names like Film_AB12CD34.jpg so Director can link each still to its shot and matching clip.</p>
       <label>Shot type for all frames<select name="framing"><option value="">Use each frame’s label</option>${shotTypes.map(type => `<option>${h(type)}</option>`).join("")}</select></label>
       <p class="muted">For automatic import, save exported deck ZIPs to your ShotDeck inbox. See Shot sources for the current folder.</p>
       <div class="row"><button type="submit" class="primary">Import deck</button><a href="${shotDeckExportHelp}" target="_blank" rel="noopener noreferrer">How to export a deck</a></div>
@@ -1414,6 +1416,7 @@ function importShotDeck(ctx) {
   const out = $("output", form), button = $("button[type=submit]", form);
   const errors = $("[data-deck-errors]", form), view = $("[data-view-decks]", form);
   let pending = [], imported = 0, complete = 0;
+  const isJpeg = file => /\.jpe?g$/i.test(file.name);
   const frameCount = count => `${count} ${count === 1 ? "frame" : "frames"}`;
   function openCollection() {
     ctx.state.libraryCollection = "shotdeck";
@@ -1429,7 +1432,9 @@ function importShotDeck(ctx) {
     out.textContent = "";
     errors.replaceChildren();
     errors.hidden = view.hidden = true;
-    button.textContent = pending.length > 1 ? `Import ${pending.length} decks` : "Import deck";
+    button.textContent = pending.some(isJpeg)
+      ? (pending.length === 1 ? "Import JPEG" : `Import ${pending.length} files`)
+      : (pending.length > 1 ? `Import ${pending.length} decks` : "Import deck");
   };
   form.onsubmit = async (event) => {
     event.preventDefault();
@@ -1441,9 +1446,12 @@ function importShotDeck(ctx) {
     errors.hidden = view.hidden = true;
     try {
       for (const [index, file] of pending.entries()) {
-        out.textContent = `Importing deck ${index + 1} of ${pending.length}…`;
+        out.textContent = `Importing file ${index + 1} of ${pending.length}…`;
         try {
-          const result = await ctx.api(endpoint, file.slice(0, file.size, "application/zip"));
+          const result = isJpeg(file)
+            ? await ctx.api("/api/shotdeck/import-jpeg?" + new URLSearchParams({ filename: file.name, shot_size: framing.value }),
+                file.slice(0, file.size, "image/jpeg"))
+            : await ctx.api(endpoint, file.slice(0, file.size, "application/zip"));
           imported += result.imported;
           complete += 1;
         } catch (error) {
@@ -1454,6 +1462,7 @@ function importShotDeck(ctx) {
         }
       }
       pending = failed;
+      if (complete) void ctx.refreshArrivalCount();
       if (!box.isConnected || !box.closest("dialog").open) return;
       if (!failed.length) {
         openCollection();
@@ -1462,8 +1471,9 @@ function importShotDeck(ctx) {
       }
       errors.hidden = false;
       view.hidden = complete === 0;
-      out.textContent = `${frameCount(imported)} added. ${failed.length} ${failed.length === 1 ? "deck needs" : "decks need"} attention.`;
-      button.textContent = failed.length === 1 ? "Retry failed deck" : "Retry failed decks";
+      const kind = failed.some(isJpeg) ? "file" : "deck";
+      out.textContent = `${frameCount(imported)} added. ${failed.length} ${kind}${failed.length === 1 ? " needs" : "s need"} attention.`;
+      button.textContent = `Retry failed ${kind}${failed.length === 1 ? "" : "s"}`;
     } finally {
       button.disabled = deck.disabled = framing.disabled = false;
     }
@@ -1575,13 +1585,18 @@ async function mountSources(el, ctx, signal, lastRefresh, view = {generation: 0}
     <div>
       <h2 id="inbox-source">ShotDeck inbox</h2>
       <p>${inboxLocation} Use the Director desktop window to choose another folder.</p>
-      <p>Save a deck ZIP here, or save a JPEG and MP4 with the same shot ID. Director checks the still against the clip before importing both.</p>
+      <p>Save a deck ZIP, an individual JPEG with its metadata file, or a matching JPEG and MP4 here. <a href="#arrivals">Review arrivals</a></p>
+      <details><summary>How to import an individual JPEG</summary>
+        <p>For <code>scene.jpg</code>, save <code>scene.jpg.metadata.json</code> beside it. Include the file’s SHA-256 checksum as <code>original_sha256</code> and its ShotDeck link as <code>source_url</code>. Add <code>shot_size</code> for the caption.</p>
+        <p>Use this option for a still without a video. For automatic video pairing, keep both original filenames and omit the metadata file.</p>
+      </details>
       <details><summary>How to pair a still and clip</summary>
         <p>Keep both original filenames, such as <code>Film_AB12CD34.jpg</code> and <code>Film_AB12CD34.mp4</code>. The title and eight-character ID must match. Both files wait until the pair is ready.</p>
         <p>Pairing requires FFmpeg. For an MP4 without a matching JPEG filename, supply a <code>.mp4.metadata.json</code> file with its checksum and shot link. Deck ZIPs accept optional metadata.</p>
       </details>
       <p>${inbox.imported_decks} ${inbox.imported_decks === 1 ? "deck" : "decks"} processed${inbox.retrying ? ` · ${inbox.retrying} awaiting retry` : ""}</p>
       ${clipCount ? `<p>${clipCount} ${clipCount === 1 ? "clip" : "clips"} processed</p>` : ""}
+      ${inbox.imported_jpegs ? `<p>${inbox.imported_jpegs} individual ${inbox.imported_jpegs === 1 ? "JPEG" : "JPEGs"} processed</p>` : ""}
       ${inbox.imported_pairs ? '<p><a href="#library?collection=shotdeck&amp;motion=matched">View stills with matching clips</a></p>' : ""}
       ${inbox.last_error ? `<p>${h(inbox.last_error)}</p>` : ""}
       <p><a href="/api/shotdeck/feed" target="_blank" rel="noopener noreferrer">Open private ShotDeck feed</a></p>
@@ -1615,6 +1630,7 @@ async function mountSources(el, ctx, signal, lastRefresh, view = {generation: 0}
       feedback.textContent = pending;
       try {
         const result = await ctx.api(endpoint, {});
+        void ctx.refreshArrivalCount();
         if (button.isConnected) await remount({ buttonId: button.id, statusId, result });
       } catch (error) {
         feedback.textContent = previous;
@@ -1630,6 +1646,8 @@ async function mountSources(el, ctx, signal, lastRefresh, view = {generation: 0}
     const { buttonId, statusId, result } = lastRefresh;
     const { processed, imported, enriched, processed_clips: clips, processed_pairs: pairs, queued, retrying } = result.shotdeck_inbox ?? {};
     const updates = [];
+    const singles = result.shotdeck_inbox?.processed_jpegs;
+    if (singles) updates.push(`Processed ${singles} individual ${singles === 1 ? "JPEG" : "JPEGs"}.`);
     if (result.status === "already_running") updates.push("A source refresh is already running. Try again when it finishes.");
     if (processed) updates.push(`Processed ${processed} ${processed === 1 ? "deck" : "decks"}.`);
     if (imported) updates.push(`Added ${imported} ${imported === 1 ? "still" : "stills"}.`);

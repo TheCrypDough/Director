@@ -5,6 +5,7 @@ import { mountChat } from "./chat.js";
 import { addToProject, mountProjectSidebar } from "./project-folders.js";
 import { installCanvasDock } from "./canvas-dock.js";
 import { mountDiscover } from "./discover.js";
+import { mountArrivals } from "./arrivals.js";
 import { mountKnowledge } from "./knowledge.js";
 import { mountProduction } from "./studio.js";
 import { mountShotRecovery } from "./shot-lifecycle.js";
@@ -12,6 +13,7 @@ import { mountShotRecovery } from "./shot-lifecycle.js";
 const pages = {
   library: "Shot library",
   discover: "Discover",
+  arrivals: "Arrivals",
   favorites: "Favorites",
   titles: "Titles",
   canvas: "Canvas",
@@ -62,6 +64,7 @@ const ctx = {
   route,
   refreshDesk,
   refreshProductionClip,
+  refreshArrivalCount,
 };
 document.body.insertAdjacentHTML(
   "beforeend",
@@ -198,7 +201,7 @@ async function pin(ids, position, destination = state.board?.id) {
   }
   if (!destination) throw Error("Create or restore a project before pinning shots.");
   const path = "/api/studio/boards/" + destination;
-  const requireActive = state.page === "book";
+  const requireActive = ["book", "arrivals"].includes(state.page);
   const { board } = await api(path);
   board.frames.push(...await shotPins(ids, board.frames.length, position, requireActive));
   const result = await api(path, board, "PUT");
@@ -214,6 +217,36 @@ function openCanvas() {
   state.canvasOpen = true;
   sidebars();
 }
+let arrivalSnapshot, arrivalRequest = 0;
+function showArrivalCount() {
+  const link = $('#nav [href="#arrivals"]');
+  if (!link) return;
+  const unread = arrivalSnapshot?.unread || 0;
+  link.querySelector(".arrival-badge")?.remove();
+  link.setAttribute("aria-label", unread ? `Arrivals, ${unread} unread` : "Arrivals");
+  if (!unread) return;
+  const badge = document.createElement("span");
+  badge.className = "arrival-badge";
+  badge.setAttribute("aria-hidden", "true");
+  badge.textContent = unread > 99 ? "99+" : String(unread);
+  link.append(badge);
+}
+async function refreshArrivalCount() {
+  if (document.hidden) return;
+  const request = ++arrivalRequest;
+  try {
+    const {unread, latest, total} = await api("/api/shotdeck/arrivals?limit=0");
+    if (request !== arrivalRequest) return;
+    const previous = arrivalSnapshot;
+    arrivalSnapshot = {unread, latest, total};
+    showArrivalCount();
+    if (!previous || previous.unread !== unread || previous.latest !== latest || previous.total !== total) {
+      window.dispatchEvent(new CustomEvent("director-arrivals", {detail: arrivalSnapshot}));
+    }
+  } catch {
+    // A background failure shouldn't interrupt the current edit. The page offers retry.
+  }
+}
 function nav() {
   $("#nav").innerHTML =
     `<div class="rail-top"><button data-left="projects" aria-expanded="${state.left === "projects"}">${icon("titles")}<span>Projects</span></button><button data-left="chat" aria-expanded="${state.left === "chat"}">${icon("chat")}<span>AI chat</span></button></div><div class="rail-pages">${Object.entries(
@@ -225,6 +258,7 @@ function nav() {
           `<a href="#${key}" ${state.page === key ? 'aria-current="page"' : ""}>${icon(key === "favorites" ? "star" : key)}<span>${h(label)}</span></a>`,
       )
       .join("")}</div>`;
+  showArrivalCount();
   for (const anchor of $$(".rail-pages a", $("#nav"))) {
     anchor.onclick = event => {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
@@ -320,6 +354,10 @@ async function route() {
     if (state.page === "book") {
       await mountKnowledge(mount, api, shot => inspectShot(shot, ctx), {pin, open: openCanvas, resolve: resolveGuideMedia});
     }
+    if (state.page === "arrivals") {
+      sourcesPage = new AbortController();
+      await mountArrivals(mount, ctx, sourcesPage.signal);
+    }
     if (state.page === "feeds") {
       sourcesPage = new AbortController();
       await mountSources(mount, ctx, sourcesPage.signal);
@@ -368,6 +406,9 @@ async function boot() {
     ]);
     defaultLibraryCollection = shotdeck.count || !originals.count ? "shotdeck" : originalsCollection;
     state.libraryCollection = defaultLibraryCollection;
+    void refreshArrivalCount();
+    window.setInterval(refreshArrivalCount, 30000);
+    document.addEventListener("visibilitychange", refreshArrivalCount);
     await route();
   } catch (error) {
     root.innerHTML = `<h1>Workspace unavailable</h1><p>${h(error.message)}</p><button id="reload">Reconnect</button>`;
