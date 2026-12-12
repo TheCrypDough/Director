@@ -634,6 +634,8 @@ class Studio:
             shot = self.catalog.get(shot_id)
             if not shot:
                 raise StudioError("A selected shot could not be found. Refresh the library and try again.", 404)
+            if shot.get("lifecycle_state", "active") != "active":
+                raise StudioError("Restore this shot from Archive & Trash before pinning it.", 409)
             title, framing = shot["title"], shot.get("shot_size", "")
             normalized_title, normalized_framing = title.lower(), framing.lower()
             if framing and normalized_title != normalized_framing and not normalized_title.startswith(normalized_framing + " · "):
@@ -1260,6 +1262,9 @@ class Studio:
         width = int(bounded_number(options.get("width", 1280), 160, 1920, "width"))
         height = int(bounded_number(options.get("height", 720), 90, 1920, "height"))
         fps = int(bounded_number(options.get("fps", 24), 12, 30, "fps"))
+        framing = options.get("framing", "fill")
+        if framing not in ("fill", "fit"):
+            raise StudioError("Choose Fill frame or Fit entire shot.")
         include_clip_audio = options.get("include_clip_audio", False)
         if type(include_clip_audio) is not bool:
             raise StudioError("Include clip audio must be a boolean.")
@@ -1283,7 +1288,7 @@ class Studio:
                 raise StudioError("Each film frame needs a staged catalog image. Missing image for " + str(frame.get("title") or frame["id"]))
             sources.append((frame, Path(source).resolve(), bool(clip)))
         return {"binary": binary, "width": width, "height": height, "fps": fps, "sources": sources,
-                "include_clip_audio": include_clip_audio, "soundtrack": soundtrack}
+                "include_clip_audio": include_clip_audio, "soundtrack": soundtrack, "framing": framing}
 
     @staticmethod
     def _render_span(command, source, is_clip, count, path, options):
@@ -1295,12 +1300,23 @@ class Studio:
             args.extend(["-progress", "pipe:1", "-nostats"])
         elif is_clip:
             args.extend(["-stream_loop", "-1"])
-        if is_clip:
+        fit = options.get("framing") == "fit"
+        if fit:
+            # Fit the displayed image, including non-square source pixels. Even
+            # dimensions keep the chroma planes aligned on the H.264 canvas.
+            framing = (f"scale=w='max(2,2*trunc(min({width},{height}*dar)/2))':"
+                       f"h='max(2,2*trunc(min({height},{width}/dar)/2))',setsar=1,"
+                       f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black")
+        else:
             framing = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}"
+        if is_clip:
             # Apply fps directly to the source timestamps. FFmpeg 7.1 can
             # lose the final frame's duration if scaling precedes this filter.
             timeline = f"fps={fps}:start_time=0:eof_action=pass,{framing}" if finite_clip else f"{framing},fps={fps}"
             filtering = f"{timeline},format=yuv420p"
+        elif fit:
+            # Hold every edge right through the cut, with no automatic push.
+            filtering = f"{framing},zoompan=z=1:d={count}:s={width}x{height}:fps={fps},format=yuv420p"
         else:
             # A slow centered push creates motion with a fixed frame count.
             filtering = (f"scale={width*2}:{height*2}:force_original_aspect_ratio=increase,crop={width*2}:{height*2},"
@@ -1464,10 +1480,12 @@ class Studio:
             if soundtrack:
                 audio_status.update(audio="mixed" if clips_with_audio else "soundtrack",
                                     soundtrack={"name": soundtrack["name"], "volume": soundtrack["volume"]})
-            manifest = {"board": board, "credits": credits, "width": options["width"], "height": options["height"], "fps": options["fps"], "kind": "local edit of imported clips and animated stills; no AI video generation", **audio_status, "rendered_at": now(), "sha256": digest}
+            framing = options.get("framing", "fill")
+            kind = "local edit of imported clips and stills" if framing == "fit" else "local edit of imported clips and animated stills"
+            manifest = {"board": board, "credits": credits, "framing": framing, "width": options["width"], "height": options["height"], "fps": options["fps"], "kind": kind + "; no AI video generation", **audio_status, "rendered_at": now(), "sha256": digest}
             (self.exports / (job["id"] + ".json")).write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
             duration = total_frames / fps if include_audio or soundtrack else sum(count / fps for _, count in clips)
-            return {"url": "/exports/" + out.name, "manifest_url": "/exports/" + job["id"] + ".json", "duration": duration, "width": options["width"], "height": options["height"], "frames": len(options["sources"]), **audio_status, "credits": credits}
+            return {"url": "/exports/" + out.name, "manifest_url": "/exports/" + job["id"] + ".json", "duration": duration, "width": options["width"], "height": options["height"], "frames": len(options["sources"]), "framing": framing, **audio_status, "credits": credits}
 
     def _host_run(self, board, options, job):
         host = options.get("host", "codex")

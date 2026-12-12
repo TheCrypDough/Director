@@ -509,12 +509,17 @@ function writeDeck(file, images, stem) {
   await page.getByText(/Silent export/).waitFor();
   const filmSource = await page.locator('.production-video').getAttribute('src');
   assert.equal((await page.request.get(origin + filmSource)).status(), 200);
+  const framingSelect = page.getByRole('combobox', {name: 'Framing', exact: true});
+  assert.equal(await framingSelect.inputValue(), 'fill');
+  await framingSelect.selectOption('fit');
+  await page.getByText(/Stills hold steady/).waitFor();
   await includeClipAudio.check();
   const [audioRequest] = await Promise.all([
     page.waitForRequest(request => new URL(request.url()).pathname === `/api/studio/boards/${secondBoard.id}/render`),
     localRender.click(),
   ]);
   assert.equal(audioRequest.postDataJSON().include_clip_audio, true);
+  assert.equal(audioRequest.postDataJSON().framing, 'fit');
   await page.getByText(/No source audio available/).waitFor({timeout: 60000});
   const audioFilmSource = await page.locator('.production-video').getAttribute('src');
   assert.notEqual(audioFilmSource, filmSource);

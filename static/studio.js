@@ -702,11 +702,23 @@ export function mountProduction(container, board, ctx) {
 
   container.append(node('h2', 'Make the cut'), node('p', 'Turn your ordered frames into a moving storyboard, or take the brief into your connected AI studio.', 'muted'));
   const local = node('section', undefined, 'production-section');
-  local.append(node('h3', 'Local motion picture'), node('p', 'Edit imported motion clips and stills into an MP4 using your shot order and timings. Stills get a slow camera push.', 'muted'));
+  local.append(node('h3', 'Local motion picture'), node('p', 'Edit imported motion clips and stills into an MP4 using your shot order and timings.', 'muted'));
   const resolution = node('select');
-  for (const [value, label] of [['1280x720', 'Landscape · 1280 × 720'], ['720x1280', 'Portrait · 720 × 1280'], ['1080x1080', 'Square · 1080 × 1080']]) {
+  for (const [value, label] of [['1280x720', 'Landscape · 1280 × 720'], ['720x1280', 'Portrait · 720 × 1280'], ['1920x1080', 'Landscape · 1920 × 1080'], ['1080x1920', 'Portrait · 1080 × 1920'], ['1080x1080', 'Square · 1080 × 1080']]) {
     const option = node('option', label); option.value = value; resolution.append(option);
   }
+  const framing = node('select');
+  for (const [value, label] of [['fill', 'Fill frame'], ['fit', 'Fit entire shot']]) {
+    const option = node('option', label); option.value = value; framing.append(option);
+  }
+  const framingHint = node('p', '', 'muted');
+  const explainFraming = () => {
+    framingHint.textContent = framing.value === 'fit'
+      ? 'Keep the full image. Stills hold steady and black bars fill unused space.'
+      : 'Crop to the output shape. Stills get a slow camera push.';
+  };
+  framing.addEventListener('change', explainFraming);
+  explainFraming();
   const clipAudio = node('input');
   clipAudio.type = 'checkbox';
   const audioLabel = node('label', undefined, 'production-field production-check');
@@ -747,7 +759,7 @@ export function mountProduction(container, board, ctx) {
     node('p', 'Audio up to 24 MiB. Starts at the first frame.', 'muted'), soundtrackControls);
   const render = button('Render local MP4', () => run(render, async () => {
     const [width, height] = resolution.value.split('x').map(Number);
-    const settings = {width, height, fps: 24, include_clip_audio: clipAudio.checked};
+    const settings = {width, height, fps: 24, framing: framing.value, include_clip_audio: clipAudio.checked};
     const track = soundtrackFile.files[0];
     if (track) {
       if (!track.size || track.size > 24 * 1024 * 1024) throw new Error('Choose a soundtrack file up to 24 MiB.');
@@ -759,7 +771,7 @@ export function mountProduction(container, board, ctx) {
     const {job} = await api(`/api/studio/boards/${board.id}/render`, settings);
     await showJob(job.id);
   }), 'primary');
-  local.append(field('Format', resolution), audioLabel, soundtrack, render);
+  local.append(field('Format', resolution), field('Framing', framing), framingHint, audioLabel, soundtrack, render);
 
   const subscription = node('section', undefined, 'production-section');
   subscription.append(node('h3', 'Bring your subscription'), node('p', 'Use your own signed-in Codex or Claude. The local planner sends this board to your selected host and returns a text plan; your account’s usage terms apply.', 'muted'));

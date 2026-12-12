@@ -29,7 +29,7 @@ Open **ShotDeck links** in the ShotDeck library or the right Canvas drawer. **Op
 Director keeps the shot ID and strips the movie filter, search terms and other browser state. The saved list belongs to this workspace and persists across restarts. Director never requests the linked page to fill the list. A saved link uses no image storage and adds nothing to a project's production inputs.
 
 - **Waiting** means Director needs a matching original. Export the JPEG with its original filename from ShotDeck. Import it in the library or save it in the dedicated inbox with [filename import enabled](#import-by-filename). An inbox deck with an exact metadata entry works too. Return to the tab or reopen the list to check matches. The list also refreshes when Director announces new arrivals.
-- **Ready** means one active local ShotDeck still with the same case-sensitive ID and exact source address has an available file. Select one or more and choose **Pin selected**. The project name appears beside the button. Repeat pins leave the existing project frames in place.
+- **Ready** means one active local ShotDeck still with the same case-sensitive ID and exact source address has an available file. Drag its preview onto **Canvas** or into the open drawer. To add a batch, select the shots and choose **Pin selected**. The project name appears beside the button. Repeat pins leave the existing project frames in place.
 - **Needs review** appears under **Waiting** when multiple active originals carry the same ID. Compare the images before moving any duplicates to Archive. A matching video alone cannot stand in for a still.
 - **Forget link** removes the bookmark from this workspace. It leaves the JPEG, source credit, matching clips and project pins in place.
 
