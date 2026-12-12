@@ -64,9 +64,12 @@ class ArrivalsTests(unittest.TestCase):
         self.assertEqual(shot["provenance_kind"], "shotdeck_reference")
         for filename in ("unlinked.jpg", "fun_ABC12345.mp4", "../fun_ABC12345.jpg",
                          "one_ABC12345.jpg&filename=two_ABC12345.jpg", "conflict_XYZ67890.jpg"):
-            with self.subTest(filename=filename), self.assertRaises(urllib.error.HTTPError) as invalid:
-                self.request(endpoint + filename, JPEG, headers=headers)
-            self.assertEqual(invalid.exception.code, 400)
+            with self.subTest(filename=filename):
+                with self.assertRaises(urllib.error.HTTPError) as invalid:
+                    self.request(endpoint + filename, JPEG, headers=headers)
+                with invalid.exception as response:
+                    self.assertEqual(response.code, 400)
+                    self.assertTrue(json.load(response)["error"])
         self.assertEqual(self.request()["unread"], 1)
 
     def test_reopens_older_workspace_and_keeps_read_state_separate_from_shot(self):

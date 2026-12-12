@@ -25,6 +25,28 @@ class OriginalInboxTests(unittest.TestCase):
         self.photo = self.folder / "L'été_AB12CD34.JPEG"
         self.clip = self.photo.with_suffix(".MP4")
 
+    def test_invalid_jpeg_names_consume_only_the_bounded_upload(self):
+        for query in ([("filename", "unlinked.jpg")],
+                      [("filename", self.photo.name), ("filename", self.photo.name)],
+                      [("filename", self.photo.name), ("unexpected", "value")]):
+            with self.subTest(query=query):
+                stream = io.BytesIO(JPEG + b"next")
+                with self.assertRaisesRegex(ValueError, "filename"):
+                    receive_reference_jpeg(self.catalog, stream, len(JPEG), query)
+                self.assertEqual(stream.read(), b"next")
+        self.assertEqual(self.catalog.count(), 0)
+
+    def test_invalid_jpeg_lengths_do_not_read_an_unbounded_body(self):
+        for size in (-1, 0, 16 * 1024 * 1024 + 1):
+            with self.subTest(size=size):
+                stream = io.BytesIO(JPEG)
+                with self.assertRaisesRegex(ValueError, "16 MiB"):
+                    receive_reference_jpeg(self.catalog, stream, size, {"filename": self.photo.name})
+                self.assertEqual(stream.tell(), 0)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            receive_reference_jpeg(self.catalog, io.BytesIO(JPEG), len(JPEG) + 1, {"filename": self.photo.name})
+        self.assertEqual(self.catalog.count(), 0)
+
     def preference(self, enabled):
         status = self.catalog.source_status()["shotdeck_inbox"]
         self.catalog.configure_inbox({"folder_token": status["folder_token"], "filename_imports": enabled})

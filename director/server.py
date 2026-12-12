@@ -215,10 +215,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({"error": "Import the JPEG from the local Director workspace."}, 403)
                 if self.headers.get_content_type() != "image/jpeg":
                     return self.reply({"error": "Choose an original ShotDeck JPEG."}, 415)
-                if len(params) != len(query_pairs) or params.keys() - {"filename", "shot_size"}:
-                    raise ValueError("Supply a single filename and optional shot size.")
                 size = int(self.headers.get("Content-Length", "0"))
-                return self.reply(receive_reference_jpeg(server.catalog, self.rfile, size, params), 201)
+                return self.reply(receive_reference_jpeg(server.catalog, self.rfile, size, query_pairs), 201)
             if path == "/api/shotdeck/import" and method == "POST":
                 if self.headers.get("Origin") != server.origin:
                     return self.reply({"error": "Import the deck from the local Director workspace."}, 403)
