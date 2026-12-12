@@ -2082,8 +2082,17 @@ function writeDeck(file, images, stem) {
       return player.currentSrc;
     });
   }
-  async function waitForRevokedPreview(url) {
-    await page.waitForFunction(url => fetch(url).then(() => false, () => true), url);
+  async function checkPreviewAccess(url, expected) {
+    // The document allows blob video playback but blocks blob fetch requests.
+    // Probe a fresh media element before AND after releasing the player.
+    const readable = await page.evaluate(url => new Promise(resolve => {
+      const probe = document.createElement('video');
+      probe.preload = 'metadata';
+      probe.onloadedmetadata = () => resolve(true);
+      probe.onerror = () => resolve(false);
+      probe.src = url;
+    }), url);
+    assert.equal(readable, expected, expected ? 'Preview must load before cleanup' : 'Preview URL must be released');
   }
   try {
     await page.goto(origin + '/#library?collection=all&motion=clip&q=Synthetic+sound+reference');
@@ -2095,10 +2104,11 @@ function writeDeck(file, images, stem) {
     assert.equal(await originalDownload.getAttribute('href'), clipUrls[soundShot.id]);
     await makePreview.click();
     const ordinaryPreview = await playInspectorVideo('blob:');
+    await checkPreviewAccess(ordinaryPreview, true);
     assert.equal(await originalDownload.getAttribute('href'), clipUrls[soundShot.id]);
     await page.keyboard.press('Escape');
     await inspector.waitFor({state: 'hidden'});
-    await waitForRevokedPreview(ordinaryPreview);
+    await checkPreviewAccess(ordinaryPreview, false);
     check('a library clip plays natively, retries an explicit preview conversion, and releases its playable preview on close');
 
     await page.route(soundClipUrl, route => route.fulfill({contentType: 'video/mp4', body: 'Invalid fixture MP4'}));
@@ -2110,10 +2120,19 @@ function writeDeck(file, images, stem) {
     assert.equal(previewRequests.length, 2, 'A matched clip decode error waits for an explicit preview request');
     await makePreview.click();
     const matchedPreview = await playInspectorVideo('blob:');
+    await checkPreviewAccess(matchedPreview, true);
     await versionChoice.selectOption({label: additionalVersion.title});
     await waitForInspectorVideo(origin + clipUrls[additionalVersion.id]);
-    await waitForRevokedPreview(matchedPreview);
+    await checkPreviewAccess(matchedPreview, false);
     assert.equal(await makePreview.isVisible(), false);
+    // Simulate a browser which accepted the sound stream but dropped video.
+    const audioOnly = path.join(fixture, 'audio-stream-only.mp4');
+    execFileSync(renderer, ['-v', 'error', '-nostdin', '-i', toneClip, '-map', '0:a', '-c', 'copy', audioOnly]);
+    await page.unroute(soundClipUrl);
+    await page.route(soundClipUrl, route => route.fulfill({contentType: 'video/mp4', body: fs.readFileSync(audioOnly)}));
+    await versionChoice.selectOption({label: soundShot.title});
+    await makePreview.waitFor();
+    assert.equal(await video.evaluate(v => v.videoWidth), 0);
     await page.locator('#close-dialog').click();
     assert.deepEqual(previewRequests, Array.from({length: 3}, () => ({
       method: 'POST', body: {id: soundShot.id}, authenticated: true,
@@ -2386,8 +2405,9 @@ function writeDeck(file, images, stem) {
     await v.play();
     return v.currentSrc;
   });
+  await checkPreviewAccess(canvasPreviewUrl, true);
   await page.locator('#close-dialog').click();
-  await waitForRevokedPreview(canvasPreviewUrl);
+  await checkPreviewAccess(canvasPreviewUrl, false);
   check('a linked Canvas take plays a real locally encoded preview and releases it on close');
   await page.getByRole('button', {name: 'Export', exact: true}).click();
   const takePacket = JSON.parse(await readDownload('Editable Director project'));

@@ -412,7 +412,7 @@ async function mountMatchedClips(shelf, shot, ctx, showStill, showClip, signal) 
         if (!isCurrent()) return;
         search.seconds = seconds;
         const video = !preview || preview.controls.temporary ? showSelected() : preview.video;
-        if (video.error) {
+        if (video.error || (video.readyState >= HTMLMediaElement.HAVE_METADATA && !video.videoWidth)) {
           clearFrameSearch();
           report("This browser could not display the matching frame from the original clip.");
           return;
@@ -1167,6 +1167,7 @@ async function mountLibrary(el, ctx) {
           }
           video.onended = () => video.remove();
           video.onerror = openClipRecovery;
+          video.onloadedmetadata = () => { if (!video.videoWidth) openClipRecovery(); };
           $(".still", node).append(video);
           video.src = clip;
           video.play().catch(error => {

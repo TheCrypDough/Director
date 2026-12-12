@@ -41,6 +41,8 @@ function mountClipPreview(controls, { id, video, manual = false, onError, onPrev
   }
   video.addEventListener("error", reportError, listeners);
   video.addEventListener("loadedmetadata", () => {
+    // Browsers may accept the audio stream while silently dropping video.
+    if (!video.videoWidth) return reportError();
     if (previewUrl) status.textContent = "Temporary preview ready. Press Play to watch.";
   }, listeners);
   if (!lifetime.signal.aborted && video.error) reportError();

@@ -42,6 +42,8 @@ export function takePlayer(link, slot) {
     mountClipPreview(controls, {id: shotId, video, manual: true, signal});
     video.src = source;
     video.play().catch(() => {}); // Native controls remain available if autoplay is blocked.
+    window.addEventListener("hashchange", close, {signal, once: true});
+    window.addEventListener("pagehide", close, {signal, once: true});
     if (link.closest("dialog")) modalSignal(link).addEventListener("abort", close, {signal, once: true});
   };
   return {set, close};
