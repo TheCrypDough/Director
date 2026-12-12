@@ -185,6 +185,12 @@ function writeDeck(file, images, stem) {
   ]);
   await shotResults.and(page.locator('[data-layout="list"]')).waitFor();
   assert(await selectedShot.isChecked());
+  const selectionPages = await readPresentation();
+  assert(selectionPages >= 1);
+  await page.locator('#dialog').getByText('Presentation PDF downloaded.', {exact: true}).waitFor();
+  await page.locator('#close-dialog').click();
+  assert(await selectedShot.isChecked());
+  check('a library selection downloads directly as PDF and remains selected');
   assert.equal(await shotResults.getAttribute('data-layout'), 'list');
   assert(await shotResults.locator('.shot-card').first().evaluate(card => {
     const frame = card.querySelector('.still').getBoundingClientRect();
@@ -357,6 +363,37 @@ function writeDeck(file, images, stem) {
   await page.getByRole('button', {name: 'Export', exact: true}).click();
   const shareForm = page.locator('[data-publish-share]');
   await shareForm.waitFor();
+  async function readPresentation(notesExpected = false) {
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', {name: 'Download presentation PDF', exact: true}).click()
+    ]);
+    assert.match(download.suggestedFilename(), /\.pdf$/i);
+    const bytes = await fs.promises.readFile(await download.path());
+    // A Latin-1 character occupies one byte, so object offsets can be checked directly.
+    const pdf = bytes.toString('latin1');
+    assert(pdf.startsWith('%PDF-'));
+    const trailer = pdf.match(/startxref\s+(\d+)\s+%%EOF\s*$/);
+    assert(trailer);
+    const [xref, range, free, ...entries] = pdf.slice(Number(trailer[1])).trim().split(/\r?\n/);
+    assert.equal(xref, 'xref');
+    assert.match(range, /^0 \d+$/);
+    assert.match(free, /^0000000000 65535 f/);
+    const count = Number(range.split(' ')[1]);
+    assert(count > 3);
+    for (let index = 1; index < count; index++) {
+      const offset = Number(entries[index - 1].slice(0, 10));
+      assert(pdf.startsWith(index + ' 0 obj', offset), 'broken PDF object ' + index);
+    }
+    assert(!pdf.includes(fixture));
+    assert(!pdf.includes('/JavaScript'));
+    assert(!pdf.includes('/Launch'));
+    assert(!pdf.includes('/EmbeddedFile'));
+    assert.match(pdf, /\/Type \/Outlines\b/);
+    const noteText = Buffer.from('Smoke test continuity note', 'utf16le').swap16().toString('hex');
+    assert.equal(pdf.includes(noteText), notesExpected, 'include notes only when requested');
+    return (pdf.match(/\/Type\s*\/Page\b/g) || []).length;
+  }
   async function readDownload(button) {
     const [download] = await Promise.all([
       page.waitForEvent('download'),
@@ -373,16 +410,22 @@ function writeDeck(file, images, stem) {
     assert.match(shot.data_url, /^data:image\/jpeg;base64,/);
     assert(shot.attribution && shot.license);
   }
-  const contactSheet = await readDownload('Printable contact sheet (HTML / PDF)');
+  const contactSheet = await readDownload('Download contact sheet (HTML)');
   assert(contactSheet.includes('Smoke test continuity note'));
   assert(contactSheet.includes('data:image/jpeg;base64,'));
   assert(!contactSheet.includes(fixture));
   check('portable project and printable contact sheet download with the selected board, images, notes and credit');
+  const withNotes = await readPresentation(true);
+  assert(withNotes >= exported.board.frames.length);
   const sheetControls = page.getByRole('group', {name: 'Contact sheet'});
   await sheetControls.getByLabel('Columns').selectOption('3', {timeout: 3000});
   await sheetControls.getByLabel('Paper orientation').selectOption('landscape');
-  await sheetControls.getByLabel('Include project and frame notes').uncheck();
-  const adjustedSheet = await readDownload('Printable contact sheet (HTML / PDF)');
+  await page.locator('#dialog').getByLabel('Include project and frame notes').uncheck();
+  const withoutNotes = await readPresentation();
+  assert(withoutNotes >= exported.board.frames.filter(frame => frame.shot_id).length);
+  assert(withoutNotes < withNotes, 'note-only cards must be removed');
+  check('canvas downloads a valid presentation PDF with or without the note card');
+  const adjustedSheet = await readDownload('Download contact sheet (HTML)');
   assert(adjustedSheet.includes('size: landscape'));
   assert(adjustedSheet.includes('repeat(3, minmax(0, 1fr))'));
   assert(!adjustedSheet.includes('Smoke test continuity note'));

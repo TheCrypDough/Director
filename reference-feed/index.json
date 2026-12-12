@@ -1,6 +1,57 @@
 {
   "shots": [
     {
+      "title": "Extreme wide shot — Alpine Current",
+      "film": "Alpine Current",
+      "year": "2026",
+      "media_type": "Movie",
+      "genre": "Cinematography study",
+      "description": "Follow the sailplane as it crosses the glaciated pass. Compare the near ridges with the distant peaks. The virtual 24 mm lens stays fixed and the camera holds a -15 degree roll throughout the shot.",
+      "shot_size": "Extreme wide shot",
+      "shot_type": [
+        "Extreme wide shot",
+        "Aerial",
+        "Tracking shot"
+      ],
+      "composition": "Right heavy",
+      "lighting": "Warm backlight",
+      "movement": "Aerial tracking",
+      "lens": "24 mm",
+      "camera": "Blender virtual camera",
+      "camera_angle": "Dutch angle",
+      "colors": [
+        "Gold",
+        "Blue"
+      ],
+      "tags": [
+        "Community reference feed",
+        "Original 3D camera study",
+        "Blender",
+        "Virtual camera",
+        "24 mm",
+        "15 degree bank",
+        "Animation",
+        "Sailplane",
+        "Glacier",
+        "Alpine Current"
+      ],
+      "aspect_ratio": "16:9",
+      "source_name": "Director",
+      "source_url": "https://github.com/TheCrypDough/Director/releases/tag/v0.3.47",
+      "license": "PolyForm Noncommercial License 1.0.0",
+      "license_url": "https://github.com/TheCrypDough/Director/blob/v0.3.47/LICENSE",
+      "attribution": "Director. Original procedural geometry and animation rendered in Blender 4.4. JPEG from frame 96 of Alpine-Current.director.json.",
+      "source_timecode": "00:00:03:23",
+      "source_timecode_fps": 24,
+      "origin": "community:alpine-current:banked-flight",
+      "image_width": 1920,
+      "image_height": 1080,
+      "original_sha256": "fb316f59bc98a25383bf2797afa879b564b1ec91cb3b13e42d516819b1591a3a",
+      "sha256": "d7e1b20ce65442a6d6fb515f6ff598f84d0de0a993034901f2e2f003fb2c74e6",
+      "metadata_origin": "Virtual lens and camera movement from the original scene. Timecode relative to the 24 fps clip.",
+      "image_url": "https://raw.githubusercontent.com/TheCrypDough/Director/main/reference-feed/media/alpine-current/banked-flight.jpg"
+    },
+    {
       "source_timecode": "00:00:00:00",
       "source_timecode_fps": 24,
       "origin": "community:the-escapement:near-ruby",

@@ -47,20 +47,19 @@ ${preview ? '<div class="print-tools"><button type="button" disabled>Print conta
 <main>${cards || '<p>No frames to print.</p>'}</main></body></html>`;
 }
 
-export function mountContactSheet(group, board, loadPack) {
+export function mountContactSheet(group, board, loadPack, includeNotes) {
   group.innerHTML = `<legend>Contact sheet</legend><div class="stack">
     <div class="form-grid">
       <label>Columns<select name="columns"><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option></select></label>
       <label>Paper orientation<select name="orientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
     </div>
-    <div class="row"><input type="checkbox" id="contact-sheet-notes" checked><label for="contact-sheet-notes">Include project and frame notes</label></div>
-    <div class="row"><button type="button" data-save-sheet>Printable contact sheet (HTML / PDF)</button><button type="button" data-preview-sheet>Open print preview</button></div>
+    <div class="row"><button type="button" data-save-sheet>Download contact sheet (HTML)</button><button type="button" data-preview-sheet>Open print preview</button></div>
     <output></output>
   </div>`;
   const options = () => ({
     columns: $("[name=columns]", group).selectedIndex + 1,
     orientation: $("[name=orientation]", group).value === "landscape" ? "landscape" : "portrait",
-    includeNotes: $("#contact-sheet-notes", group).checked,
+    includeNotes: includeNotes(),
   });
   const save = $("[data-save-sheet]", group);
   const openPreview = $("[data-preview-sheet]", group);

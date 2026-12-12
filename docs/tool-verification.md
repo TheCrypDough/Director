@@ -1,6 +1,6 @@
 # REA and Craft Anything verification
 
-Version 7 · 2026-12-12. Canonical record of the member-screen walkthrough and local tool runs. The earlier REA runs on publisher documentation used inert local HTML with outbound requests blocked. The member observations come from the signed-in browser's visible controls. REA inspected Director separately on loopback.
+Version 8 · 2026-12-12. Canonical record of the member-screen walkthrough and local tool runs. The earlier REA runs on publisher documentation used inert local HTML with outbound requests blocked. The member observations come from the signed-in browser's visible controls. REA inspected Director separately on loopback.
 
 ## Scope and provenance
 
@@ -22,7 +22,7 @@ The paid walkthrough followed the main navigation and opened title, shot, deck, 
 | Add to deck | A searchable picker carries the current single or multi-shot selection into one or more destinations. | Search local project and deck names by path, select several destinations and add shots in one action. The active canvas stays open and a repeat submission preserves existing pins. |
 | Decks and Favorites | Search deck names, create decks or folders, browse favorites, sort and select deck contents, and add an individual caption. | Projects, nested decks, favorites, sequence ordering and shot notes work locally. The project sidebar and canvas provide the workflow. |
 | Archive and Trash | Separate lists for folders, decks and shots. Deck actions include archive and trash, and the Trash view exposes permanent emptying. | Project, deck and individual shot lifecycle with restore. Hidden references leave active library and feed results. Their existing pins and original media remain usable. Permanent purge remains outstanding. |
-| Export | The paid account offered full-size JPG ZIP or presentation PDF for the selected deck. | Private ShotDeck ZIP intake, Director still ZIPs, contact sheets and editable project files. Select multiple source ZIPs to import independently in order. |
+| Export | The paid account offered full-size JPG ZIP or presentation PDF for the selected deck. | Private ShotDeck ZIP intake, Director still ZIPs, presentation PDFs from selected shots and canvases, printable contact sheets and editable project files. Select multiple source ZIPs to import independently in order. |
 | Share | The dialog exposes account invitations with access roles and a view-only link. | Optional, revocable static snapshots with link replacement. Account invitations and live collaborative editing remain outstanding. |
 | Community | A separate public editorial site covers news, Tuesday Drops, articles, interviews and recreations. | The sources screen links to the publisher's drop announcements. Director's field guide contains local craft resources. |
 | Notifications and account menu | All/Unread views and routes to account, help, title suggestions and gifting. | Source and production statuses are local. Publisher notifications and account services have no Director counterpart. |
@@ -30,6 +30,10 @@ The paid walkthrough followed the main navigation and opened title, shot, deck, 
 REA 7.0.0 observed the 0.3.2 inspector and destination picker on a clean loopback fixture. The inspector showed its same-title comparison, return control, library link, the source timecode 00:01:04 and the swatch #554E76 calculated from a synthetic still. In Chromium, the comparison included another frame from the matching release year and omitted a different-year film with the same name. The picker exposed its search control, both selected projects and the two-destination status. The [browser regression](../tests/browser_smoke.cjs) also checks media-type selection, visual search across filtered views and opening the full canvas while a pin request completes.
 
 In 0.3.3, REA also observed the accessible shot layout selector, all three layout options, full-screen action, framing labels and Canvas control. Chromium verified that layout changes keep keyboard focus and selected shots, persist across a delayed save and navigation, and leave Canvas usable in full screen. The masthead keeps the exit action available when leaving the gallery. Large frames use a single column on narrow screens and when a drawer would otherwise make the two layouts the same size.
+
+### Presentation export
+
+On 0.3.47, REA observed **Download presentation PDF** and the selected count in the local shot library. A Chromium check selected 79 references across four pages in film order on an isolated workspace. An independent PDF reader rendered each slide and checked the destinations of all 21 film bookmarks and the appendix. The [browser regression](../tests/browser_smoke.cjs) checks library selection, Canvas with and without notes, and the cross-reference offsets of each downloaded PDF. No private media or local project data is included in the release.
 
 ### Paid deck import
 

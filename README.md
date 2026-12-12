@@ -44,7 +44,15 @@ In **Titles → Details**, choose a release to read or edit its synopsis and wat
 
 Use **Organize shot** in the inspector or **Organize selected** in the library to move references to Archive or Trash. **Archive & Trash** lists references you can restore. Existing projects can still open a pinned reference while it is archived or in Trash.
 
-Use **Projects → New folder** to organize projects and sub-decks. From a still or a selection, **Add to project** can add those references to several decks in one action or create a new deck. Search by title or folder path inside the picker. The same canvas remains active after adding to other projects. Canvas contact sheets support portrait or landscape layouts, one to four columns, optional notes, and PDF through browser printing.
+Use **Projects → New folder** to organize projects and sub-decks. From a still or a selection, **Add to project** can add those references to several decks in one action or create a new deck. Search by title or folder path inside the picker. The same canvas remains active after adding to other projects. Canvas contact sheets support portrait or landscape layouts, one to four columns and optional notes.
+
+### Download a presentation PDF
+
+In **Shot library**, choose **Select**, pick references in the order you want them to appear and click **Download presentation PDF**. Selections carry across pages. The download leaves the current canvas unchanged.
+
+For a sequence, choose **Export** on the full canvas. Clear **Include project and frame notes** to leave out notes and text cards. Choose **Download presentation PDF** for a widescreen slide per frame. Use the bookmarks to jump between films and the credits appendix. The PDF uses local stills and clip posters, keeps the full picture in view and includes source credits. No video or sound is embedded. Keep private references within their permitted audience.
+
+For a multi-column printout, choose **Open print preview** or **Download contact sheet (HTML)**. Choose **Still deck (ZIP)** if you need the separate image files.
 
 ## What updates
 
