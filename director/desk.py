@@ -160,15 +160,19 @@ class Desk:
         if not still or still.get("provenance_kind") != "shotdeck_reference" or not still.get("shotdeck_id"):
             return []
         with self.catalog._db() as db:
-            pairs = []
+            pairs, edits = [], []
             for sid, asset, payload in self._active_clip_records(db):
                 shot = json.loads(payload)
                 if sid == still_id or exact_motion_source_id(shot) != still["shotdeck_id"]:
                     continue
                 available = self._available_mp4(asset)
                 if available:
-                    pairs.append({"id": sid, "title": visible_shot(shot)["title"], "url": available[0]})
-            return pairs
+                    # Prefer the source take over a newer crop or split-screen comparison.
+                    credit = retained_shotdeck_source(shot)
+                    comparison = str(credit.get("source_name", "")).strip().casefold().endswith(" + private comparison edit")
+                    target = edits if comparison else pairs
+                    target.append({"id": sid, "title": visible_shot(shot)["title"], "url": available[0]})
+            return pairs + edits
 
     @staticmethod
     def ffmpeg(args, *, failure="FFmpeg could not read this clip or encode the chosen range."):
