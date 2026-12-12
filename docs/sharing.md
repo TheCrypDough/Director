@@ -1,4 +1,29 @@
-# Optional public board snapshots
+# Review a Director project
+
+Updated December 12, 2026 for Director 0.3.48.
+
+## Live review on a local network
+
+Use **Canvas > Live review** to work with one other Director user. Each person runs Director on their own computer in a WebRTC-capable browser. The host saves the sequence. The guest's projects stay separate. Neither person needs an account or a hosted website.
+
+1. On the full Canvas, the host chooses **Invite a collaborator** and selects **Viewer** or **Editor**. Viewers can follow changes and browse the frames. Editors can save changes to captions, durations and sequence positions immediately. The host can change access while connected.
+2. The host decides whether to include notes, eligible thumbnails or matching fingerprints. Choose **Create invitation** and review the list. Copy the invitation code and send it privately to the intended guest through a trusted channel.
+3. The guest chooses **Live review > Join a review**, pastes the invitation, optionally enables local matching, and clicks **Create reply**. Return the reply privately to the host. Keep both windows open.
+4. The host checks who sent the reply, pastes it into **Guest reply**, and chooses **Connect guest**. Select a frame and choose **Edit frame** to change it. Choose **End review** when finished. Closing either dialog ends the session.
+
+Invitation codes contain connection details. Keep them private. The initial invitation expires after five minutes. Reply promptly because the browser also limits connection setup time. Make a fresh invitation if either side closes or the network blocks direct connections. Director uses an ordered WebRTC data channel. There is no public signaling server, relay or router configuration. The desktop API continues to listen on loopback. Networks with client isolation or blocked local discovery may prevent a connection. Access applies to this session and is established through the code exchange. Director does not verify an account identity, send email or keep a membership list.
+
+### What the guest receives
+
+The host shares the project name, frame captions, order, duration, framing, film and credits. Check the text for sensitive details before connecting. The guest can keep anything they receive. Closing the session stops future access. Saved edits remain on the host.
+
+- **Frame notes and text cards** are optional. If omitted, reordering shots leaves hidden cards in place. Project notes, motion prompts, chat, project files, clips and account credentials stay local.
+- **Eligible credited thumbnails** are optional. A current, credited reference with a supported public license can send a JPEG preview up to 800 by 500 pixels. Director excludes ShotDeck images and personal references without an eligible license.
+- **Matching** lets a guest who has imported the same image see their own copy. If the host enables it, Director sends a fingerprint derived from the image checksum and a new random value for the session. This lets the recipient test whether a particular file is in the shared deck. If the guest opts in too, Director checks the guest's active library locally and displays matching images. It sends no match results to the host. Re-encoded or cropped files will not match.
+
+A conflicting edit keeps a draft available to copy before reloading the frame. A change outside the review, including archiving the deck, can end the session. Reopen the latest project before inviting again. Only the owner can add or remove frames, change linked takes or start production.
+
+## Optional public board snapshots
 
 Version 0.1.0 · 2026-12-01 UTC. Public sharing is disabled by default. Director does not provision hosting, change firewall rules, deploy a service, upload the live workspace, or publish anything when the export dialog opens.
 
