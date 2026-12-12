@@ -393,14 +393,14 @@ async function mountMatchedClips(shelf, shot, ctx, showStill, showClip) {
       const controller = new AbortController();
       const search = {controller};
       frameSearch = search;
-      const query = new URLSearchParams({id: shot.id, clip_id: selected().id});
+      const pair = {id: shot.id, clip_id: selected().id};
       const isCurrent = () => frameSearch === search && shelf.isConnected && dialog.open;
       dialog.addEventListener("close", clearFrameSearch, {signal: controller.signal, once: true});
       findFrame.disabled = true;
       preview?.pause();
       report("Finding frame in clip…");
       try {
-        const {frame_index, seconds, starts_at, frame_count} = await ctx.api(`/api/desk/matched-frame?${query}`);
+        const {frame_index, seconds, starts_at, frame_count} = await ctx.api("/api/desk/matched-frame", pair);
         if (!isCurrent()) return;
         search.seconds = seconds;
         const video = preview || showSelected();

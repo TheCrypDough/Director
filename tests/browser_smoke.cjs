@@ -3095,7 +3095,7 @@ function writeDeck(file, images, stem) {
   await inspector.getByRole('button', {name: 'Show still', exact: true}).click();
   await inspector.locator('.inspection-media img').waitFor();
   const findPairFrame = inspector.getByRole('button', {name: 'Find frame in clip', exact: true});
-  const frameLookup = '**/api/desk/matched-frame?*';
+  const frameLookup = '**/api/desk/matched-frame';
   const missingFrame = 'No reliable matching frame was found in this clip.';
   await page.route(frameLookup, route => route.fulfill({status: 422, json: {error: missingFrame}}), {times: 1});
   await findPairFrame.click();

@@ -118,7 +118,7 @@ class Desk:
     def handle(self, method, path, payload):
         if method == "GET" and path == "/api/desk/matched-clips":
             return {"clips": self.matched_clips(payload.get("id"))}
-        if method == "GET" and path == "/api/desk/matched-frame":
+        if method == "POST" and path == "/api/desk/matched-frame":
             return self.matched_frame(payload.get("id"), payload.get("clip_id"))
         if method == "POST" and path == "/api/desk/import-clip":
             return self.import_clip(payload)

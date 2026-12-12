@@ -6,12 +6,14 @@ from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.parse import urlencode
+from urllib.request import Request
 
 from director.catalog import Catalog
 from director.desk import Desk
 from media_fixtures import JPEG, PATTERN_JPEG
-from test_export_inbox_flow import request_json, running_workspace
+from test_export_inbox_flow import LOOPBACK, request_json, running_workspace
 
 
 CODE = "EXACT123"
@@ -44,22 +46,32 @@ class MatchedFrameTests(unittest.TestCase):
             return self.desk.import_clip_bytes({"source_name": source, "source_url": url}, video)["id"]
 
     def lookup(self, clip=None):
-        return self.desk.handle("GET", "/api/desk/matched-frame", {"id": self.still, "clip_id": clip or self.clip})
+        return self.desk.handle("POST", "/api/desk/matched-frame", {"id": self.still, "clip_id": clip or self.clip})
 
     def test_http_route_uses_selected_original_and_comparison_bytes(self):
         edited_clip = self.import_clip(EDIT, edited=True)
         with running_workspace(self.directory) as origin:
             for clip, video in ((self.clip, CLIP), (edited_clip, EDIT)):
-                params = urlencode({"id": self.still, "clip_id": clip})
-                self.assertEqual(request_json(origin, "/api/desk/matched-frame?" + params), RESULT)
+                params = {"id": self.still, "clip_id": clip}
+                self.assertEqual(request_json(origin, "/api/desk/matched-frame", params, "POST"), RESULT)
                 self.locate.assert_called_with(JPEG, video)
+
+    def test_only_authenticated_posts_can_start_a_decoder(self):
+        with running_workspace(self.directory) as origin:
+            url = origin + "/api/desk/matched-frame?" + urlencode({"id": self.still, "clip_id": self.clip})
+            for method, status in (("GET", 404), ("HEAD", 404), ("POST", 403)):
+                with self.subTest(method=method), self.assertRaises(HTTPError) as error:
+                    LOOPBACK.open(Request(url, method=method), timeout=6)
+                with error.exception as response:
+                    self.assertEqual(response.code, status)
+            self.locate.assert_not_called()
 
     def test_rejects_other_source_missing_id_and_inactive_records(self):
         other = self.import_clip(EDIT, url=URL.replace(CODE, "OTHER123"))
         with self.assertRaisesRegex(ValueError, "same ShotDeck ID"):
             self.lookup(other)
         with self.assertRaisesRegex(ValueError, "Choose a ShotDeck still"):
-            self.desk.handle("GET", "/api/desk/matched-frame", {"id": self.still})
+            self.desk.handle("POST", "/api/desk/matched-frame", {"id": self.still})
         for shot in (self.still, self.clip):
             with self.subTest(shot=shot):
                 self.catalog.set_shot_lifecycle({"action": "archive", "ids": [shot]})

@@ -147,7 +147,7 @@ def verify_workspace_reopen(directory, client):
         workspace.close()
 
 
-def verify_frame_lookup(server, get, ffmpeg):
+def verify_frame_lookup(server, get, ffmpeg, client, session):
     """Locate a known frame through the actual desktop inbox and HTTP handler."""
     folder = server.catalog.shotdeck_inbox_path()
     folder.mkdir(exist_ok=True)
@@ -163,7 +163,11 @@ def verify_frame_lookup(server, get, ffmpeg):
     assert report.get("processed_pairs") == 1, "Synthetic motion pair failed verification"
     still, = json.loads(get("/api/shots?collection=shotdeck&motion=matched"))["shots"]
     clip, = json.loads(get("/api/desk/matched-clips?id=" + still["id"]))["clips"]
-    position = json.loads(get("/api/desk/matched-frame?id=" + still["id"] + "&clip_id=" + clip["id"]))
+    lookup = urllib.request.Request(server.origin + "/api/desk/matched-frame",
+        data=json.dumps({"id": still["id"], "clip_id": clip["id"]}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Origin": server.origin, "X-Director-Token": session["token"]})
+    with client.open(lookup, timeout=30) as reply:
+        position = json.load(reply)
     assert position["frame_index"] == 12 and position["frame_count"] == 24, "Wrong frame in synthetic clip"
     assert abs(position["starts_at"] - 0.5) < 0.001 and 0.5 <= position["seconds"] < 13 / 24
     return position
@@ -253,7 +257,7 @@ def self_test(output):
                 if frozen:
                     result["image_search_runtime"] = verify_image_search_runtime()
                 if ffmpeg := shutil.which("ffmpeg"):
-                    result["matched_frame"] = verify_frame_lookup(server, get, ffmpeg)
+                    result["matched_frame"] = verify_frame_lookup(server, get, ffmpeg, client, session)
             finally:
                 server.shutdown()
                 thread.join(timeout=3)
