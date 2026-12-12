@@ -31,14 +31,27 @@ For a deck named `my-deck.zip`, put optional `my-deck.zip.metadata.json` beside 
   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef": {
     "source_url": "https://shotdeck.com/shots?shotId=AbCd1234",
     "shot_size": "Close-up",
-    "shot_type": ["Single", "Profile"]
+    "shot_type": ["Single", "Profile"],
+    "film": "Your title",
+    "year": "2026",
+    "media_type": "Movie",
+    "time_period": "1940s",
+    "lens": "50 mm",
+    "aspect_ratio": "1.85:1",
+    "tags": ["Collection: Night interiors"]
   }
 }
 ```
 
 Replace the example key with the original file’s hash. On Windows, use `Get-FileHash -Algorithm SHA256` on the JPEG. On macOS and Linux, use `shasum -a 256`. Each entry requires the canonical shot URL. You can also supply `shotdeck_id` when it matches that URL. The optional `shot_size` takes a recognized framing label such as `Close-up` or `MCU`, and `shot_type` takes an array of one to 40 nonempty classifications up to 80 characters each. Director accepts UTF-8 JSON up to 4 MiB and 10,000 keys.
 
-The inbox detects a sidecar even when it arrives after the ZIP. It fills missing source links, plus missing framing labels on unedited shots. The open ShotDeck gallery picks up the saved changes at its next refresh, including when the number of shots stays the same. It keeps existing JPEG bytes, shot IDs, canvas pins and reviewed metadata. Invalid or conflicting entries put the ZIP and sidecar in retry. Correct the file or move it out of the inbox to let Director retry. Removing a processed sidecar preserves metadata already saved in the catalog.
+JPEG and MP4 sidecars can include a title, film, year, media_type, time_period, director, cinematographer, genre, camera, lens, aspect_ratio, composition, lighting, time_of_day, interior_exterior, location, camera_angle, movement, description, tags, colors, source_timecode and source_timecode_fps.
+
+Use four digits for the release year. The period describes when the depicted action takes place. Use Movie, TV, Commercial or Music video for media type. The source timecode uses HH:MM:SS or HH:MM:SS:FF with an integer nominal frame rate. Keep each text field within 300 printable characters, with up to 4,000 for the description. Use arrays of up to 40 strings each for tags and colors, with at most 80 characters per entry. Omit unknown fields.
+
+When transferring to an empty workspace, put the metadata file in the inbox first, then the matching archive or clip. The title applies when the media is first imported. The ZIP must contain JPEGs only. Keep the metadata beside the ZIP.
+
+The inbox detects a sidecar even when it arrives after the ZIP. It fills missing source links, plus missing descriptive labels on unedited shots. The open ShotDeck gallery picks up the saved changes at its next refresh, including when the number of shots stays the same. It keeps existing JPEG bytes, shot IDs, canvas pins and reviewed metadata. Invalid or conflicting entries put the ZIP and sidecar in retry. Correct the file or move it out of the inbox to let Director retry. Removing a processed sidecar preserves metadata already saved in the catalog.
 
 For a selected JPEG whose exact ShotDeck link you already have, the authenticated local `POST /api/shots` accepts the original `image_base64`, `provenance_kind` set to `shotdeck_reference`, the JPEG's `original_sha256`, and a `source_url` of the form `https://shotdeck.com/shots?shotId=AbCd1234`. Director checks the checksum and records `shotdeck_id` from the URL. An explicitly supplied `shotdeck_id` must match the link. This attaches the link you provide without contacting ShotDeck. Importing the same bytes enriches the existing record while retaining its ID and local annotations. Use this route only for authorized images you can match to their ShotDeck page.
 
@@ -120,7 +133,11 @@ Choose a collection in **Shot library**, then open **Discover**. Releases with a
 
 Use **Edit shot metadata → Performers in this shot** to enter one name per line. Keep a suffix such as “Jr.” on the same line. Each name travels with the shot as a `Performer: Name` tag, including in editable project files. A cast list alone does not establish who appears in a frame. Director reads the names you supply and does no face recognition. For directors and cinematographers, separate shared credits with semicolons.
 
-**Titles** uses available title, media type, year, director, cinematographer, and genre annotations. Select **Details** to see those fields and open that title's shots. A media-type selection scopes the frames, cover, and credits to the matching entries.
+In **Titles**, choose a release year, media type, camera, lens, aspect ratio, time period or collection. A single shot must match every one of these filters. The cover, count and credits use the matching shots. The filters follow you into **Shot library**, including when you choose **Browse selected**. Title search and genre narrow the title list itself. **Reset filters** clears the search and filter controls.
+
+Use **Collections** when importing or editing a shot. Enter one name per line. Each is saved as a tag such as `Collection: Night interiors`. Select that collection in **Titles** to browse it across films. A shot can belong to several collections.
+
+Choose **Details** to see up to six local frames for the selected release. Open a frame to inspect it or drag it to **Canvas**. The preview favors different shot sizes among the first 24 matches. For a release without a recorded year, it looks for undated frames among up to 192 matches. The title's main browse button opens the full filtered selection.
 
 In **Details**, choose a release when a title has more than one edition. Use **Add synopsis or links** to write a synopsis and save up to six named HTTPS links to a distributor, streaming service, or other source. The details stay in your local workspace and follow the release across collection views. Director opens a link only when you select it. Check availability on the linked site.
 

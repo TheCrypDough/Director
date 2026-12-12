@@ -242,25 +242,21 @@ def _selected_terms(db, scope, chosen_facets):
     return [selected[field] for field in sorted(selected, key=estimated_members.__getitem__)]
 
 
-def film_edition_rows(db, provenance, film_key):
+def film_edition_rows(db, provenance, film_key, facets=None):
     """Read the newest active shot for each metadata edition without scanning other titles."""
-    scope = SCOPES[provenance]
-    terms, = _selected_terms(db, scope, {"film": {film_key}})
-    if not terms:
-        return ()
-    return db.execute("""
-        WITH editions AS (
+    matches, args = candidate_orders(db, provenance, {**(facets or {}), "film": {film_key}}, None)
+    return db.execute(f"""
+        WITH matches AS ({matches}), editions AS (
             SELECT json_extract(shot.payload, '$.year') AS year,
                    json_extract(shot.payload, '$.media_type') AS media_type, MAX(shot.rowid) AS newest
-            FROM json_each(?) AS title
-            CROSS JOIN browse_members AS member ON member.scope=? AND member.term=title.value
-            CROSS JOIN shots AS shot ON shot.rowid=member.library_order
+            FROM matches CROSS JOIN shots AS shot ON shot.rowid=matches.library_order
             GROUP BY year, media_type
         )
-        SELECT edition.year, edition.media_type, shot.id FROM editions AS edition
+        SELECT edition.year, edition.media_type, shot.id, json_extract(shot.payload, '$.shot_size')
+        FROM editions AS edition
         CROSS JOIN shots AS shot ON shot.rowid=edition.newest
         ORDER BY edition.newest DESC
-    """, (json.dumps(terms), scope))
+    """, args)
 
 
 def candidate_orders(db, provenance, chosen_facets, selected_ids):

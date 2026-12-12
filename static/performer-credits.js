@@ -8,32 +8,41 @@ function performerName(tag) {
 }
 
 export function readCredits(tags = []) {
-  const subjects = [], performers = [];
+  const subjects = [], performers = [], collections = [];
   for (const tag of tags) {
     const name = performerName(tag);
+    const collection = /^Collection: (.+)$/i.exec(tag)?.[1].trim();
     if (name) performers.push({name, tag});
+    else if (collection) collections.push({name: collection, tag});
     else subjects.push(tag);
   }
-  return {subjects, performers};
+  return {subjects, performers, collections};
 }
 
-export function writeCredits(subjectText, performerText, previous = []) {
-  const {subjects, performers} = readCredits(previous);
+export function writeCredits(subjectText, performerText, previous = [], collectionText) {
+  const {subjects, performers, collections} = readCredits(previous);
   const unchanged = subjects.join(", ") === subjectText;
   const tags = unchanged ? subjects : subjectText.split(",").map(tag => tag.trim()).filter(Boolean);
-  const original = new Map(performers.map(({name, tag}) => [name, tag]));
-  const names = performerText.split(/\r?\n/).map(name => name.trim()).filter(Boolean);
-  if (unchanged && names.join("\n") === performers.map(p => p.name).join("\n")) return previous;
-  const unique = new Set();
-  for (const name of names) {
-    const key = name.toLowerCase();
-    if (unique.has(key)) continue;
-    unique.add(key);
-    const credit = original.get(name) || prefix + name;
-    if (Array.from(credit).length > 80) throw Error("Use up to 69 characters for each performer name.");
-    tags.push(credit);
+  const lines = text => text.split(/\r?\n/).map(name => name.trim()).filter(Boolean);
+  const names = values => values.map(p => p.name).join("\n");
+  const groups = [
+    [performers, lines(performerText), prefix, "performer"],
+    [collections, lines(collectionText ?? names(collections)), "Collection: ", "collection"],
+  ];
+  if (unchanged && groups.every(([old, values]) => values.join("\n") === names(old))) return previous;
+  for (const [old, values, label, kind] of groups) {
+    const original = new Map(old.map(({name, tag}) => [name, tag]));
+    const unique = new Set();
+    for (const name of values) {
+      const key = name.toLowerCase();
+      if (unique.has(key)) continue;
+      unique.add(key);
+      const credit = original.get(name) || label + name;
+      if (Array.from(credit).length > 80) throw Error(`Use up to ${80 - label.length} characters for each ${kind} name.`);
+      tags.push(credit);
+    }
   }
   const result = [...new Set(tags)];
-  if (result.length > 40) throw Error("Use up to 40 subjects and performers combined.");
+  if (result.length > 40) throw Error("Use up to 40 subjects, collections and performers combined.");
   return result;
 }

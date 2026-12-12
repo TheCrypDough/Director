@@ -113,7 +113,9 @@ class ShuffleTests(unittest.TestCase):
         fields = [("film", f"Title {index}") for index in range(73)] + [("film", "Square")]
         fields.extend(dict(self.first, q="Glasshouse", media_type="Unclassified",
                            motion="matched", collection="shotdeck", page=2, page_size=24).items())
-        self.assertEqual(len(fields), 82)
+        fields.extend(dict(year="2026", time_period="1980s", lens="50 mm", camera="Super 16",
+                           aspect_ratio="1.66:1", tag="Collection: Night work").items())
+        self.assertEqual(len(fields), 88)
         with LocalServer(0, self.directory, schedule=False) as server:
             worker = threading.Thread(target=server.serve_forever, daemon=True)
             worker.start()

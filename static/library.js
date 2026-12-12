@@ -26,6 +26,7 @@ const labels = {
   film: "Film",
   media_type: "Media type",
   year: "Year",
+  time_period: "Time period",
   director: "Director",
   cinematographer: "Cinematographer",
   shot_size: "Shot type",
@@ -496,8 +497,10 @@ function renderShotDetail(shot, ctx, box, signal) {
     ? `<div><dt>Position in source clip</dt><dd>${frameTimeLabel(Math.round(framePosition))}</dd></div>` : "";
   const sourceClip = clipFrame && shot.source_clip_id ? '<button type="button" data-frame-source>Open source clip</button>' : "";
   $("#dialog-title").textContent = shot.title;
-  const {subjects, performers} = readCredits(shot.tags);
+  const {subjects, performers, collections} = readCredits(shot.tags);
   const appearances = performers.length ? `<div><dt>Performers</dt><dd class="chips" data-appearances>${performers
+    .map(({name, tag}) => `<button type="button" data-tag="${h(tag)}">${h(name)}</button>`).join("")}</dd></div>` : "";
+  const memberships = collections.length ? `<div><dt>Collections</dt><dd class="chips" data-memberships>${collections
     .map(({name, tag}) => `<button type="button" data-tag="${h(tag)}">${h(name)}</button>`).join("")}</dd></div>` : "";
   info.innerHTML = `<div class="row spread"><h3>${h(shot.film || (original ? shot.source_name : clipFrame ? "Local clip frame" : "Personal shot"))} ${h(shot.year || "")}</h3><button class="primary" data-add>${icon("plus")} Pin to canvas</button></div><p>${h(shot.description)}</p>${(original || clipFrame) && shot.metadata_origin ? `<p class="muted">${h(shot.metadata_origin)}</p>` : ""}<dl class="specs">${Object.entries(
       labels,
@@ -506,7 +509,7 @@ function renderShotDetail(shot, ctx, box, signal) {
       .map(([k, n]) => `<div><dt>${h(n)}</dt><dd>${h(facetValues(shot[k]).join(" · "))}</dd></div>`)
       .join(
         "",
-      )}${appearances}${sourceTimecode}${sourcePosition}</dl><div class="chips">${subjects.map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p>${imageUrl ? `<a data-download-still download="${h(slug(shot.title))}${clipFrame ? ".png" : ""}" href="${h(imageUrl)}">Download still</a>` : ""}
+      )}${appearances}${memberships}${sourceTimecode}${sourcePosition}</dl><div class="chips">${subjects.map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p>${imageUrl ? `<a data-download-still download="${h(slug(shot.title))}${clipFrame ? ".png" : ""}" href="${h(imageUrl)}">Download still</a>` : ""}
     ${sourceClip}
     ${clip ? `<div data-original-preview></div><a download="${h(slug(shot.title))}.mp4" href="${h(clip)}">Download original clip</a>
     <form id="trim"><h3>Export clip</h3><div class="form-grid"><label>Clip start (seconds)<input type="number" name="start" min="0" value="0" step=".1"></label><label>Duration (seconds)<input type="number" name="duration" min=".1" max="30" value="3" step=".1"></label><label>Format<select name="format"><option>mp4</option><option>gif</option></select></label></div><button>Trim & export</button><output></output></form>` : ""}`;
@@ -688,8 +691,11 @@ function detail(shot, ctx, sequence = [], index = -1) {
 function performerField(performers = []) {
   return `<label>Performers in this shot<textarea name="performers" rows="2" placeholder="One name per line">${h(performers.map(item => item.name).join("\n"))}</textarea></label>`;
 }
+function collectionField(collections = []) {
+  return `<label>Collections<textarea name="collections" rows="2" placeholder="One collection per line">${h(collections.map(item => item.name).join("\n"))}</textarea></label>`;
+}
 function editMetadata(shot, ctx, framingOnly = false) {
-  const {subjects, performers} = readCredits(shot.tags);
+  const {subjects, performers, collections} = readCredits(shot.tags);
   const fields = framingOnly ? { shot_size: "Shot type", title: "Shot title", film: "Film" } : {
     title: "Shot title",
     ...Object.fromEntries(
@@ -699,6 +705,7 @@ function editMetadata(shot, ctx, framingOnly = false) {
     ),
     tags: "Subjects (comma-separated)",
     performers: "Performers in this shot",
+    collections: "Collections",
     shot_type: "Shot classifications (comma-separated)",
     colors: "Colors (comma-separated)",
     ...(shot.provenance_kind === "personal_import" && !shot.private_shotdeck_reference ? {
@@ -719,6 +726,8 @@ function editMetadata(shot, ctx, framingOnly = false) {
       .map(
         ([k, n]) => {
           if (k === "performers") return performerField(performers);
+          if (k === "collections") return collectionField(collections);
+          if (k === "time_period") return `<label>Time period<input name="time_period" value="${h(shot.time_period)}" placeholder="Story setting, e.g. 1940s" maxlength="300"></label>`;
           const value = k === "title" ? (shot.subject_title ?? shot.title) : k === "tags" ? subjects : shot[k];
           if (k === "media_type") return `<label>${h(n)}${mediaTypeSelect(value)}</label>`;
           const autocomplete = k === "shot_size" ? 'list="shot-type-options" placeholder="Choose or enter a shot type"' : "";
@@ -745,7 +754,8 @@ function editMetadata(shot, ctx, framingOnly = false) {
     e.preventDefault();
     const values = formValues(e.target);
     if (!framingOnly) {
-      values.tags = writeCredits(values.tags, values.performers, shot.tags);
+      values.tags = writeCredits(values.tags, values.performers, shot.tags, values.collections);
+      delete values.collections;
       delete values.performers;
       for (const k of ["colors", "shot_type"])
         values[k] = values[k].split(",").map((x) => x.trim()).filter(Boolean);
@@ -1465,7 +1475,8 @@ function importShot(ctx) {
     `<form class="stack"><label>Reference image or clip<input name="file" type="file" accept="image/jpeg,image/png,image/webp,video/mp4" required></label><label>Shot title<input name="title" placeholder="Give the frame a name" required maxlength="180"></label><div class="form-grid"><label>Film or project<input name="film"></label><label>Media type${mediaTypeSelect()}</label></div><label>Credit<input name="attribution"></label><label>License or usage permission<input name="license" placeholder="Personal reference"></label><label>Source link<input name="source_url" type="url" placeholder="https://…"></label><label>Tags<input name="tags" placeholder="Night, close-up, street"></label><label>Notes<textarea name="description" rows="2"></textarea></label><p class="muted">Images up to 16 MiB. MP4 clips up to 32 MiB.</p><button class="primary">Import into library</button><output></output></form>`,
   );
   const form = $("form", box);
-  form.elements.tags.closest("label").insertAdjacentHTML("afterend", performerField());
+  form.elements.tags.closest("label").insertAdjacentHTML("afterend", performerField() + collectionField() +
+    '<label>Time period<input name="time_period" placeholder="Story setting, e.g. 1940s" maxlength="300"></label>');
   form.file.onchange = () => {
     if (!form.title.value && form.file.files[0])
       form.title.value = form.file.files[0].name.replace(/\.[^.]+$/, "");
@@ -1481,7 +1492,8 @@ function importShot(ctx) {
     try {
       const payload = formValues(form);
       delete payload.file;
-      payload.tags = writeCredits(payload.tags, payload.performers);
+      payload.tags = writeCredits(payload.tags, payload.performers, [], payload.collections);
+      delete payload.collections;
       delete payload.performers;
       payload[clip ? "video_base64" : "image_base64"] = await file64(file);
       const imported = await ctx.api(clip ? "/api/desk/import-clip" : "/api/shots", payload);

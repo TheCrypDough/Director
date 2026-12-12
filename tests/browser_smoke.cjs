@@ -1067,9 +1067,39 @@ function writeDeck(file, images, stem) {
   await originalCard.locator('[data-inspect]').first().click();
   await page.getByRole('button', {name: 'Edit shot metadata', exact: true}).click();
   await page.getByLabel('Performers in this shot', {exact: true}).fill('Aída North\nRey Park, Jr.');
+  await page.locator('#dialog [name=collections]').fill('Glass, smoke\nAfter dark');
+  await page.locator('#dialog [name=time_period]').fill('1940s');
+  await page.locator('#dialog [name=camera]').fill('Studio camera');
+  await page.locator('#dialog [name=lens]').fill('45 mm');
+  await page.locator('#dialog [name=aspect_ratio]').fill('1.85:1');
   await page.getByRole('button', {name: 'Save metadata', exact: true}).click();
   await page.locator('[data-appearances]').getByText('Rey Park, Jr.', {exact: true}).waitFor();
+  await page.locator('[data-memberships]').getByText('Glass, smoke', {exact: true}).waitFor();
   await page.locator('#close-dialog').click();
+  await page.getByRole('link', {name: 'Titles', exact: true}).click();
+  const titleFilters = {camera: 'Studio camera', lens: '45 mm', 'aspect-ratio': '1.85:1',
+    'time-period': '1940s', collections: 'Collection: Glass, smoke'};
+  for (const [field, option] of Object.entries(titleFilters)) {
+    await page.locator('#title-' + field).selectOption(option);
+    await page.locator('#title-results:not([aria-busy]) .film-tile').first().waitFor();
+  }
+  assert.equal(await page.locator('.film-tile .title-cover-size').innerText(), 'Wide shot');
+  await page.getByRole('button', {name: 'Details for The Lantern Room', exact: true}).click();
+  const releaseFrame = page.locator('[data-release-frame]');
+  await releaseFrame.waitFor();
+  assert.equal(await releaseFrame.getAttribute('data-release-frame'), directorOriginal.id);
+  const [scopedRelease] = await Promise.all([
+    libraryResponse('director_originals', {camera: 'Studio camera', lens: '45 mm', aspect_ratio: '1.85:1',
+      time_period: '1940s', tag: 'Collection: Glass, smoke'}),
+    page.getByRole('button', {name: 'Browse 1 shot', exact: true}).click(),
+  ]);
+  assert.deepEqual((await scopedRelease.json()).shots.map(shot => shot.id), [directorOriginal.id]);
+  await page.goBack();
+  await page.locator('[data-reset-title-filters]').click();
+  await page.getByRole('button', {name: 'The Lantern Room 3 shots', exact: true}).waitFor();
+  await page.getByRole('link', {name: 'Shot library', exact: true}).click();
+  await originalCard.waitFor();
+  check('Titles scopes covers, release frames and shot results by camera, lens, aspect ratio, story period and collection');
   await discoverLink.click();
   await page.locator('[data-discover-title="The Lantern Room"]').first().waitFor();
   assert.equal(new URL(page.url()).hash, '#discover?collection=director_originals');
@@ -1391,6 +1421,8 @@ function writeDeck(file, images, stem) {
   assert.equal(await official.getAttribute('rel'), 'noopener noreferrer');
   await releaseDialog.getByText('A 2025 lens study. <b>Focus holds</b>.', {exact: true}).waitFor();
   await release.selectOption({label: '2026 (Movie)'});
+  await releaseDialog.locator(`[data-release-frame="${alternateRelease.id}"]`).waitFor();
+  assert.equal(await releaseDialog.locator('[data-release-frame]').count(), 1);
   assert.equal(await official.count(), 0);
   assert.equal(await releaseDialog.locator('img.detail-image').getAttribute('src'), alternateRelease.image_url);
   const [editionLibrary] = await Promise.all([

@@ -2,6 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readCredits, writeCredits} from "../static/performer-credits.js";
 
+test("collection names keep commas, persist across credit edits and can be removed", () => {
+  const tags = writeCredits("Amber", "A. Lee", [], "Smoke, glass\nNocturnes\nnocturnes");
+  assert.deepEqual(tags, ["Amber", "Performer: A. Lee", "Collection: Smoke, glass", "Collection: Nocturnes"]);
+  assert.deepEqual(readCredits(tags).collections.map(item => item.name), ["Smoke, glass", "Nocturnes"]);
+  assert.deepEqual(writeCredits("Blue", "", tags), ["Blue", ...tags.slice(2)]);
+  assert.deepEqual(writeCredits("Amber", "A. Lee", tags, ""), tags.slice(0, 2));
+  assert.throws(() => writeCredits("", "", [], "x".repeat(69)), /68 characters/);
+});
+
 test("only explicit people are separated from subject tags", () => {
   const tags = ["The artist", "Performer: René A.", "Outdoors, dusk", "performer:Jo Park, Jr."];
   const {subjects, performers} = readCredits(tags);
