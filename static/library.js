@@ -287,6 +287,43 @@ function bindClipPinDrag(button, clipId) {
   dragShot(button, clipId);
 }
 
+function atClipTime(video, seconds) {
+  return Math.abs(video.currentTime - seconds) < 0.001;
+}
+
+function seekPausedFrame(video, seconds, signal) {
+  return new Promise(resolve => {
+    const listeners = new AbortController();
+    const options = {signal: listeners.signal};
+    const timeout = setTimeout(() => finish(false), 8000);
+    function finish(reached) {
+      clearTimeout(timeout);
+      listeners.abort();
+      resolve(reached);
+    }
+    function verify() {
+      const reached = video.paused && !video.seeking && atClipTime(video, seconds) &&
+        video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+      if (reached) finish(true);
+      return reached;
+    }
+    function seek() {
+      video.pause();
+      if (verify()) return;
+      try {
+        video.currentTime = seconds;
+      } catch {
+        finish(false);
+      }
+    }
+    signal.addEventListener("abort", () => finish(false), options);
+    video.addEventListener("error", () => finish(false), options);
+    for (const event of ["seeked", "loadeddata", "canplay"]) video.addEventListener(event, verify, options);
+    if (video.readyState >= HTMLMediaElement.HAVE_METADATA) seek();
+    else video.addEventListener("loadedmetadata", seek, {...options, once: true});
+  });
+}
+
 async function mountMatchedClips(shelf, shot, ctx, showStill, showClip) {
   try {
     const {clips} = await ctx.api(`/api/desk/matched-clips?id=${encodeURIComponent(shot.id)}`);
@@ -297,6 +334,7 @@ async function mountMatchedClips(shelf, shot, ctx, showStill, showClip) {
       : "";
     shelf.innerHTML = `<h4>Matching motion</h4>${picker}<div class="row">
       <button type="button" data-show-clip>Show clip</button>
+      <button type="button" data-find-clip-frame>Find frame in clip</button>
       <button type="button" data-pin-clip>Pin clip to canvas</button>
       <button type="button" data-inspect-clip>Open clip details</button>
     </div><p role="status" data-clip-message hidden></p>`;
@@ -304,29 +342,89 @@ async function mountMatchedClips(shelf, shot, ctx, showStill, showClip) {
     const choose = $("select", shelf);
     const pin = $("[data-pin-clip]", shelf);
     const toggle = $("[data-show-clip]", shelf);
+    const findFrame = $("[data-find-clip-frame]", shelf);
     const message = $("[data-clip-message]", shelf);
     const selected = () => clips[Number(choose?.value ?? 0)];
-    let showing = false;
+    const dialog = shelf.closest("dialog");
+    let preview;
+    let frameSearch;
+    function report(text) {
+      message.textContent = text;
+      message.hidden = !text;
+    }
+    function clearFrameSearch() {
+      frameSearch?.controller.abort();
+      frameSearch = null;
+      findFrame.disabled = false;
+      report("");
+    }
     function showOriginal() {
-      showing = false;
+      clearFrameSearch();
+      preview = null;
       toggle.textContent = "Show clip";
       showStill();
     }
     function showSelected() {
-      showing = true;
       toggle.textContent = "Show still";
-      message.hidden = true;
-      showClip(selected().url, () => {
+      const video = showClip(selected().url, () => {
+        const wasFindingFrame = Boolean(frameSearch);
         showOriginal();
-        message.textContent = "This clip could not play. Open clip details to inspect the local file.";
-        message.hidden = false;
+        report(wasFindingFrame ? "This clip could not load the matching frame. Try Find frame in clip again."
+          : "This clip could not play. Open clip details to inspect the local file.");
       });
+      video.addEventListener("play", () => {
+        if (video === preview && frameSearch && !video.paused) clearFrameSearch();
+      });
+      video.addEventListener("seeking", () => {
+        if (video === preview && frameSearch && !atClipTime(video, frameSearch.seconds)) clearFrameSearch();
+      });
+      preview = video;
+      return video;
     }
-    toggle.onclick = () => showing ? showOriginal() : showSelected();
+    toggle.onclick = () => {
+      if (preview) showOriginal();
+      else {
+        clearFrameSearch();
+        showSelected();
+      }
+    };
+    findFrame.onclick = async () => {
+      clearFrameSearch();
+      const controller = new AbortController();
+      const search = {controller};
+      frameSearch = search;
+      const pair = {id: shot.id, clip_id: selected().id};
+      const isCurrent = () => frameSearch === search && shelf.isConnected && dialog.open;
+      dialog.addEventListener("close", clearFrameSearch, {signal: controller.signal, once: true});
+      findFrame.disabled = true;
+      preview?.pause();
+      report("Finding frame in clip…");
+      try {
+        const {frame_index, seconds, starts_at, frame_count} = await ctx.api("/api/desk/matched-frame", pair);
+        if (!isCurrent()) return;
+        search.seconds = seconds;
+        const video = preview || showSelected();
+        report("Seeking to the matching frame…");
+        const reached = await seekPausedFrame(video, seconds, controller.signal);
+        if (!isCurrent()) return;
+        if (!reached) {
+          showOriginal();
+          report("The clip did not reach the matching frame. Try Find frame in clip again.");
+          return;
+        }
+        report(`Local frame ${frame_index + 1} of ${frame_count} · starts at ${starts_at.toFixed(3)} s`);
+        findFrame.disabled = false;
+      } catch (error) {
+        if (!isCurrent()) return;
+        clearFrameSearch();
+        report(error.message || "Couldn’t find the matching frame in this clip.");
+      }
+    };
     bindClipPinDrag(pin, selected().id);
     if (choose) choose.onchange = () => {
+      clearFrameSearch();
       bindClipPinDrag(pin, selected().id);
-      if (showing) showSelected();
+      if (preview) showSelected();
     };
     pin.onclick = guard(async () => {
       await ctx.pin([selected().id]);
@@ -376,6 +474,7 @@ function renderShotDetail(shot, ctx, box) {
     video.addEventListener("error", () => {
       if (video.isConnected) fallback();
     }, {once: true});
+    return video;
   }
   if (clip) showClip(clip);
   else showStill();

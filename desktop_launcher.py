@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -146,6 +147,32 @@ def verify_workspace_reopen(directory, client):
         workspace.close()
 
 
+def verify_frame_lookup(server, get, ffmpeg, client, session):
+    """Locate a known frame through the actual desktop inbox and HTTP handler."""
+    folder = server.catalog.shotdeck_inbox_path()
+    folder.mkdir(exist_ok=True)
+    video = folder / "Test_FRAME123.mp4"
+    args = [ffmpeg, "-nostdin", "-v", "error"]
+    for command in (
+        ["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=1", "-c:v", "libx264", str(video)],
+        ["-ss", "0.5", "-i", str(video), "-frames:v", "1", "-q:v", "2", str(video.with_suffix(".jpg"))],
+    ):
+        subprocess.run([*args, *command], check=True, capture_output=True, timeout=15,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    report = server.catalog.sync(inbox_only=True)["shotdeck_inbox"]
+    assert report.get("processed_pairs") == 1, "Synthetic motion pair failed verification"
+    still, = json.loads(get("/api/shots?collection=shotdeck&motion=matched"))["shots"]
+    clip, = json.loads(get("/api/desk/matched-clips?id=" + still["id"]))["clips"]
+    lookup = urllib.request.Request(server.origin + "/api/desk/matched-frame",
+        data=json.dumps({"id": still["id"], "clip_id": clip["id"]}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Origin": server.origin, "X-Director-Token": session["token"]})
+    with client.open(lookup, timeout=30) as reply:
+        position = json.load(reply)
+    assert position["frame_index"] == 12 and position["frame_count"] == 24, "Wrong frame in synthetic clip"
+    assert abs(position["starts_at"] - 0.5) < 0.001 and 0.5 <= position["seconds"] < 13 / 24
+    return position
+
+
 def self_test(output):
     """Exercise bundled resources and a real loopback server without a GUI."""
     with tempfile.TemporaryDirectory(prefix="director-bundle-check-") as directory:
@@ -229,6 +256,8 @@ def self_test(output):
                           "private_fixture_import": "byte-identical", "shot_lifecycle": "archive-trash-restore"}
                 if frozen:
                     result["image_search_runtime"] = verify_image_search_runtime()
+                if ffmpeg := shutil.which("ffmpeg"):
+                    result["matched_frame"] = verify_frame_lookup(server, get, ffmpeg, client, session)
             finally:
                 server.shutdown()
                 thread.join(timeout=3)

@@ -36,6 +36,8 @@ Choose **Image content** in the library to search for what’s visible in your s
 
 Use **Motion availability** in the library filters to find **Local clips** or **Stills with matching clips**. Combine it with the collection, text search, and craft filters. Open a matching still to switch to its clip. You can pin either reference to Canvas and keep its original media type. Drag **Pin clip to canvas** to place the selected clip from the inspector.
 
+To see what happens immediately before or after a still, choose **Find frame in clip** in the inspector. Director compares the image with frames in the selected local MP4, pauses on the closest verified match and shows the frame number and time within the clip. [Finding a still in a clip](docs/sources.md#find-a-still-in-a-clip)
+
 In **Titles → Details**, choose a release to read or edit its synopsis and watch links. You can open the shots for that release directly from the details. Drag a cover from the grid, list or details into Canvas to pin its source shot. The synopsis and links are saved in the local workspace.
 
 Use **Organize shot** in the inspector or **Organize selected** in the library to move references to Archive or Trash. **Archive & Trash** lists references you can restore. Existing projects can still open a pinned reference while it is archived or in Trash.
