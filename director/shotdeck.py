@@ -1,7 +1,8 @@
 """Read an owner's ShotDeck exports into the local reference library."""
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
+import errno
 import hashlib
 import json
 import lzma
@@ -36,6 +37,7 @@ MANUAL_INBOX_BATCH = 32
 MANUAL_INBOX_SECONDS = 30
 INBOX_MAX_ENTRIES = 4096
 SIDECAR_SUFFIX = ".metadata.json"
+JPEG_SUFFIXES = (".jpg", ".jpeg")
 MAX_SIDECAR = 4 * 1024 * 1024
 SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 REFERENCE_TEXT = ("film", "year", "media_type", "time_period", "camera", "lens", "aspect_ratio",
@@ -226,26 +228,26 @@ def read_inbox_metadata(stream):
     return metadata
 
 
-def read_clip_inbox_metadata(stream, digest):
+def read_media_inbox_metadata(stream, digest, *, kind):
     row = read_sidecar(stream)
     required = {"original_sha256", "source_url"}
     if (not isinstance(row, dict) or not required <= row.keys()
             or row.keys() - (REFERENCE_FIELDS | required | {"title"})):
-        raise ValueError("Provide original_sha256 and source_url in the MP4 metadata sidecar. "
+        raise ValueError(f"Provide original_sha256 and source_url in the {kind} metadata sidecar. "
                          "Use title and supported shot labels for optional metadata.")
-    item = inbox_reference_metadata(row, digest, kind="MP4")
+    item = inbox_reference_metadata(row, digest, kind=kind)
     if "title" in row:
         value = row["title"]
         if not isinstance(value, str) or not 1 <= len(value) <= 300 or not value.isprintable() or not value.strip():
-            raise ValueError("ShotDeck MP4 metadata title must contain 1–300 printable characters.")
+            raise ValueError(f"ShotDeck {kind} metadata title must contain 1–300 printable characters.")
         item["title"] = value.strip()
     return item
 
 
 def check_jpeg(data, framing_filename=None):
-    """Validate frame and scan markers while keeping the archive's exact byte stream."""
+    """Validate frame and scan markers without altering the original bytes."""
     if not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
-        raise ValueError("The ZIP contains an invalid or incomplete JPEG.")
+        raise ValueError("The JPEG is invalid or incomplete.")
     offset = 2
     has_frame = False
     packets = []
@@ -278,7 +280,7 @@ def check_jpeg(data, framing_filename=None):
                 return resolve_labels(framing_filename, packets) if framing_filename else ""
             break
         offset = end
-    raise ValueError("The ZIP contains a JPEG without a valid frame and image scan.")
+    raise ValueError("The JPEG lacks a valid frame and image scan.")
 
 
 def image_members(pack):
@@ -297,7 +299,7 @@ def image_members(pack):
             raise ValueError("The deck contains an invalid member name or link.")
         if member.is_dir():
             continue
-        if file.suffix.lower() not in (".jpg", ".jpeg") or not 0 < member.file_size <= MAX_IMAGE:
+        if file.suffix.lower() not in JPEG_SUFFIXES or not 0 < member.file_size <= MAX_IMAGE:
             raise ValueError("Choose a JPEG-only ShotDeck ZIP with images up to 16 MiB each.")
         if member.flag_bits & 1 or name in names:
             raise ValueError("The deck contains a password-protected image or duplicate filename.")
@@ -306,6 +308,14 @@ def image_members(pack):
     if not images:
         raise ValueError("The deck contains no JPEG images.")
     return images
+
+
+def store_reference_jpeg(catalog, db, rollback, name, data, defaults, entry):
+    labels = {key: entry[key] for key in REFERENCE_LABELS if entry and key in entry}
+    row = {**labels, **defaults, "title": entry.get("title", name) if entry else name, "original_filename": name}
+    shot, added = catalog._store(row, data, shotdeck=True, transaction=db, rollback=rollback)
+    changed = catalog._enrich_inbox_shot(db, shot["id"], entry, labels) if entry else False
+    return shot["id"], added, changed and not added
 
 
 def import_deck(catalog, archive, defaults=None, *, complete=None, deck_metadata=None):
@@ -337,18 +347,11 @@ def import_deck(catalog, archive, defaults=None, *, complete=None, deck_metadata
                     for member in images:
                         data = pack.read(member)
                         name = PurePosixPath(member.filename).name
-                        row = dict(metadata, title=name, original_filename=name)
                         entry = pending_metadata.pop(hashlib.sha256(data).hexdigest(), None) if pending_metadata else None
-                        labels = {key: entry[key] for key in REFERENCE_LABELS if entry and key in entry}
-                        if entry and "title" in entry:
-                            row["title"] = entry["title"]
-                        row = {**labels, **row}
-                        shot, added = catalog._store(row, data, shotdeck=True, transaction=db, rollback=rollback)
-                        if entry:
-                            changed = catalog._enrich_inbox_shot(db, shot["id"], entry, labels)
-                            enriched += changed and not added
-                        ids[shot["id"]] = None
+                        sid, added, changed = store_reference_jpeg(catalog, db, rollback, name, data, metadata, entry)
+                        ids[sid] = None
                         imported += added
+                        enriched += changed
                     if pending_metadata:
                         raise ValueError("The ShotDeck metadata sidecar lists JPEG hashes that do not match any image in this ZIP.")
                     if complete:
@@ -360,6 +363,35 @@ def import_deck(catalog, archive, defaults=None, *, complete=None, deck_metadata
     if deck_metadata is not None:
         result["enriched"] = enriched
     return result
+
+
+def receive_reference_jpeg(catalog, stream, size, params):
+    """Read an explicitly selected original export. Never infer its ID from an unrelated image."""
+    from .catalog import MAX_IMAGE
+
+    filename = params.get("filename", "")
+    name = PAIR_NAME.fullmatch(filename)
+    if (not name or not filename.lower().endswith(JPEG_SUFFIXES) or not name[1].strip()
+            or len(filename) > 255 or not filename.isprintable()):
+        raise ValueError("Choose a JPEG with its original ShotDeck filename, such as Film_AB12CD34.jpg.")
+    if not 0 < size <= MAX_IMAGE:
+        raise ValueError("Choose a JPEG up to 16 MiB.")
+    data = stream.read(size)
+    if len(data) != size:
+        raise ValueError("The JPEG upload was incomplete.")
+    digest = hashlib.sha256(data).hexdigest()
+    fields = dict(original_sha256=digest, source_url=SOURCE_HOME + "shots?shotId=" + name[2],
+                  film=name[1].strip())
+    if params.get("shot_size"):
+        fields["shot_size"] = params["shot_size"]
+    entry = inbox_reference_metadata(fields, digest)
+    entry.update(original_sha256=digest, title=fields["film"])
+    with catalog._lock, ExitStack() as rollback:
+        with catalog._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            sid, added, changed = store_reference_jpeg(catalog, db, rollback, filename, data, {}, entry)
+        rollback.pop_all()
+    return {"ids": [sid], "imported": int(added), "enriched": int(changed)}
 
 
 def receive_deck(catalog, stream, size, defaults=None):
@@ -386,12 +418,14 @@ def inbox_status(catalog):
     with catalog._db() as db:
         db.execute("BEGIN")
         path, custom = inbox_location(catalog, db)
-        decks, clips, clip_receipts, retries, pairs = db.execute("""SELECT
+        decks, clips, clip_receipts, retries, pairs, jpegs = db.execute("""SELECT
             count(*) FILTER (WHERE error='' AND lower(substr(name,-4))='.zip'),
             count(*) FILTER (WHERE error='' AND lower(substr(name,-4))='.mp4'),
             count(*) FILTER (WHERE lower(substr(name,-4))='.mp4'),
             count(*) FILTER (WHERE error!=''),
-            count(*) FILTER (WHERE error='' AND signature LIKE 'pair-v1|%') FROM shotdeck_inbox""").fetchone()
+            count(*) FILTER (WHERE error='' AND signature LIKE 'pair-v1|%'),
+            count(*) FILTER (WHERE error='' AND (lower(substr(name,-4))='.jpg' OR lower(substr(name,-5))='.jpeg'))
+            FROM shotdeck_inbox""").fetchone()
         folder = db.execute("SELECT error FROM shotdeck_inbox_status WHERE id=1").fetchone()
         failed = db.execute("SELECT name,error FROM shotdeck_inbox WHERE error!='' ORDER BY checked DESC LIMIT 1").fetchone()
     error = (folder[0] if folder else "") or (f"{failed[0]}: {failed[1]}" if failed else "")
@@ -400,6 +434,8 @@ def inbox_status(catalog):
         result["imported_clips"] = clips
     if pairs:
         result["imported_pairs"] = pairs
+    if jpegs:
+        result["imported_jpegs"] = jpegs
     return result
 
 
@@ -448,9 +484,11 @@ def inbox_files(folder, *, custom=False):
         for index, entry in enumerate(entries):
             if index >= INBOX_MAX_ENTRIES:
                 raise ValueError(f"The inbox supports {INBOX_MAX_ENTRIES:,} directory entries per workspace folder.")
-            extension = entry.name[-4:].lower()
+            lower_name = entry.name.lower()
+            extension = lower_name[-4:]
+            jpeg = lower_name.endswith(JPEG_SUFFIXES) and entry.name.isprintable()
             pair = PAIR_NAME.fullmatch(entry.name) if entry.name.isprintable() else None
-            if extension not in {".zip", ".mp4"} and not pair:
+            if extension not in {".zip", ".mp4"} and not jpeg:
                 continue
             try:
                 # Windows directory listings can report 0 for inode and device.
@@ -464,7 +502,11 @@ def inbox_files(folder, *, custom=False):
                     sidecar = file_signature((folder / (entry.name + SIDECAR_SUFFIX)).lstat())
                 except FileNotFoundError:
                     pass
-                if extension == ".zip" or (extension == ".mp4" and sidecar is not None):
+                except OSError as error:
+                    # A long JPEG filename can fit even when appending the sidecar suffix cannot.
+                    if not jpeg or error.errno != errno.ENAMETOOLONG:
+                        raise
+                if extension == ".zip" or sidecar is not None:
                     files[entry.name] = (file_signature(info), sidecar)
             if pair and pair[1].strip():
                 # Never guess between multiple extensions or bypass explicit metadata.
@@ -578,6 +620,38 @@ def import_inbox_file(catalog, folder, name, signatures, checked, check_folder):
         return import_deck(catalog, stream, complete=complete, deck_metadata=metadata)
 
 
+def import_inbox_jpeg(catalog, folder, name, signatures, checked, check_folder):
+    from .catalog import MAX_IMAGE
+
+    if not 1 <= len(name) <= 255 or not name.isprintable() or ":" in name or PureWindowsPath(name).name != name:
+        raise ValueError("Provide the original ShotDeck JPEG filename without a directory.")
+    image_signature, sidecar_signature = signatures
+    check_folder()
+    with (inbox_stream(folder / name, image_signature, "JPEG") as (image, check_image),
+          inbox_stream(folder / (name + SIDECAR_SUFFIX), sidecar_signature,
+                       "ShotDeck metadata sidecar") as (sidecar, check_sidecar)):
+        data = image.read(MAX_IMAGE + 1)
+        if not 0 < len(data) <= MAX_IMAGE:
+            raise ValueError("Choose a JPEG up to 16 MiB.")
+        digest = hashlib.sha256(data).hexdigest()
+        entry = read_media_inbox_metadata(sidecar, digest, kind="JPEG")
+        canonical = PAIR_NAME.fullmatch(name)
+        if canonical and canonical[2] != entry["shotdeck_id"]:
+            raise ValueError("The ShotDeck shot URL must match the shot ID in the original JPEG filename.")
+        entry["original_sha256"] = digest
+        with catalog._lock, ExitStack() as rollback:
+            with catalog._db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                _, added, enriched = store_reference_jpeg(catalog, db, rollback, name, data, {}, entry)
+                check_folder()
+                check_image()
+                check_sidecar()
+                db.execute("INSERT OR REPLACE INTO shotdeck_inbox VALUES (?,?,?,0,0,'')",
+                           (name, combined_signature(signatures), checked))
+            rollback.pop_all()
+    return {"imported": added, "enriched": enriched}
+
+
 def import_inbox_clip(catalog, folder, name, signatures, checked, check_folder):
     from .desk import Desk, MAX_CLIP_BYTES
 
@@ -594,7 +668,7 @@ def import_inbox_clip(catalog, folder, name, signatures, checked, check_folder):
         raw = video.read(MAX_CLIP_BYTES + 1)
         if not 0 < len(raw) <= MAX_CLIP_BYTES:
             raise ValueError("Choose an MP4 up to 32 MiB.")
-        metadata = read_clip_inbox_metadata(sidecar, hashlib.sha256(raw).hexdigest())
+        metadata = read_media_inbox_metadata(sidecar, hashlib.sha256(raw).hexdigest(), kind="MP4")
         title = "".join(ch for ch in name if ch.isprintable()) or "ShotDeck motion reference"
         rights = dict(source_name="ShotDeck official motion export", source_url=metadata["source_url"],
                       license=REFERENCE_RIGHTS, license_url="",
@@ -641,6 +715,8 @@ def refresh_inbox(catalog, *, manual=False):
     if any(name.lower().endswith(".mp4") for name in files):
         result["processed_clips"] = 0
         result["imported_clips"] = 0
+    if any(name.lower().endswith(JPEG_SUFFIXES) for name in files):
+        result["processed_jpegs"] = 0
     candidates = []
     for name, signatures in files.items():
         signature = combined_signature(signatures)
@@ -664,6 +740,11 @@ def refresh_inbox(catalog, *, manual=False):
             elif name.lower().endswith(".mp4"):
                 import_inbox_clip(catalog, folder, name, signatures, checked, check_folder)
                 result["processed_clips"] += 1
+            elif name.lower().endswith(JPEG_SUFFIXES):
+                batch = import_inbox_jpeg(catalog, folder, name, signatures, checked, check_folder)
+                result["imported"] += batch["imported"]
+                result["enriched"] += batch["enriched"]
+                result["processed_jpegs"] += 1
             else:
                 batch = import_inbox_file(catalog, folder, name, signatures, checked, check_folder)
                 result["imported"] += batch["imported"]

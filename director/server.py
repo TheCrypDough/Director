@@ -17,10 +17,11 @@ from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from . import __version__
+from . import arrivals
 from .runtime import WorkspaceInUse, WorkspaceLock, default_data_dir
 from .catalog import (COLLECTION_PROVENANCE, FACET_FIELDS, TITLE_FILTER_FIELDS, UNCLASSIFIED_MEDIA,
                       Catalog, media_type_metadata)
-from .shotdeck import MAX_ARCHIVE, initialize_private_feed, private_feed, receive_deck
+from .shotdeck import MAX_ARCHIVE, initialize_private_feed, private_feed, receive_deck, receive_reference_jpeg
 from .shotdeck_notices import TuesdayDrops
 from .chat import Conversations
 from .desk import Desk
@@ -52,6 +53,7 @@ class LocalServer(ThreadingHTTPServer):
             self.origin = f"http://127.0.0.1:{self.server_port}"
             self.catalog = Catalog(data_dir)
             initialize_private_feed(self.catalog)
+            arrivals.initialize(self.catalog)
             self.shotdeck_notices = TuesdayDrops(data_dir, refresh_enabled=schedule)
             self.title_details = TitleDetails(self.catalog)
             self.studio = Studio(data_dir, self.catalog)
@@ -196,6 +198,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.headers.get("X-Director-Token", ""), server.token
             ):
                 return self.reply({"error": "Reload Director to reconnect to this workspace."}, 403)
+            if path == "/api/shotdeck/import-jpeg" and method == "POST":
+                if self.headers.get("Origin") != server.origin:
+                    return self.reply({"error": "Import the JPEG from the local Director workspace."}, 403)
+                if self.headers.get_content_type() != "image/jpeg":
+                    return self.reply({"error": "Choose an original ShotDeck JPEG."}, 415)
+                if len(params) != len(query_pairs) or params.keys() - {"filename", "shot_size"}:
+                    raise ValueError("Supply a single filename and optional shot size.")
+                size = int(self.headers.get("Content-Length", "0"))
+                return self.reply(receive_reference_jpeg(server.catalog, self.rfile, size, params), 201)
             if path == "/api/shotdeck/import" and method == "POST":
                 if self.headers.get("Origin") != server.origin:
                     return self.reply({"error": "Import the deck from the local Director workspace."}, 403)
@@ -254,6 +265,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(server.catalog.sync(inbox_only=True))
         if path == "/api/shotdeck/feed" and method == "GET":
             return self.reply(private_feed(server.catalog, params))
+        if path == "/api/shotdeck/arrivals" and method == "GET":
+            if len(params) != len(query_pairs):
+                raise ValueError("Supply each arrivals query parameter once.")
+            return self.reply(arrivals.page(server.catalog, params))
+        if path == "/api/shotdeck/arrivals" and method == "POST":
+            return self.reply(arrivals.set_read(server.catalog, params))
         if path == "/api/titles" and method == "GET":
             if params.keys() - {"collection", "facets", *TITLE_FILTER_FIELDS}:
                 raise ValueError("Use supported title filters.")

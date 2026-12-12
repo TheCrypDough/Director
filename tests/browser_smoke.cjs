@@ -120,7 +120,7 @@ function writeDeck(file, images, stem) {
   const [startupResponse] = await Promise.all([libraryResponse('shotdeck'), page.goto(origin)]);
   assert.equal((await startupResponse.json()).total, 0);
   assert.deepEqual((await api('/api/sources')).sources, []);
-  await page.getByRole('heading', {name: 'Import a ShotDeck deck', exact: true}).waitFor();
+  await page.getByRole('heading', {name: 'Import ShotDeck references', exact: true}).waitFor();
   assert.equal(await page.locator('.shot-card').count(), 0);
   assert.equal(await page.getByRole('link', {name: 'How to export a deck'}).getAttribute('href'), 'https://help.shotdeck.com/decks/export-a-deck/');
   assert.equal(await page.getByRole('link', {name: 'Browse ShotDeck'}).getAttribute('href'), 'https://shotdeck.com/');
@@ -163,7 +163,7 @@ function writeDeck(file, images, stem) {
     }));
   }
   await chooseCollection('ShotDeck', 'shotdeck');
-  await page.getByRole('heading', {name: 'Import a ShotDeck deck', exact: true}).waitFor();
+  await page.getByRole('heading', {name: 'Import ShotDeck references', exact: true}).waitFor();
   await chooseCollection('All references', null);
   await page.locator('.shot-card').first().waitFor();
   const visibleIds = await page.locator('.shot-card').evaluateAll(cards => cards.map(card => card.dataset.shot));
@@ -490,7 +490,7 @@ function writeDeck(file, images, stem) {
   const secondBoard = (await api('/api/studio/boards')).boards.find(board => board.title === 'Isolated second project');
   assert.equal(secondBoard.frames.length, 0);
   await page.locator('#nav a[href="#library"]').click();
-  await page.getByRole('heading', {name: 'Import a ShotDeck deck', exact: true}).waitFor();
+  await page.getByRole('heading', {name: 'Import ShotDeck references', exact: true}).waitFor();
   await chooseCollection('All references', null);
   await page.locator('.shot-card').first().waitFor();
   await page.locator('.shot-card').first().locator('[data-pin]').click();
@@ -553,9 +553,9 @@ function writeDeck(file, images, stem) {
   await chooseCollection('ShotDeck', 'shotdeck');
   const deck = path.join(fixture, 'synthetic-deck.zip');
   writeDeck(deck, fixtureImages.slice(0, 2), 'Synthetic frame');
-  await page.getByRole('button', {name: 'Choose a deck ZIP', exact: true}).click();
+  await page.getByRole('button', {name: 'Choose JPEGs or ZIPs', exact: true}).click();
   await page.getByText(/save exported deck ZIPs to your ShotDeck inbox/).waitFor();
-  const fileInput = page.getByLabel('ShotDeck deck ZIP', {exact: true});
+  const fileInput = page.getByLabel('ShotDeck JPEGs or deck ZIPs', {exact: true});
   await fileInput.setInputFiles(deck);
   const arrival = path.join(fixture, 'inbox-fixture.zip');
   writeDeck(arrival, fixtureImages.slice(2), 'Inbox frame');
@@ -570,7 +570,7 @@ function writeDeck(file, images, stem) {
   await page.clock.fastForward(6000);
   assert.equal(await page.locator('.shot-card').count(), 0);
   assert.equal(await fileInput.evaluate(input => input.files[0].name), 'synthetic-deck.zip');
-  await page.getByRole('dialog', {name: 'Import a ShotDeck deck'}).getByRole('button', {name: 'Close', exact: true}).click();
+  await page.getByRole('dialog', {name: 'Import ShotDeck references'}).getByRole('button', {name: 'Close', exact: true}).click();
   await page.clock.fastForward(6000);
   const inboxCard = page.locator('.shot-card').filter({hasText: 'Inbox frame 1'});
   await inboxCard.getByRole('button', {name: 'Set shot type', exact: true}).waitFor({timeout: 5000});
@@ -610,7 +610,7 @@ function writeDeck(file, images, stem) {
   assert.deepEqual(await originalInboxImage.body(), inboxImage);
   check('late inbox metadata updates the open ShotDeck gallery with the same count, shot ID and original JPEG');
 
-  await page.getByRole('button', {name: 'Import ShotDeck deck', exact: true}).click();
+  await page.getByRole('button', {name: 'Import from ShotDeck', exact: true}).click();
   await fileInput.setInputFiles(deck);
   const [deckResponse] = await Promise.all([
     page.waitForResponse(response => new URL(response.url()).pathname === '/api/shotdeck/import'),
@@ -1244,7 +1244,7 @@ function writeDeck(file, images, stem) {
   check('the full canvas refreshes when an in-flight destination pin completes after navigation');
 
   await page.goto(origin + '/#library?collection=shotdeck');
-  await page.getByRole('button', {name: 'Import ShotDeck deck', exact: true}).click();
+  await page.getByRole('button', {name: 'Import from ShotDeck', exact: true}).click();
   const batchImages = await page.evaluate(() => ['#123456', '#56789a'].map(color => {
     const canvas = document.createElement('canvas');
     canvas.width = 100;
@@ -1271,8 +1271,8 @@ function writeDeck(file, images, stem) {
   }
   page.on('request', started);
   page.on('response', responded);
-  const batch = page.getByRole('dialog', {name: 'Import a ShotDeck deck'});
-  await batch.getByLabel('ShotDeck deck ZIP').setInputFiles([batchFirst, batchBad, batchLast]);
+  const batch = page.getByRole('dialog', {name: 'Import ShotDeck references'});
+  await batch.getByLabel('ShotDeck JPEGs or deck ZIPs').setInputFiles([batchFirst, batchBad, batchLast]);
   await batch.getByRole('button', {name: 'Import 3 decks', exact: true}).click();
   await batch.getByText('2 frames added. 1 deck needs attention.', {exact: true}).waitFor();
   await batch.getByText(/corrupt-deck\.zip/).waitFor();
@@ -3491,6 +3491,63 @@ function writeDeck(file, images, stem) {
   assert.equal(await findPairFrame.isEnabled(), true);
   await page.locator('#close-dialog').click();
   check('a JPEG and MP4 pair previews normally, finds local frame 13 after a retry, and clears the result on scrub or return to still');
+
+  await page.locator('#nav [href="#arrivals"]').click();
+  await page.locator('.arrival-frame').first().waitFor();
+  await page.locator('#arrivals-tab-unread').click();
+  await page.locator('#arrivals-panel[aria-busy="false"] .arrival-read-toggle').first().waitFor();
+  const beforeSingle = await api('/api/shotdeck/arrivals?limit=0');
+  const singleJpeg = Buffer.from(await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 100;
+    canvas.height = 56;
+    canvas.getContext('2d').fillRect(4, 8, 60, 21);
+    return canvas.toDataURL('image/jpeg').split(',')[1];
+  }), 'base64');
+  const singleFile = path.join(inbox, 'Arrival_TEST2026.jpg');
+  fs.writeFileSync(singleFile + '.metadata.json', JSON.stringify({
+    original_sha256: createHash('sha256').update(singleJpeg).digest('hex'),
+    source_url: 'https://shotdeck.com/shots?shotId=TEST2026',
+    shot_size: 'Close-up', title: 'Arrival during review',
+  }));
+  fs.writeFileSync(singleFile, singleJpeg);
+  await api('/api/shotdeck/inbox/process', {});
+  await page.clock.fastForward(31000);
+  await page.locator('#arrivals-refresh').waitFor();
+  await page.locator('#arrivals-mark-all').click();
+  await page.locator('#nav [href="#arrivals"][aria-label="Arrivals, 1 unread"]').waitFor();
+  assert.equal((await api('/api/shotdeck/arrivals?limit=0')).total, beforeSingle.total + 1);
+  await page.locator('#arrivals-refresh').click();
+  const singleCard = page.locator('.arrival-card').filter({hasText: 'Arrival during review'});
+  await singleCard.getByText('Close-up', {exact:true}).waitFor();
+  assert.equal(await page.locator('.arrival-card').count(), 1);
+  const singleId = await singleCard.locator('.arrival-frame').getAttribute('data-shot-id');
+  assert.deepEqual(await (await page.request.get(origin + '/media/' + singleId)).body(), singleJpeg);
+  await singleCard.locator('.arrival-read-toggle').click();
+  await page.locator('#nav [href="#arrivals"][aria-label="Arrivals"]').waitFor();
+  await page.locator('#arrivals-tab-all').click();
+  await singleCard.locator('.arrival-read-toggle').click();
+  await page.locator('#nav [href="#arrivals"][aria-label="Arrivals, 1 unread"]').waitFor();
+  await singleCard.locator('.arrival-frame').click();
+  await page.locator('dialog[open] img.detail-image[src="/media/' + singleId + '"]').waitFor();
+  await page.locator('#close-dialog').click();
+  check('unread review preserves a concurrent verified JPEG import, read toggles and exact inspector media');
+
+  await page.locator('.arrivals-links [href="#library?collection=shotdeck"]').click();
+  await page.locator('#import-deck').click();
+  await fileInput.setInputFiles([
+    {name:'Arrival_TEST2026.jpg',mimeType:'image/jpeg',buffer:singleJpeg},
+    {name:'other.zip',mimeType:'application/zip',buffer:fs.readFileSync(deck)},
+  ]);
+  const [jpegUpload] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === '/api/shotdeck/import-jpeg'),
+    page.getByRole('button', {name:'Import 2 files', exact:true}).click(),
+  ]);
+  assert.equal(jpegUpload.status(),201);
+  assert.deepEqual((await jpegUpload.json()).ids, [singleId]);
+  await page.locator('#dialog').waitFor({state:'hidden'});
+  assert.equal((await api('/api/shotdeck/arrivals?limit=0')).unread, 1);
+  check('selecting original JPEGs alongside deck ZIPs preserves existing imports and read history');
 
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');

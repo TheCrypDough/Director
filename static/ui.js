@@ -14,6 +14,7 @@ const paths = {
   discover:'<circle cx="12" cy="12" r="9"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5z"/>',
   chat: '<path d="M3 4h18v13H9l-5 4v-4H3z"/><path d="M7 8h10M7 12h6"/>',
   library: '<path d="M3 5h18v14H3zM9 5v14M3 10h6"/>',
+  arrivals: '<path d="M5 10a7 7 0 1 1 14 0c0 3.8.6 5.2 2 7H3c1.4-1.8 2-3.2 2-7ZM9.5 20a3 3 0 0 0 5 0"/>',
   canvas:
     '<rect x="3" y="3" width="11" height="8" rx="1"/><path d="M10 14v6h11V9h-4"/>',
   film: '<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M7 4v16m10-16v16M3 9h4m10 0h4M3 15h4m10 0h4"/>',
