@@ -20,6 +20,7 @@ import {bindShotOrganization, shotOrganization} from "./shot-lifecycle.js";
 import {mountClipPreview} from "./clip-preview.js";
 import {frameTimeLabel, mountFrameCapture} from "./frame-capture.js";
 import {downloadPresentation} from "./presentation-export.js";
+import {readCredits, writeCredits} from "./performer-credits.js";
 
 const labels = {
   film: "Film",
@@ -55,6 +56,13 @@ const originalsCollection = "director_originals";
 const quickFilters = { film: "All films", media_type: "All media types", shot_size: "All shot types" };
 const motionModes = { clip: "Local clips", matched: "Stills with matching clips" };
 const shotLayouts = { contact: "Contact sheet", large: "Large frames", list: "List" };
+const shotSorts = [
+  ["relevance", "Relevance"],
+  ["newest", "Recently added"],
+  ["title", "Shot title"],
+  ["film", "Film title"],
+  ["year", "Release year"],
+];
 const facetValues = value => Array.isArray(value) ? value : value ? [value] : [];
 // A preference write may finish after the user navigates to another gallery.
 let pendingShotLayout = null;
@@ -81,7 +89,18 @@ function readLibraryFilters(params) {
       filters[field] = value;
     }
   }
+  if (filters.sort === "random") {
+    const seed = params.get("seed");
+    const page = Number(params.get("page"));
+    if (/^[0-9a-f]{16}$/.test(seed || "")) filters.seed = seed;
+    if (Number.isSafeInteger(page) && page > 1) filters.page = String(page);
+  }
   return filters;
+}
+function shuffleSeed() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(8)), value =>
+    value.toString(16).padStart(2, "0")
+  ).join("");
 }
 function safeLink(s) {
   try {
@@ -477,6 +496,9 @@ function renderShotDetail(shot, ctx, box, signal) {
     ? `<div><dt>Position in source clip</dt><dd>${frameTimeLabel(Math.round(framePosition))}</dd></div>` : "";
   const sourceClip = clipFrame && shot.source_clip_id ? '<button type="button" data-frame-source>Open source clip</button>' : "";
   $("#dialog-title").textContent = shot.title;
+  const {subjects, performers} = readCredits(shot.tags);
+  const appearances = performers.length ? `<div><dt>Performers</dt><dd class="chips" data-appearances>${performers
+    .map(({name, tag}) => `<button type="button" data-tag="${h(tag)}">${h(name)}</button>`).join("")}</dd></div>` : "";
   info.innerHTML = `<div class="row spread"><h3>${h(shot.film || (original ? shot.source_name : clipFrame ? "Local clip frame" : "Personal shot"))} ${h(shot.year || "")}</h3><button class="primary" data-add>${icon("plus")} Pin to canvas</button></div><p>${h(shot.description)}</p>${(original || clipFrame) && shot.metadata_origin ? `<p class="muted">${h(shot.metadata_origin)}</p>` : ""}<dl class="specs">${Object.entries(
       labels,
     )
@@ -484,7 +506,7 @@ function renderShotDetail(shot, ctx, box, signal) {
       .map(([k, n]) => `<div><dt>${h(n)}</dt><dd>${h(facetValues(shot[k]).join(" · "))}</dd></div>`)
       .join(
         "",
-      )}${sourceTimecode}${sourcePosition}</dl><div class="chips">${(shot.tags || []).map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p>${imageUrl ? `<a data-download-still download="${h(slug(shot.title))}${clipFrame ? ".png" : ""}" href="${h(imageUrl)}">Download still</a>` : ""}
+      )}${appearances}${sourceTimecode}${sourcePosition}</dl><div class="chips">${subjects.map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p>${imageUrl ? `<a data-download-still download="${h(slug(shot.title))}${clipFrame ? ".png" : ""}" href="${h(imageUrl)}">Download still</a>` : ""}
     ${sourceClip}
     ${clip ? `<div data-original-preview></div><a download="${h(slug(shot.title))}.mp4" href="${h(clip)}">Download original clip</a>
     <form id="trim"><h3>Export clip</h3><div class="form-grid"><label>Clip start (seconds)<input type="number" name="start" min="0" value="0" step=".1"></label><label>Duration (seconds)<input type="number" name="duration" min=".1" max="30" value="3" step=".1"></label><label>Format<select name="format"><option>mp4</option><option>gif</option></select></label></div><button>Trim & export</button><output></output></form>` : ""}`;
@@ -663,7 +685,11 @@ function detail(shot, ctx, sequence = [], index = -1) {
   render(shot);
   return box;
 }
+function performerField(performers = []) {
+  return `<label>Performers in this shot<textarea name="performers" rows="2" placeholder="One name per line">${h(performers.map(item => item.name).join("\n"))}</textarea></label>`;
+}
 function editMetadata(shot, ctx, framingOnly = false) {
+  const {subjects, performers} = readCredits(shot.tags);
   const fields = framingOnly ? { shot_size: "Shot type", title: "Shot title", film: "Film" } : {
     title: "Shot title",
     ...Object.fromEntries(
@@ -672,6 +698,7 @@ function editMetadata(shot, ctx, framingOnly = false) {
       ),
     ),
     tags: "Subjects (comma-separated)",
+    performers: "Performers in this shot",
     shot_type: "Shot classifications (comma-separated)",
     colors: "Colors (comma-separated)",
     ...(shot.provenance_kind === "personal_import" && !shot.private_shotdeck_reference ? {
@@ -691,7 +718,8 @@ function editMetadata(shot, ctx, framingOnly = false) {
     `<form class="stack"><div class="form-grid">${Object.entries(fields)
       .map(
         ([k, n]) => {
-          const value = k === "title" ? (shot.subject_title ?? shot.title) : shot[k];
+          if (k === "performers") return performerField(performers);
+          const value = k === "title" ? (shot.subject_title ?? shot.title) : k === "tags" ? subjects : shot[k];
           if (k === "media_type") return `<label>${h(n)}${mediaTypeSelect(value)}</label>`;
           const autocomplete = k === "shot_size" ? 'list="shot-type-options" placeholder="Choose or enter a shot type"' : "";
           return `<label>${h(n)}<input name="${h(k)}" value="${h(Array.isArray(value) ? value.join(", ") : value)}" ${autocomplete} ${k === "title" || (framingOnly && k === "shot_size") ? "required" : ""}></label>`;
@@ -717,7 +745,9 @@ function editMetadata(shot, ctx, framingOnly = false) {
     e.preventDefault();
     const values = formValues(e.target);
     if (!framingOnly) {
-      for (const k of ["tags", "colors", "shot_type"])
+      values.tags = writeCredits(values.tags, values.performers, shot.tags);
+      delete values.performers;
+      for (const k of ["colors", "shot_type"])
         values[k] = values[k].split(",").map((x) => x.trim()).filter(Boolean);
     }
     const edited = await ctx.api(
@@ -752,6 +782,8 @@ async function mountLibrary(el, ctx) {
     return mountTitles(el, ctx, collection(), isOriginals() ? "project" : "title", isCurrent);
   }
   if (imageMode() && f.motion === "clip") state.librarySearchMode = "metadata";
+  const allowsRandomSort = () => !isFav && !imageMode();
+  const usesRandomSort = () => allowsRandomSort() && f.sort === "random";
   function currentLayout() {
     const saved = pendingShotLayout ?? state.shotLayout;
     return Object.hasOwn(shotLayouts, saved) ? saved : "contact";
@@ -785,7 +817,7 @@ async function mountLibrary(el, ctx) {
     checkingArrivals = false,
     loading = false,
     request = 0,
-    page = 1,
+    page = usesRandomSort() ? Number(f.page || 1) : 1,
     facets = null,
     selection = false;
   const body = $("#library-body", el),
@@ -843,8 +875,15 @@ async function mountLibrary(el, ctx) {
   }
   function applyFilters() {
     page = 1;
+    delete f.page;
     ctx.syncLibraryHistory();
     return load().finally(scheduleArrivals);
+  }
+  function rememberRandomPage(options) {
+    if (!usesRandomSort()) return;
+    if (page > 1) f.page = String(page);
+    else delete f.page;
+    ctx.syncLibraryHistory(options);
   }
   function setFilter(key, value) {
     if (!value) delete f[key];
@@ -855,7 +894,12 @@ async function mountLibrary(el, ctx) {
   function resetFilters({ keepImageQuery = false } = {}) {
     clearTimeout(timer);
     timer = null;
+    const {sort, seed} = f;
     state.filters = f = {};
+    if (!isFav && sort === "random") {
+      f.sort = sort;
+      if (seed) f.seed = seed;
+    }
     if (imageMode() && !keepImageQuery) state.imageQuery = "";
     syncSearchInput();
     page = 1;
@@ -876,7 +920,7 @@ async function mountLibrary(el, ctx) {
   if (importDeck) importDeck.onclick = () => importShotDeck(ctx);
   function filterControls() {
     const opts = Object.keys(labels).filter(field => !Object.hasOwn(quickFilters, field) && facetRows(field).length);
-    filterBox.innerHTML = `<div class="filter-fields">${opts.map(field => `<label>${h(filterLabel(field))}<select data-filter="${field}">${facetOptions(field, "All", true)}</select></label>`).join("")}</div><div class="row">${imageMode() ? "" : "<button data-save>Save search</button>"}<button data-reset>Reset filters</button></div>${state.desk.searches.length ? `<h3>Saved searches</h3><div class="saved-list">${state.desk.searches.map((s, i) => `<span><button data-load="${i}">${h([...new URLSearchParams(s)].map(([field, value]) => filterValueLabel(field, value)).join(" / "))}</button><button data-forget="${i}" aria-label="Remove saved search">${icon("close")}</button></span>`).join("")}</div>` : ""}`;
+    filterBox.innerHTML = `<div class="filter-fields">${opts.map(field => `<label>${h(filterLabel(field))}<select data-filter="${field}">${facetOptions(field, "All", true)}</select></label>`).join("")}</div><div class="row">${imageMode() ? "" : "<button data-save>Save search</button>"}<button data-reset>Reset filters</button></div>${state.desk.searches.length ? `<h3>Saved searches</h3><div class="saved-list">${state.desk.searches.map((s, i) => `<span><button data-load="${i}">${h([...new URLSearchParams(s)].filter(([field]) => field !== "seed" && field !== "page").map(([field, value]) => filterValueLabel(field, value)).join(" / "))}</button><button data-forget="${i}" aria-label="Remove saved search">${icon("close")}</button></span>`).join("")}</div>` : ""}`;
     $$("[data-filter]", filterBox).forEach(
       (s) =>
         (s.onchange = guard(() => setFilter(s.dataset.filter, s.value))),
@@ -887,8 +931,9 @@ async function mountLibrary(el, ctx) {
     });
     const save = $("[data-save]", filterBox);
     if (save) save.onclick = guard(async () => {
-      const query = libraryFilterParams(f).toString();
-      await api("/api/desk/search", { query, saved: true });
+      const query = libraryFilterParams(f);
+      query.delete("page");
+      await api("/api/desk/search", { query: query.toString(), saved: true });
       await ctx.refreshDesk();
       filterControls();
       toast("Search saved");
@@ -971,9 +1016,14 @@ async function mountLibrary(el, ctx) {
     clearTimeout(indexTimer);
     loading = true;
     const visual = imageMode();
+    const random = usesRandomSort();
     const imageQuery = visual ? state.imageQuery.trim() : "";
     const params = { ...f, page: String(page), page_size: "24" };
     if (visual) delete params.q;
+    if (!random && params.sort === "random") {
+      delete params.sort;
+      delete params.seed;
+    }
     if (isFav) params.ids = state.desk.favorites.join(",");
     let r, model, imageError;
     try {
@@ -1000,8 +1050,9 @@ async function mountLibrary(el, ctx) {
       return;
     }
     const waitingForImageResults = Boolean(imageQuery && r.semantic?.state !== "ready");
-    if (!waitingForImageResults && (f.motion || imageQuery) && page > Math.max(1, r.pages)) {
+    if (!waitingForImageResults && (f.motion || imageQuery || random) && page > Math.max(1, r.pages)) {
       page = Math.max(1, r.pages);
+      rememberRandomPage({replace: true});
       return load({ background });
     }
     const scrollTop = background ? window.scrollY : 0;
@@ -1085,6 +1136,10 @@ async function mountLibrary(el, ctx) {
       return;
     }
     const layout = currentLayout();
+    const sorts = imageQuery ? [["relevance", "Image match"]]
+      : allowsRandomSort() ? [...shotSorts, ["random", "Random"]] : shotSorts;
+    const sort = imageQuery ? "relevance"
+      : (f.sort === "random" && !random ? "" : f.sort) || (f.q ? "relevance" : "newest");
     const emptyMessage = isFav
       ? "Star a shot in the library to keep it here."
       : isShotDeck() && f.motion === "clip"
@@ -1093,20 +1148,9 @@ async function mountLibrary(el, ctx) {
     body.innerHTML = `<div class="results-bar shot-results-bar"><div class="result-name"><span>${r.total} ${r.total === 1 ? "shot" : "shots"}</span></div><div class="row">
       <select id="shot-layout" aria-label="Shot layout" aria-controls="shot-results">${Object.entries(shotLayouts).map(([value, label]) =>
         `<option value="${value}" ${value === layout ? "selected" : ""}>${label}</option>`).join("")}</select>
-      <select id="sort" aria-label="Sort shots" ${imageQuery ? "disabled" : ""}>${(imageQuery ? [["relevance", "Image match"]] : [
-      ["relevance", "Relevance"],
-      ["newest", "Recently added"],
-      ["title", "Shot title"],
-      ["film", "Film title"],
-      ["year", "Release year"],
-    ])
-      .map(
-        ([v, k]) =>
-          `<option value="${v}" ${(f.sort || (!f.q ? "newest" : "relevance")) === v ? "selected" : ""}>${k}</option>`,
-      )
-      .join(
-        "",
-      )}</select>
+      <select id="sort" aria-label="Sort shots" ${imageQuery ? "disabled" : ""}>${sorts.map(([value, label]) =>
+        `<option value="${value}" ${sort === value ? "selected" : ""}>${label}</option>`).join("")}</select>
+      ${random ? `<button type="button" class="quiet" id="shuffle-again" ${r.total < 2 ? "disabled" : ""}>Shuffle again</button>` : ""}
       ${canFullscreen ? `<button type="button" class="quiet" id="shot-fullscreen" ${document.fullscreenElement ? "hidden" : ""}>Full screen</button>` : ""}
       <button class="quiet" id="multi">${selection ? "Done" : "Select"}</button>
     </div></div><div class="multi-actions row" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button><button id="add-many">Add selected to project…</button><button type="button" data-presentation-pdf ${state.selected.size ? "" : "disabled"}>Download presentation PDF</button>${shotOrganization(`Organize selected (${state.selected.size})`)}</div><div id="shot-results" class="shot-grid ${selection ? "selecting" : ""}" data-layout="${layout}">${r.shots.map((s) => card(s, ctx)).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : "No matching shots"}</h2><p>${emptyMessage}</p></div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
@@ -1139,8 +1183,18 @@ async function mountLibrary(el, ctx) {
     }
     $("#sort", body).onchange = guard(async (e) => {
       f.sort = e.target.value;
+      if (usesRandomSort()) f.seed = shuffleSeed();
+      else delete f.seed;
       await applyFilters();
+      $("#sort", body)?.focus({preventScroll: true});
     });
+    if (random) {
+      $("#shuffle-again", body).onclick = guard(async () => {
+        f.seed = shuffleSeed();
+        await applyFilters();
+        $("#shuffle-again", body)?.focus({preventScroll: true});
+      });
+    }
     $("#multi", body).onclick = guard(async () => {
       selection = !selection;
       if (!selection) state.selected.clear();
@@ -1199,13 +1253,17 @@ async function mountLibrary(el, ctx) {
     };
     bindShotOrganization($(".multi-actions .shot-organization", body), api, () => [...state.selected], async () => {
       if (!isCurrent()) return;
-      if (page > 1) page = 1;
+      if (page > 1) {
+        page = 1;
+        rememberRandomPage({replace: true});
+      }
       await finishSelection();
     });
     $$("[data-page]", body).forEach(
       (b) =>
         (b.onclick = guard(async () => {
           page += Number(b.dataset.page);
+          rememberRandomPage();
           await load();
           el.scrollIntoView();
         })),
@@ -1407,6 +1465,7 @@ function importShot(ctx) {
     `<form class="stack"><label>Reference image or clip<input name="file" type="file" accept="image/jpeg,image/png,image/webp,video/mp4" required></label><label>Shot title<input name="title" placeholder="Give the frame a name" required maxlength="180"></label><div class="form-grid"><label>Film or project<input name="film"></label><label>Media type${mediaTypeSelect()}</label></div><label>Credit<input name="attribution"></label><label>License or usage permission<input name="license" placeholder="Personal reference"></label><label>Source link<input name="source_url" type="url" placeholder="https://…"></label><label>Tags<input name="tags" placeholder="Night, close-up, street"></label><label>Notes<textarea name="description" rows="2"></textarea></label><p class="muted">Images up to 16 MiB. MP4 clips up to 32 MiB.</p><button class="primary">Import into library</button><output></output></form>`,
   );
   const form = $("form", box);
+  form.elements.tags.closest("label").insertAdjacentHTML("afterend", performerField());
   form.file.onchange = () => {
     if (!form.title.value && form.file.files[0])
       form.title.value = form.file.files[0].name.replace(/\.[^.]+$/, "");
@@ -1422,10 +1481,8 @@ function importShot(ctx) {
     try {
       const payload = formValues(form);
       delete payload.file;
-      payload.tags = payload.tags
-        .split(",")
-        .map((x) => x.trim())
-        .filter(Boolean);
+      payload.tags = writeCredits(payload.tags, payload.performers);
+      delete payload.performers;
       payload[clip ? "video_base64" : "image_base64"] = await file64(file);
       const imported = await ctx.api(clip ? "/api/desk/import-clip" : "/api/shots", payload);
       await ctx.refreshDesk();

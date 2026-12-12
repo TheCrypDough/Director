@@ -70,7 +70,7 @@ document.body.insertAdjacentHTML(
 const updateDock = installCanvasDock(ctx);
 function pageHash(page) {
   const params = libraryFilterParams(["library", "favorites"].includes(page) ? state.filters : {});
-  if (["library", "titles"].includes(page)) params.set("collection", state.libraryCollection);
+  if (["library", "titles", "discover"].includes(page)) params.set("collection", state.libraryCollection);
   return `#${page}${params.size ? "?" + params : ""}`;
 }
 function go(page) {
@@ -78,9 +78,11 @@ function go(page) {
   if (location.hash === hash) return route();
   location.hash = hash;
 }
-function syncLibraryHistory() {
+function syncLibraryHistory({replace = false} = {}) {
   const hash = pageHash(state.page);
-  if (location.hash !== hash) history.pushState(null, "", hash);
+  if (location.hash === hash) return;
+  if (replace) history.replaceState(null, "", hash);
+  else history.pushState(null, "", hash);
 }
 async function refreshDesk() {
   const request = ++deskRequest;
@@ -293,7 +295,7 @@ async function route() {
   state.page = Object.hasOwn(pages, target) ? target : "library";
   const params = new URLSearchParams(query);
   if (["library", "favorites"].includes(state.page)) state.filters = readLibraryFilters(params);
-  if (["library", "titles"].includes(state.page)) {
+  if (["library", "titles", "discover"].includes(state.page)) {
     const collection = params.get("collection");
     state.libraryCollection = referenceCollections.has(collection) ? collection : defaultLibraryCollection;
   }

@@ -4,7 +4,7 @@ import { dragShot } from "./canvas-dock.js";
 const titleViews = new Map();
 const textOrder = new Intl.Collator(undefined, {sensitivity: "base"});
 const yearOrder = new Intl.Collator(undefined, {numeric: true});
-// The server accepts 80 query fields. Reserve slots for media type, collection, pagination, search and sort.
+// Reserve eight of 82 query fields for media type, collection, page, page size, search, motion, sort and seed.
 const selectionLimit = 74;
 const fold = value => value.toLocaleLowerCase();
 const coverShotId = cover => /^\/media\/(shot-[0-9a-f]{20})$/.exec(cover)?.[1];
