@@ -4,6 +4,7 @@ import {
   h,
   icon,
   modal,
+  modalSignal,
   guard,
   toast,
   closeModal,
@@ -16,6 +17,7 @@ import {openVisualSearch} from "./visual-search.js";
 import {mountShotPalette} from "./shot-palette.js";
 import {mountTitles} from "./titles.js";
 import {bindShotOrganization, shotOrganization} from "./shot-lifecycle.js";
+import {mountClipPreview} from "./clip-preview.js";
 
 const labels = {
   film: "Film",
@@ -324,10 +326,10 @@ function seekPausedFrame(video, seconds, signal) {
   });
 }
 
-async function mountMatchedClips(shelf, shot, ctx, showStill, showClip) {
+async function mountMatchedClips(shelf, shot, ctx, showStill, showClip, signal) {
   try {
     const {clips} = await ctx.api(`/api/desk/matched-clips?id=${encodeURIComponent(shot.id)}`);
-    if (!shelf.isConnected || !shelf.closest("dialog")?.open || !clips.length) return;
+    if (signal.aborted || !shelf.isConnected || !shelf.closest("dialog")?.open || !clips.length) return;
     for (const clip of clips) ctx.state.desk.clips[clip.id] = clip.url;
     const picker = clips.length > 1
       ? `<label>Choose a clip<select>${clips.map((clip, index) => `<option value="${index}">${h(clip.title)}</option>`).join("")}</select></label>`
@@ -337,13 +339,14 @@ async function mountMatchedClips(shelf, shot, ctx, showStill, showClip) {
       <button type="button" data-find-clip-frame>Find frame in clip</button>
       <button type="button" data-pin-clip>Pin clip to canvas</button>
       <button type="button" data-inspect-clip>Open clip details</button>
-    </div><p role="status" data-clip-message hidden></p>`;
+    </div><p role="status" data-clip-message hidden></p><div data-matched-preview hidden></div>`;
     shelf.hidden = false;
     const choose = $("select", shelf);
     const pin = $("[data-pin-clip]", shelf);
     const toggle = $("[data-show-clip]", shelf);
     const findFrame = $("[data-find-clip-frame]", shelf);
     const message = $("[data-clip-message]", shelf);
+    const previewControls = $("[data-matched-preview]", shelf);
     const selected = () => clips[Number(choose?.value ?? 0)];
     const dialog = shelf.closest("dialog");
     let preview;
@@ -358,27 +361,33 @@ async function mountMatchedClips(shelf, shot, ctx, showStill, showClip) {
       findFrame.disabled = false;
       report("");
     }
+    signal.addEventListener("abort", clearFrameSearch, {once: true});
     function showOriginal() {
       clearFrameSearch();
       preview = null;
       toggle.textContent = "Show clip";
+      previewControls.hidden = true;
       showStill();
     }
     function showSelected() {
       toggle.textContent = "Show still";
-      const video = showClip(selected().url, () => {
-        const wasFindingFrame = Boolean(frameSearch);
-        showOriginal();
-        report(wasFindingFrame ? "This clip could not load the matching frame. Try Find frame in clip again."
-          : "This clip could not play. Open clip details to inspect the local file.");
+      previewControls.hidden = false;
+      preview = showClip(selected(), previewControls, {
+        onError: () => {
+          if (frameSearch) {
+            clearFrameSearch();
+            report("This browser could not display the matching frame from the original clip.");
+          }
+        },
+        onPreview: clearFrameSearch,
       });
+      const {video} = preview;
       video.addEventListener("play", () => {
-        if (video === preview && frameSearch && !video.paused) clearFrameSearch();
+        if (video === preview?.video && frameSearch && !video.paused) clearFrameSearch();
       });
       video.addEventListener("seeking", () => {
-        if (video === preview && frameSearch && !atClipTime(video, frameSearch.seconds)) clearFrameSearch();
+        if (video === preview?.video && frameSearch && !atClipTime(video, frameSearch.seconds)) clearFrameSearch();
       });
-      preview = video;
       return video;
     }
     toggle.onclick = () => {
@@ -394,16 +403,20 @@ async function mountMatchedClips(shelf, shot, ctx, showStill, showClip) {
       const search = {controller};
       frameSearch = search;
       const pair = {id: shot.id, clip_id: selected().id};
-      const isCurrent = () => frameSearch === search && shelf.isConnected && dialog.open;
-      dialog.addEventListener("close", clearFrameSearch, {signal: controller.signal, once: true});
+      const isCurrent = () => frameSearch === search && !signal.aborted && shelf.isConnected && dialog.open;
       findFrame.disabled = true;
-      preview?.pause();
+      preview?.video.pause();
       report("Finding frame in clip…");
       try {
         const {frame_index, seconds, starts_at, frame_count} = await ctx.api("/api/desk/matched-frame", pair);
         if (!isCurrent()) return;
         search.seconds = seconds;
-        const video = preview || showSelected();
+        const video = !preview || preview.controls.temporary ? showSelected() : preview.video;
+        if (video.error || (video.readyState >= HTMLMediaElement.HAVE_METADATA && !video.videoWidth)) {
+          clearFrameSearch();
+          report("This browser could not display the matching frame from the original clip.");
+          return;
+        }
         report("Seeking to the matching frame…");
         const reached = await seekPausedFrame(video, seconds, controller.signal);
         if (!isCurrent()) return;
@@ -432,17 +445,18 @@ async function mountMatchedClips(shelf, shot, ctx, showStill, showClip) {
       ctx.openCanvas();
     });
     $("[data-inspect-clip]", shelf).onclick = guard(async () => {
-      const clip = await ctx.api(`/api/shots/${encodeURIComponent(selected().id)}`);
-      if (shelf.isConnected && shelf.closest("dialog")?.open) detail(clip, ctx);
+      const choice = selected();
+      const clip = await ctx.api(`/api/shots/${encodeURIComponent(choice.id)}`);
+      if (!signal.aborted && dialog.open && choice === selected()) detail(clip, ctx);
     });
   } catch (error) {
-    if (!shelf.isConnected) return;
+    if (signal.aborted || !shelf.isConnected) return;
     shelf.textContent = error.message;
     shelf.hidden = false;
   }
 }
 
-function renderShotDetail(shot, ctx, box) {
+function renderShotDetail(shot, ctx, box, signal) {
   const clip = shot.motion_clip_url || ctx.state.desk.clips[shot.id];
   const link = safeLink(shot.source_url);
   const original = collectionForShot(shot) === originalsCollection;
@@ -458,32 +472,40 @@ function renderShotDetail(shot, ctx, box) {
       .map(([k, n]) => `<div><dt>${h(n)}</dt><dd>${h(facetValues(shot[k]).join(" · "))}</dd></div>`)
       .join(
         "",
-      )}${sourceTimecode}</dl><div class="chips">${(shot.tags || []).map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p>${shot.thumbnail_url ? `<a data-download-still download="${h(slug(shot.title))}" href="${h(shot.thumbnail_url)}">Download still</a>` : ""}${clip ? `<form id="trim"><h3>Export clip</h3><div class="form-grid"><label>Clip start (seconds)<input type="number" name="start" min="0" value="0" step=".1"></label><label>Duration (seconds)<input type="number" name="duration" min=".1" max="30" value="3" step=".1"></label><label>Format<select name="format"><option>mp4</option><option>gif</option></select></label></div><button>Trim & export</button><output></output></form>` : ""}`;
+      )}${sourceTimecode}</dl><div class="chips">${(shot.tags || []).map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p>${shot.thumbnail_url ? `<a data-download-still download="${h(slug(shot.title))}" href="${h(shot.thumbnail_url)}">Download still</a>` : ""}
+    ${clip ? `<div data-original-preview></div><a download="${h(slug(shot.title))}.mp4" href="${h(clip)}">Download original clip</a>
+    <form id="trim"><h3>Export clip</h3><div class="form-grid"><label>Clip start (seconds)<input type="number" name="start" min="0" value="0" step=".1"></label><label>Duration (seconds)<input type="number" name="duration" min=".1" max="30" value="3" step=".1"></label><label>Format<select name="format"><option>mp4</option><option>gif</option></select></label></div><button>Trim & export</button><output></output></form>` : ""}`;
+  let playback;
   function showStill() {
-    $("video", media)?.pause();
+    playback?.dispose();
+    playback = null;
     media.innerHTML = inspectionStill(shot);
     const still = $(".detail-image", media);
     if (!still) return;
     dragShot(still, shot.id);
     revealMissingStill(media, () => $("[data-download-still]", info).hidden = true);
   }
-  function showClip(url, fallback = showStill) {
-    $("video", media)?.pause();
-    media.innerHTML = `<video controls preload="metadata" src="${h(url)}"></video>`;
+  function showClip({id, url}, controls, options) {
+    playback?.dispose();
+    media.innerHTML = '<video controls preload="metadata" playsinline></video>';
     const video = $("video", media);
-    video.addEventListener("error", () => {
-      if (video.isConnected) fallback();
-    }, {once: true});
-    return video;
+    playback = mountClipPreview(controls, {id, video, signal, ...options});
+    video.src = url;
+    return {video, controls: playback};
   }
-  if (clip) showClip(clip);
-  else showStill();
+  if (clip) {
+    const controls = $("[data-original-preview]", info);
+    showClip({id: shot.id, url: clip}, controls, {
+      manual: true,
+      onError: () => media.append(controls),
+    });
+  } else showStill();
   if (shot.provenance_kind === "shotdeck_reference" && shot.shotdeck_id) {
     const shelf = document.createElement("section");
     shelf.className = "matched-motion";
     shelf.hidden = true;
     media.after(shelf);
-    mountMatchedClips(shelf, shot, ctx, showStill, showClip);
+    mountMatchedClips(shelf, shot, ctx, showStill, showClip, signal);
   }
   mountShotPalette($(".specs", info), shot, ctx.api);
   const edit = document.createElement("button");
@@ -566,7 +588,16 @@ function detail(shot, ctx, sequence = [], index = -1) {
   $("#dialog-title", dialog).setAttribute("aria-live", "polite");
   const browse = $(".shot-inspection-nav", box);
   const references = $(".inspection-references", box);
-  const inspect = match => renderShotDetail(match, ctx, box);
+  const lifetime = modalSignal(box);
+  let inspection;
+  lifetime.addEventListener("abort", () => inspection?.abort(), {once: true});
+  window.addEventListener("hashchange", closeModal, {signal: lifetime});
+  window.addEventListener("pagehide", closeModal, {signal: lifetime, once: true});
+  const inspect = match => {
+    inspection?.abort();
+    inspection = new AbortController();
+    renderShotDetail(match, ctx, box, inspection.signal);
+  };
   let position = index;
   function render(source) {
     inspect(source);
@@ -1110,6 +1141,7 @@ async function mountLibrary(el, ctx) {
           el.scrollIntoView();
         })),
     );
+    let latestTilePreview;
     $$(".shot-card", body).forEach((node, i) => {
       const shot = r.shots[i];
       dragShot(node, shot.id);
@@ -1121,17 +1153,26 @@ async function mountLibrary(el, ctx) {
         preview.innerHTML = `${icon("film")}<span>Preview clip</span>`;
         preview.onclick = () => {
           $(".tile-video", node)?.remove();
-          const image = $("img", node);
           const video = document.createElement("video");
-          video.src = clip;
+          latestTilePreview = video;
           video.muted = true;
           video.controls = true;
           video.playsInline = true;
           video.className = "tile-video";
-          image.closest(".still").append(video);
-          video.play().catch(() => {});
+          function openClipRecovery() {
+            if (!video.isConnected) return;
+            video.remove();
+            if (video === latestTilePreview && n === request && isCurrent() && !$("#dialog").open)
+              detail(shot, ctx, r.shots, i);
+          }
           video.onended = () => video.remove();
-          video.onerror = () => video.remove();
+          video.onerror = openClipRecovery;
+          video.onloadedmetadata = () => { if (!video.videoWidth) openClipRecovery(); };
+          $(".still", node).append(video);
+          video.src = clip;
+          video.play().catch(error => {
+            if (error.name === "NotSupportedError") openClipRecovery();
+          });
         };
         $(".still", node).append(preview);
       }

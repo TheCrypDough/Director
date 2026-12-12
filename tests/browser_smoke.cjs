@@ -2050,6 +2050,99 @@ function writeDeck(file, images, stem) {
   await page.locator('#close-dialog').click();
   check('the matching clip picker and the clip inspector drag their own MP4s into Canvas while video playback stays available');
 
+  const previewRoute = '**/api/desk/clip-preview';
+  const makePreview = inspector.getByRole('button', {name: 'Make playable preview', exact: true});
+  const originalDownload = inspector.getByRole('link', {name: 'Download original clip', exact: true});
+  const clipUrls = (await api('/api/desk/state')).clips;
+  const soundClipUrl = origin + clipUrls[soundShot.id];
+  const {token: previewToken} = await (await page.request.get(origin + '/api/session')).json();
+  const previewRequests = [];
+  const conversionError = 'Fixture could not make a playable preview.';
+  const previewBytes = fs.readFileSync(toneClip);
+  await page.route(previewRoute, route => {
+    const request = route.request();
+    previewRequests.push({method: request.method(), body: request.postDataJSON(),
+      authenticated: request.headers()['x-director-token'] === previewToken});
+    return previewRequests.length === 1
+      ? route.fulfill({status: 422, json: {error: conversionError}})
+      : route.fulfill({contentType: 'video/mp4', body: previewBytes});
+  });
+  async function waitForInspectorVideo(source) {
+    await page.waitForFunction(source => {
+      const player = document.querySelector('#dialog[open] .inspection-media video');
+      return player?.currentSrc.startsWith(source) && player.readyState >= HTMLMediaElement.HAVE_METADATA;
+    }, source);
+  }
+  async function playInspectorVideo(source) {
+    await waitForInspectorVideo(source);
+    return video.evaluate(async player => {
+      player.loop = true;
+      player.muted = true;
+      await player.play();
+      return player.currentSrc;
+    });
+  }
+  async function checkPreviewAccess(url, expected) {
+    // The document allows blob video playback but blocks blob fetch requests.
+    // Probe a fresh media element before AND after releasing the player.
+    const readable = await page.evaluate(url => new Promise(resolve => {
+      const probe = document.createElement('video');
+      probe.preload = 'metadata';
+      probe.onloadedmetadata = () => resolve(true);
+      probe.onerror = () => resolve(false);
+      probe.src = url;
+    }), url);
+    assert.equal(readable, expected, expected ? 'Preview must load before cleanup' : 'Preview URL must be released');
+  }
+  try {
+    await page.goto(origin + '/#library?collection=all&motion=clip&q=Synthetic+sound+reference');
+    await cardFor(soundShot).locator('.still [data-inspect]').click();
+    await playInspectorVideo(soundClipUrl);
+    assert.equal(previewRequests.length, 0, 'A supported library clip plays without converting');
+    await makePreview.click();
+    await inspector.getByRole('status').filter({hasText: conversionError}).waitFor();
+    assert.equal(await originalDownload.getAttribute('href'), clipUrls[soundShot.id]);
+    await makePreview.click();
+    const ordinaryPreview = await playInspectorVideo('blob:');
+    await checkPreviewAccess(ordinaryPreview, true);
+    assert.equal(await originalDownload.getAttribute('href'), clipUrls[soundShot.id]);
+    await page.keyboard.press('Escape');
+    await inspector.waitFor({state: 'hidden'});
+    await checkPreviewAccess(ordinaryPreview, false);
+    check('a library clip plays natively, retries an explicit preview conversion, and releases its playable preview on close');
+
+    await page.route(soundClipUrl, route => route.fulfill({contentType: 'video/mp4', body: 'Invalid fixture MP4'}));
+    await page.goto(matchedUrl);
+    await cardFor(linkedStill).locator('.still [data-inspect]').click();
+    await versionChoice.selectOption({label: soundShot.title});
+    await showMotion.click();
+    await makePreview.waitFor();
+    assert.equal(previewRequests.length, 2, 'A matched clip decode error waits for an explicit preview request');
+    await makePreview.click();
+    const matchedPreview = await playInspectorVideo('blob:');
+    await checkPreviewAccess(matchedPreview, true);
+    await versionChoice.selectOption({label: additionalVersion.title});
+    await waitForInspectorVideo(origin + clipUrls[additionalVersion.id]);
+    await checkPreviewAccess(matchedPreview, false);
+    assert.equal(await makePreview.isVisible(), false);
+    // Simulate a browser which accepted the sound stream but dropped video.
+    const audioOnly = path.join(fixture, 'audio-stream-only.mp4');
+    execFileSync(renderer, ['-v', 'error', '-nostdin', '-i', toneClip, '-map', '0:a', '-c', 'copy', audioOnly]);
+    await page.unroute(soundClipUrl);
+    await page.route(soundClipUrl, route => route.fulfill({contentType: 'video/mp4', body: fs.readFileSync(audioOnly)}));
+    await versionChoice.selectOption({label: soundShot.title});
+    await makePreview.waitFor();
+    assert.equal(await video.evaluate(v => v.videoWidth), 0);
+    await page.locator('#close-dialog').click();
+    assert.deepEqual(previewRequests, Array.from({length: 3}, () => ({
+      method: 'POST', body: {id: soundShot.id}, authenticated: true,
+    })));
+    check('a matched still recovers from an unplayable clip on request and releases the preview when switching clips');
+  } finally {
+    await page.unroute(soundClipUrl);
+    await page.unroute(previewRoute);
+  }
+
   await page.goto(craftRoute);
   await cardFor(lockedAmber).locator('.still [data-inspect]').click();
   const shotView = page.getByRole('dialog', {name: lockedAmber.title, exact: true});
@@ -2295,7 +2388,27 @@ function writeDeck(file, images, stem) {
   await plannedCard.click();
   const takePath = (await api('/api/desk/state')).clips[soundShot.id];
   assert.equal(await page.getByRole('link', {name: 'Play linked take', exact: true}).getAttribute('href'), takePath);
+  await page.getByRole('link', {name: 'Play linked take', exact: true}).click();
+  await page.locator('dialog[open] video').waitFor();
+  const [convertedTake] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/desk/clip-preview'),
+    page.getByRole('button', {name: 'Make playable preview', exact: true}).click(),
+  ]);
+  assert.equal(convertedTake.status(), 200);
+  assert.deepEqual(convertedTake.request().postDataJSON(), {id: soundShot.id});
+  await page.waitForFunction(() => {
+    const v = document.querySelector('dialog[open] video');
+    return v?.currentSrc.startsWith('blob:') && v.readyState >= HTMLMediaElement.HAVE_METADATA;
+  });
+  const canvasPreviewUrl = await page.locator('dialog[open] video').evaluate(async v => {
+    v.muted = true;
+    await v.play();
+    return v.currentSrc;
+  });
+  await checkPreviewAccess(canvasPreviewUrl, true);
   await page.locator('#close-dialog').click();
+  await checkPreviewAccess(canvasPreviewUrl, false);
+  check('a linked Canvas take plays a real locally encoded preview and releases it on close');
   await page.getByRole('button', {name: 'Export', exact: true}).click();
   const takePacket = JSON.parse(await readDownload('Editable Director project'));
   assert.deepEqual(takePacket.board.frames[0].production_take, linkedTake);
@@ -2857,6 +2970,12 @@ function writeDeck(file, images, stem) {
     assert.equal(await libraryClip.inputValue(), '');
     assert.equal(await takeTarget.inputValue(), plannedFrameId);
     assert.equal(await page.getByRole('link', {name: 'Play linked take', exact: true}).getAttribute('href'), catalogClips[soundShot.id]);
+    const productionTake = page.getByRole('link', {name: 'Play linked take', exact: true});
+    await productionTake.click();
+    await page.locator('.production-clip-return video').waitFor();
+    assert.equal(await page.locator('.production-clip-return video').getAttribute('src'), catalogClips[soundShot.id]);
+    await productionTake.click();
+    await page.locator('.production-clip-return video').waitFor({state: 'detached'});
     assert.deepEqual((await api('/api/desk/state')).clips, catalogClips);
     assert.deepEqual((await api(takeBoardPath)).board, libraryTake.board);
 

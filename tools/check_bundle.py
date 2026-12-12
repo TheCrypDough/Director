@@ -128,6 +128,8 @@ def main():
     result = run_self_test(executable.resolve(), output)
     if result.get("matched_frame", {}).get("frame_index") != 12:
         raise SystemExit("Frozen app did not find the expected JPEG in the local video")
+    if result.get("clip_preview") != "avc1+mp4a-original-preserved":
+        raise SystemExit("Frozen app did not decode a temporary preview and preserve the original clip")
     requirements = Path(__file__).resolve().parents[1] / "requirements-image-search.txt"
     image_search_versions = dict(line.lower().split("==", 1) for line in requirements.read_text(encoding="utf-8").splitlines()
                                  if line and not line.startswith("#"))

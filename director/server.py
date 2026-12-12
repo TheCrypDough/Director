@@ -8,6 +8,7 @@ import re
 import secrets
 import sys
 import threading
+import time
 import webbrowser
 from functools import partial
 from http import HTTPStatus
@@ -148,6 +149,26 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(chunk)
                     left -= len(chunk)
 
+    def serve_clip_preview(self, shot_id):
+        with self.server.desk.clip_preview(shot_id) as (stream, size):
+            # Bound a slow reader's hold on the sole preview job and its temporary file.
+            deadline = time.monotonic() + 15
+            previous_timeout = self.connection.gettimeout()
+            try:
+                self.connection.settimeout(15)
+                self.headers_for(200, "video/mp4", size)
+                self.end_headers()
+                for chunk in iter(lambda: stream.read(65536), b""):
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError
+                    self.connection.settimeout(remaining)
+                    self.wfile.write(chunk)
+            except TimeoutError:
+                self.close_connection = True
+            finally:
+                self.connection.settimeout(previous_timeout)
+
     def dispatch(self):
         server = self.server
         host = self.headers.get("Host", "")
@@ -179,7 +200,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json":
                 return self.reply({"error": "Expected JSON."}, 415)
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 <= size <= MAX_BODY:
+            limit = 4096 if path == "/api/desk/clip-preview" else MAX_BODY
+            if not 0 <= size <= limit:
                 return self.reply({"error": "File exceeds the request limit."}, 413)
             params = json.loads(self.rfile.read(size) or b"{}")
             if not isinstance(params, dict):
@@ -264,6 +286,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"skills": server.chats.skills(), "private_skills": server.knowledge.private_chat_skills()})
         if re.fullmatch(r"/api/chat/[0-9a-f]{32}", path):
             return self.reply(server.chats.handle(method, path.split("/")[-1], params))
+        if path == "/api/desk/clip-preview" and method == "POST":
+            return self.serve_clip_preview(params.get("id"))
         if path.startswith("/api/desk/"):
             return self.reply(server.desk.handle(method, path, params))
         if path == "/api/knowledge" or path.startswith("/api/knowledge/"):

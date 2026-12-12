@@ -39,27 +39,35 @@ function icon(name) {
   return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${paths[name] || ""}</svg>`;
 }
 let token = "";
-async function api(path, payload, method) {
+async function api(path, payload, method, { signal, mp4 = false } = {}) {
   if (!token) {
-    const session = await fetch("/api/session");
+    const session = await fetch("/api/session", { signal });
     if (!session.ok) throw Error("Workspace is unavailable.");
     token = (await session.json()).token;
   }
   const verb = method || (payload === undefined ? "GET" : "POST");
-  const options = { method: verb, headers: { "X-Director-Token": token } };
+  const options = { method: verb, headers: { "X-Director-Token": token }, signal };
   if (verb !== "GET") {
     const binary = payload instanceof Blob;
     options.headers["Content-Type"] = binary ? payload.type : "application/json";
     options.body = binary ? payload : JSON.stringify(payload ?? {});
   }
   const response = await fetch(path, options);
-  const body = await response.json();
+  if (response.ok && mp4) {
+    if (response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "video/mp4")
+      throw Error("Director returned an invalid clip preview.");
+    return response.blob();
+  }
+  const body = await (mp4 ? response.json().catch(() => ({})) : response.json());
   if (!response.ok)
     throw Object.assign(Error(body.error || `Request failed (${response.status})`), {
       status: response.status,
       code: body.code,
     });
   return body;
+}
+function clipPreview(id, signal) {
+  return api("/api/desk/clip-preview", { id }, "POST", { signal, mp4: true });
 }
 let timer;
 function toast(message) {
@@ -78,13 +86,18 @@ function guard(fn) {
     }
   };
 }
-function pauseDialogMedia(dialog) {
+const dialogLifetimes = new WeakMap();
+function modalSignal(element) {
+  return dialogLifetimes.get(element.closest("dialog")).signal;
+}
+function endDialog(dialog) {
+  dialogLifetimes.get(dialog)?.abort();
   for (const media of $$("audio, video", dialog)) media.pause();
 }
 function closeModal() {
   const dlg = $("#dialog");
+  endDialog(dlg);
   if (dlg.open) {
-    pauseDialogMedia(dlg);
     dlg.close();
     window.dispatchEvent(new Event("director:dialog"));
   }
@@ -95,7 +108,8 @@ function modal(title, body, wide = false) {
   dlg.className = wide ? "wide" : "";
   dlg.innerHTML = `<section><header class="dialog-head"><h2 id="dialog-title">${h(title)}</h2><button type="button" data-canvas-toggle aria-controls="right-panel" aria-expanded="false">Canvas</button><button type="button" class="icon-btn" aria-label="Close" id="close-dialog">${icon("close")}</button></header><div id="dialog-body">${body}</div></section>`;
   dlg.setAttribute("aria-labelledby", "dialog-title");
-  dlg.onclose = () => { if (!dlg.open) pauseDialogMedia(dlg); };
+  dialogLifetimes.set(dlg, new AbortController());
+  dlg.onclose = () => { if (!dlg.open) endDialog(dlg); };
   dlg.showModal();
   window.dispatchEvent(new Event("director:dialog"));
   $("#close-dialog").onclick = closeModal;
@@ -132,9 +146,11 @@ export {
   h,
   icon,
   api,
+  clipPreview,
   toast,
   guard,
   modal,
+  modalSignal,
   closeModal,
   file64,
   download,
