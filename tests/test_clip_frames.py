@@ -49,7 +49,9 @@ class ClipFramesTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory(prefix="director-capture-workspace-")
         self.addCleanup(temp.cleanup)
-        self.workspace = Path(temp.name)
+        # Mirror LocalServer's canonical workspace path. CI temporary roots
+        # may use /var aliases on macOS or short directory names on Windows.
+        self.workspace = Path(temp.name).resolve(strict=True)
         self.catalog = Catalog(self.workspace)
         self.desk = Desk(self.workspace, self.catalog)
 

@@ -1,6 +1,56 @@
 {
   "shots": [
     {
+      "title": "Wide tracking shot — Moraine Run",
+      "film": "Moraine Run",
+      "year": "2026",
+      "media_type": "Movie",
+      "genre": "Cinematography study",
+      "shot_size": "Wide shot",
+      "shot_type": [
+        "Tracking shot",
+        "Two-shot"
+      ],
+      "composition": "Balanced",
+      "lighting": "Warm side light",
+      "time_of_day": "Day",
+      "interior_exterior": "Exterior",
+      "movement": "Lateral tracking",
+      "lens": "30 mm",
+      "camera": "Blender virtual camera",
+      "camera_angle": "Eye level",
+      "colors": [
+        "Blue",
+        "Orange"
+      ],
+      "tags": [
+        "Community reference feed",
+        "Original 3D camera study",
+        "Parallax",
+        "Miniature",
+        "Glacier",
+        "Blender",
+        "30 mm",
+        "Moraine Run"
+      ],
+      "aspect_ratio": "16:9",
+      "source_name": "Director",
+      "source_url": "https://github.com/TheCrypDough/Director/releases/tag/v0.3.49",
+      "license": "PolyForm Noncommercial License 1.0.0",
+      "license_url": "https://github.com/TheCrypDough/Director/blob/v0.3.49/LICENSE",
+      "attribution": "Director. Original procedural geometry and animation rendered in Blender 4.4. JPEG from frame 73 of Moraine-Run.director.json.",
+      "description": "Watch the rock at the bottom of the frame move past the crawlers. The far ridge barely moves. A virtual 30 mm camera tracks to the right at 8 mm/s on a 1:200 miniature stage. The sun is on camera left.",
+      "origin": "community:moraine-run:lateral-track",
+      "source_timecode": "00:00:03:00",
+      "source_timecode_fps": 24,
+      "image_width": 1920,
+      "image_height": 1080,
+      "original_sha256": "142ef105d87154505ac3ab0bffe6dfb8cf163bf95e2041b31f13970c28031db3",
+      "sha256": "9661cc970ebbdb43e6b4912d4e43369e01d25adaeef5edb4c347b85a17746662",
+      "metadata_origin": "Virtual lens and camera movement from the original scene. Timecode relative to the 24 fps clip.",
+      "image_url": "https://raw.githubusercontent.com/TheCrypDough/Director/main/reference-feed/media/moraine-run/lateral-track.jpg"
+    },
+    {
       "title": "Extreme wide shot — Alpine Current",
       "film": "Alpine Current",
       "year": "2026",
