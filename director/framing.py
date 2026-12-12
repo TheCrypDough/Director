@@ -17,6 +17,7 @@ SIZES = {
     "close up":"Close-up", "closeup":"Close-up", "extreme close up":"Extreme close-up",
     "extreme closeup":"Extreme close-up", "insert shot":"Insert shot", "cowboy shot":"Cowboy shot",
     "two shot":"Two-shot", "three shot":"Three-shot", "establishing shot":"Establishing shot",
+    "medium two shot":"Medium two-shot", "wide two shot":"Wide two-shot",
     "over the shoulder shot":"Over-the-shoulder shot", "point of view shot":"Point-of-view shot",
 }
 CODES = {"EWS":"Extreme wide shot","ELS":"Extreme wide shot","WS":"Wide shot","LS":"Wide shot",

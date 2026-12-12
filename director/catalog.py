@@ -450,7 +450,14 @@ class Catalog:
                 provenance = {key: shot.get(key, "") for key in RIGHTS_FIELDS}
             updates["original_provenance"] = dict(provenance, source_url=source["source_url"])
         if labels and not shot.get("metadata_edited_at"):
-            updates.update({key: value for key, value in labels.items() if not shot.get(key)})
+            for key, value in labels.items():
+                if shot.get(key) or (key in SOURCE_TIMECODE_FIELDS and shot.get("source_timecode")):
+                    continue
+                if key in LIST_FIELDS:
+                    value = list_metadata(key, value)
+                elif key not in SOURCE_TIMECODE_FIELDS:
+                    value = clean(value, 4000 if key == "description" else 300)
+                updates[key] = value
         if updates:
             shot.update(updates)
             db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))

@@ -452,7 +452,9 @@ class ShotDeckImportTests(unittest.TestCase):
         sidecar = folder / "set.zip.metadata.json"
         sidecar.write_text(json.dumps({
             hashlib.sha256(JPEG).hexdigest(): dict(labels, source_url="https://shotdeck.com/shots?shotId=AbCd1234",
-                                                   shot_size="Insert shot"),
+                                                   shot_size="Medium two-shot", title="Two passengers",
+                                                   description="Wet road", lighting="Window light", colors=["Cyan"],
+                                                   source_timecode="00:02:45:18", source_timecode_fps=24),
             hashlib.sha256(PATTERN_JPEG).hexdigest(): dict(labels, source_url="https://shotdeck.com/shots?shotId=AbCd1235",
                                                            lens="85 mm", shot_size="Wide shot"),
         }), encoding="utf-8")
@@ -463,6 +465,9 @@ class ShotDeckImportTests(unittest.TestCase):
         opened = Catalog(self.root)
         shot, = opened.search(filters)["shots"]
         self.assertEqual((shot["year"], shot["media_type"], shot["director"]), ("2026", "Movie", "A. North"))
+        self.assertEqual((shot["subject_title"], shot["shot_size"], shot["description"], shot["colors"]),
+                         ("Two passengers", "Medium two-shot", "Wet road", ["Cyan"]))
+        self.assertEqual((shot["source_timecode"], shot["source_timecode_fps"]), ("00:02:45:18", 24))
         self.assertEqual(opened.media_path(shot["id"]).read_bytes(), JPEG)
         details = TitleDetails(opened)
         edition, = details.list(filters)["editions"]
