@@ -34,9 +34,18 @@ jobs:
       - name: Install FFmpeg and Linux Tk libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-tk
-      - name: Install FFmpeg on macOS
-        if: runner.os == 'macOS'
+      - name: Install FFmpeg on Apple Silicon
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
         run: brew list ffmpeg >/dev/null 2>&1 || brew install ffmpeg
+      - name: Install pinned FFmpeg on Intel Mac
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        shell: bash
+        run: |
+          bin="$RUNNER_TEMP/director-ci-media"
+          wheel='https://files.pythonhosted.org/packages/da/58/87ef68ac83f4c7690961bce288fd8e382bc5f1513860fc7f90a9c1c1c6bf/imageio_ffmpeg-0.6.0-py3-none-macosx_10_9_intel.macosx_10_9_x86_64.whl#sha256=9d2baaf867088508d4a3458e61eeb30e945c4ad8016025545f66c4b5aaef0a61'
+          python -m pip install --disable-pip-version-check --no-deps --target "$bin" "$wheel"
+          install -m 755 "$bin/imageio_ffmpeg/binaries/ffmpeg-macos-x86_64-v7.1" "$bin/ffmpeg"
+          echo "$bin" >> "$GITHUB_PATH"
       - name: Install FFmpeg on Windows
         if: runner.os == 'Windows'
         shell: pwsh
