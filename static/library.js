@@ -1296,9 +1296,14 @@ async function mountSources(el, ctx, signal, lastRefresh, view = {generation: 0}
     <div>
       <h2 id="inbox-source">ShotDeck inbox</h2>
       <p>${inboxLocation} Use the Director desktop window to choose another folder.</p>
-      <p>Deck ZIPs accept optional metadata. MP4s need a matching <code>.mp4.metadata.json</code> file.</p>
+      <p>Save a deck ZIP here, or save a JPEG and MP4 with the same shot ID. Director checks the still against the clip before importing both.</p>
+      <details><summary>How to pair a still and clip</summary>
+        <p>Keep both original filenames, such as <code>Film_AB12CD34.jpg</code> and <code>Film_AB12CD34.mp4</code>. The title and eight-character ID must match. Both files wait until the pair is ready.</p>
+        <p>Pairing requires FFmpeg. For an MP4 without a matching JPEG filename, supply a <code>.mp4.metadata.json</code> file with its checksum and shot link. Deck ZIPs accept optional metadata.</p>
+      </details>
       <p>${inbox.imported_decks} ${inbox.imported_decks === 1 ? "deck" : "decks"} processed${inbox.retrying ? ` · ${inbox.retrying} awaiting retry` : ""}</p>
       ${clipCount ? `<p>${clipCount} ${clipCount === 1 ? "clip" : "clips"} processed</p>` : ""}
+      ${inbox.imported_pairs ? '<p><a href="#library?collection=shotdeck&amp;motion=matched">View stills with matching clips</a></p>' : ""}
       ${inbox.last_error ? `<p>${h(inbox.last_error)}</p>` : ""}
       <p><a href="/api/shotdeck/feed" target="_blank" rel="noopener noreferrer">Open private ShotDeck feed</a></p>
       <button id="process-inbox" type="button" aria-describedby="inbox-process-status">Process inbox</button>
@@ -1344,13 +1349,14 @@ async function mountSources(el, ctx, signal, lastRefresh, view = {generation: 0}
   refreshAction(processInbox, "/api/shotdeck/inbox/process", "#inbox-process-status", "Processing local exports…");
   if (lastRefresh) {
     const { buttonId, statusId, result } = lastRefresh;
-    const { processed, imported, enriched, processed_clips: clips, queued, retrying } = result.shotdeck_inbox ?? {};
+    const { processed, imported, enriched, processed_clips: clips, processed_pairs: pairs, queued, retrying } = result.shotdeck_inbox ?? {};
     const updates = [];
     if (result.status === "already_running") updates.push("A source refresh is already running. Try again when it finishes.");
     if (processed) updates.push(`Processed ${processed} ${processed === 1 ? "deck" : "decks"}.`);
     if (imported) updates.push(`Added ${imported} ${imported === 1 ? "still" : "stills"}.`);
     if (enriched) updates.push(`Applied ${enriched} metadata ${enriched === 1 ? "update" : "updates"}.`);
     if (clips) updates.push(`Processed ${clips} ${clips === 1 ? "clip" : "clips"}.`);
+    if (pairs) updates.push(`Verified ${pairs} ${pairs === 1 ? "motion pair" : "motion pairs"}.`);
     if (queued) updates.push(`${queued} ${queued === 1 ? "export is" : "exports are"} ready. Select Process inbox to continue.`);
     if (retrying) updates.push(`${retrying} ${retrying === 1 ? "export is" : "exports are"} awaiting retry.`);
     if (statusId === "#inbox-process-status" && !updates.length)

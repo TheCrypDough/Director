@@ -1,6 +1,6 @@
 # Director shot sources
 
-Current version: 2026-12-03 UTC. This is the canonical source, attribution, and refresh reference for the shot library.
+Updated December 12, 2026. This is the canonical source, attribution, and refresh reference for the shot library.
 
 ## ShotDeck references
 
@@ -16,7 +16,7 @@ Record **Media type** and **Source timecode** in the same editor when the source
 
 Save subsequent exports in `shotdeck-inbox` in your Director data folder. The normal scheduler checks up to two exports on its 15-second cycle. **Refresh now** and the native `--sync` command also check up to two per pass. Incomplete copies stay in place and are retried. A completed replacement becomes eligible on the next pass. Director keeps the ZIPs, stores each unique frame once and retains framing edits and canvas pins. **New on ShotDeck** opens the publisher’s [Tuesday Drops](https://community.shotdeck.com/tuesday-drops/) for contemporary titles.
 
-For a batch of local exports, open **Shot sources** and select **Process inbox**. It checks up to 32 ready deck ZIPs or MP4s with their sidecars and works in offline mode. It finishes the current file if the batch exceeds 30 seconds. It skips web feeds and shows completed work, ready exports left, and files awaiting retry. Select it again if more exports are ready.
+For a batch of local exports, open **Shot sources** and select **Process inbox**. It checks up to 32 ready exports and works in offline mode. A deck ZIP, a JPEG and MP4 pair, or an MP4 with its metadata file each count as one export. Director finishes the current export if the batch exceeds 30 seconds. It skips web feeds and shows completed work, ready exports left, and files awaiting retry. Select it again if more exports are ready.
 
 To save exports directly to a different folder, create a folder dedicated to ShotDeck deck ZIPs. In the Director desktop window, select **Choose inbox folder** and choose that folder. Select it as the save destination when you download a deck in your browser. **Shot sources** shows the selected folder name and any import errors. If the folder becomes unavailable, Director retries it when it returns. **Use workspace inbox** switches back to `shotdeck-inbox`. Previously imported frames, metadata and canvas pins stay in the workspace.
 
@@ -50,7 +50,13 @@ In the library, open **Motion availability** and choose **Local clips** for impo
 
 ### Automatically import matching motion exports
 
-Save the original ShotDeck MP4 and its metadata sidecar in the watched inbox. For `council.mp4`, name the sidecar `council.mp4.metadata.json`.
+**When both original filenames include the shot ID**, save the JPEG and MP4 together in the dedicated inbox. For example, `Film_AB12CD34.jpg` and `Film_AB12CD34.mp4` share the same title and eight-character suffix. Keep the ID as exported, using uppercase letters and digits. Either file can arrive first. Director waits for a unique pair with identical stems. It ignores unmatched files, ambiguous extensions and browser copy suffixes such as ` (1)`.
+
+Director reads the ID from the names and uses FFmpeg to compare the JPEG with decoded frames. The check runs locally. It can detect a mismatched video but cannot establish who produced a file or authenticate a renamed ID. Use the original files and review the source link. The two originals are stored together or neither is added. If a file changes or verification fails, **Shot sources** reports the error and retries. Replacing either file triggers a new check. Select **View stills with matching clips** after import. Add the shot type in the inspector if the JPEG lacks a framing label.
+
+Automatic pairing accepts JPEGs up to 16 MiB and non-fragmented MP4s up to 32 MiB with one video track, no embedded cover art and 3 to 1,200 frames. The decoder limits each image to 12 megapixels and each verification pass to eight seconds. The still and clip must have similar aspect ratios, and the clip must show motion. Director compares brightness, color and image structure. It declines ambiguous images and conflicting shot IDs. It never changes the files in your inbox.
+
+**When an MP4 lacks a matching JPEG filename**, use a metadata file instead. This also works for a shot that is too dark or static to verify visually. For `council.mp4`, name the sidecar `council.mp4.metadata.json`. Place the sidecar in the inbox **before the first import** to override filename matching. A later sidecar cannot replace a saved source ID. If you imported a misnamed pair, move those files out of the inbox and archive the incorrect entries. Keep the original workspace intact. Use the desktop workspace selector to open a fresh workspace, then import the correctly named originals there. If you have a workspace backup from before the import, you can open a separate copy of that backup instead.
 
 ```json
 {
@@ -62,7 +68,7 @@ Save the original ShotDeck MP4 and its metadata sidecar in the watched inbox. Fo
 }
 ```
 
-Use the hash of the original MP4 and the verified source link for that export. You can also provide `shotdeck_id`, `film`, and `year`. MP4s wait for a sidecar, and a corrected sidecar makes the pair eligible again. Director uses FFmpeg to check the video, keeps the original bytes, and applies the same private-reference controls as a manual import. Shot sources counts clips separately from deck ZIPs. A still and its clip can arrive in either order. Open the still inspector after both have arrived to see **Matching motion**.
+Use the hash of the original MP4 and the verified source link for that export. You can also provide `shotdeck_id`, `film`, and `year`. A corrected sidecar makes the clip eligible again. Director uses FFmpeg to check the video, keeps the original bytes, and applies the same private-reference controls as a manual import. Shot sources counts clips separately from deck ZIPs. A still and its clip can arrive in either order. Open the still inspector after both have arrived to see **Matching motion**.
 
 ## Private ShotDeck feed
 

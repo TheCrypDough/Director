@@ -160,15 +160,19 @@ class Desk:
         if not still or still.get("provenance_kind") != "shotdeck_reference" or not still.get("shotdeck_id"):
             return []
         with self.catalog._db() as db:
-            pairs = []
+            pairs, edits = [], []
             for sid, asset, payload in self._active_clip_records(db):
                 shot = json.loads(payload)
                 if sid == still_id or exact_motion_source_id(shot) != still["shotdeck_id"]:
                     continue
                 available = self._available_mp4(asset)
                 if available:
-                    pairs.append({"id": sid, "title": visible_shot(shot)["title"], "url": available[0]})
-            return pairs
+                    # Prefer the source take over a newer crop or split-screen comparison.
+                    credit = retained_shotdeck_source(shot)
+                    comparison = str(credit.get("source_name", "")).strip().casefold().endswith(" + private comparison edit")
+                    target = edits if comparison else pairs
+                    target.append({"id": sid, "title": visible_shot(shot)["title"], "url": available[0]})
+            return pairs + edits
 
     @staticmethod
     def ffmpeg(args, *, failure="FFmpeg could not read this clip or encode the chosen range."):
@@ -277,7 +281,7 @@ class Desk:
             return POSTER_IDENTITY_MARKER + digest.encode("ascii") + image[2:], duration
 
     def import_clip_bytes(self, payload, raw, *, check=None, complete=None, verify_full=False,
-                          measure_duration=False, commit_scope=nullcontext):
+                          measure_duration=False, commit_scope=nullcontext, store_companion=None):
         if len(raw) > MAX_CLIP_BYTES or raw[4:8] != b"ftyp":
             raise ValueError("Choose an MP4 under 32 MiB.")
         digest = hashlib.sha256(raw).hexdigest()
@@ -317,9 +321,16 @@ class Desk:
                 if check is not None:
                     check()
                 store_media(target, raw, rollback)
+                previous = None
+                if store_companion is not None:
+                    row = db.execute("SELECT payload FROM shots WHERE digest=?",
+                                     (hashlib.sha256(poster).hexdigest(),)).fetchone()
+                    previous = json.loads(row[0]) if row else None
                 shot, _ = self.catalog._store(metadata, poster, user_import=True, transaction=db, rollback=rollback)
                 db.execute("INSERT OR IGNORE INTO desk.clips VALUES (?,?)", (shot["id"], asset))
                 db.execute("INSERT OR IGNORE INTO desk.clip_identities VALUES (?,?)", (shot["id"], digest))
+                if store_companion is not None:
+                    store_companion(db, rollback, shot, asset, previous)
                 if complete is not None:
                     complete(db, shot)
             rollback.pop_all()
