@@ -18,6 +18,7 @@ import {mountShotPalette} from "./shot-palette.js";
 import {mountTitles} from "./titles.js";
 import {bindShotOrganization, shotOrganization} from "./shot-lifecycle.js";
 import {mountClipPreview} from "./clip-preview.js";
+import {downloadPresentation} from "./presentation-export.js";
 
 const labels = {
   film: "Film",
@@ -1075,7 +1076,7 @@ async function mountLibrary(el, ctx) {
       )}</select>
       ${canFullscreen ? `<button type="button" class="quiet" id="shot-fullscreen" ${document.fullscreenElement ? "hidden" : ""}>Full screen</button>` : ""}
       <button class="quiet" id="multi">${selection ? "Done" : "Select"}</button>
-    </div></div><div class="multi-actions row" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button><button id="add-many">Add selected to project…</button>${shotOrganization(`Organize selected (${state.selected.size})`)}</div><div id="shot-results" class="shot-grid ${selection ? "selecting" : ""}" data-layout="${layout}">${r.shots.map((s) => card(s, ctx)).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : "No matching shots"}</h2><p>${emptyMessage}</p></div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
+    </div></div><div class="multi-actions row" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button><button id="add-many">Add selected to project…</button><button type="button" data-presentation-pdf ${state.selected.size ? "" : "disabled"}>Download presentation PDF</button>${shotOrganization(`Organize selected (${state.selected.size})`)}</div><div id="shot-results" class="shot-grid ${selection ? "selecting" : ""}" data-layout="${layout}">${r.shots.map((s) => card(s, ctx)).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : "No matching shots"}</h2><p>${emptyMessage}</p></div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
     $("#shot-layout", body).onchange = guard(async (event) => {
       const layout = event.target.value;
       pendingShotLayout = layout;
@@ -1127,6 +1128,41 @@ async function mountLibrary(el, ctx) {
     $("#add-many", body).onclick = () => {
       if (!state.selected.size) return toast("Select a shot first");
       ctx.addToProject([...state.selected], finishSelection);
+    };
+    const presentation = $("[data-presentation-pdf]", body);
+    presentation.onclick = async () => {
+      if (presentation.disabled || !selection || !isCurrent()) return;
+      const ids = [...state.selected];
+      if (!ids.length) return;
+      presentation.disabled = true;
+      const box = modal("Download presentation PDF", `<div class="stack">
+        <p>${ids.length} selected ${ids.length === 1 ? "shot" : "shots"} · One widescreen page per still</p>
+        <output data-presentation-status></output>
+        <div class="row"><button type="button" data-cancel-presentation>Cancel export</button></div>
+      </div>`);
+      const close = $("[data-cancel-presentation]", box);
+      close.onclick = closeModal;
+      try {
+        await downloadPresentation($("[data-presentation-status]", box), async signal => {
+          const byId = new Map();
+          for (let start = 0; start < ids.length; start += 100) {
+            const batch = ids.slice(start, start + 100);
+            const query = new URLSearchParams({ ids: batch.join(","), page_size: batch.length });
+            const { shots } = await api("/api/shots?" + query, undefined, undefined, { signal });
+            for (const shot of shots) byId.set(shot.id, shot);
+          }
+          const missing = ids.filter(id => !byId.has(id)).length;
+          if (missing) {
+            throw Error(`${missing} selected ${missing === 1 ? "shot is" : "shots are"} unavailable. Refresh the library and select the available shots again.`);
+          }
+          const shots = ids.map(id => byId.get(id));
+          const frames = shots.map(shot => ({ id: shot.id, shot_id: shot.id, title: shot.title }));
+          return { board: { title: "Selected shots", frames }, shots };
+        }, { isCurrent });
+      } finally {
+        close.textContent = "Close";
+        presentation.disabled = !state.selected.size;
+      }
     };
     bindShotOrganization($(".multi-actions .shot-organization", body), api, () => [...state.selected], async () => {
       if (!isCurrent()) return;
@@ -1198,6 +1234,7 @@ async function mountLibrary(el, ctx) {
         node.classList.toggle("selected", e.target.checked);
         $("#pin-many", body).textContent =
           `Pin selected (${state.selected.size})`;
+        presentation.disabled = !state.selected.size;
         $(".multi-actions .shot-organization summary", body).textContent = `Organize selected (${state.selected.size})`;
       };
     });

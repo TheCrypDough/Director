@@ -3,6 +3,7 @@ import { takePlayer } from "./take-player.js";
 import { dragPin, movePin, pinDrag, shotDrag, transferPinDrag } from "./canvas-dock.js";
 import { changeProjectLifecycle, projectOptions } from "./project-folders.js";
 import { mountContactSheet } from "./contact-sheet.js";
+import { downloadPresentation } from "./presentation-export.js";
 import {
   $,
   $$,
@@ -246,11 +247,46 @@ async function portable(ctx, b, includeClips) {
   return { format: "director-portable-canvas", version: 1, board: b, shots };
 }
 async function share(ctx, b) {
+  const version = ctx.state.version;
   const box = modal(
     "Export canvas",
-    `<div class="stack"><p>The editable project includes original stills, clips, notes and source credits.</p><button data-json>Editable Director project</button><button data-zip>Still deck (ZIP)</button><output data-export-status></output><fieldset data-contact-sheet></fieldset></div>`,
+    `<div class="stack"><p>The editable project includes original stills, clips, notes and source credits.</p><button data-json>Editable Director project</button><button data-zip>Still deck (ZIP)</button><output data-export-status></output>
+    <div class="row"><input type="checkbox" id="contact-sheet-notes" checked><label for="contact-sheet-notes">Include project and frame notes</label></div>
+    <fieldset><legend>Presentation</legend><div class="stack"><p>One widescreen page per frame. Clips use still images.</p><button type="button" data-presentation-pdf>Download presentation PDF</button><output data-presentation-status></output></div></fieldset>
+    <fieldset data-contact-sheet></fieldset></div>`,
   );
-  mountContactSheet($("[data-contact-sheet]", box), b, () => portable(ctx, b, false));
+  const includeNotes = () => $("#contact-sheet-notes", box).checked;
+  mountContactSheet($("[data-contact-sheet]", box), b, () => portable(ctx, b, false), includeNotes);
+  const presentation = $("[data-presentation-pdf]", box);
+  presentation.onclick = async () => {
+    if (presentation.disabled) return;
+    presentation.disabled = true;
+    try {
+      await downloadPresentation($("[data-presentation-status]", box), async signal => {
+        const { board, active } = await ctx.api(`/api/studio/boards/${encodeURIComponent(b.id)}`, undefined, undefined, { signal });
+        if (active === false || board.revision !== b.revision)
+          throw Error("This project changed. Reload Director and try again.");
+        const shots = [];
+        const framesByShot = new Map();
+        for (const frame of board.frames) {
+          if (frame.type !== "note" && frame.shot_id) framesByShot.set(frame.shot_id, frame);
+        }
+        for (const [id, frame] of framesByShot) {
+          try {
+            const shot = await ctx.api(`/api/shots/${encodeURIComponent(id)}`, undefined, undefined, { signal });
+            if (shot.id !== id) throw Error("The catalog returned a different shot.");
+            shots.push(shot);
+          } catch (error) {
+            if (error.status !== 404) throw error;
+            throw Error(`The local reference for “${frame.title || id}” is unavailable.`);
+          }
+        }
+        return { board, shots };
+      }, { includeNotes: includeNotes(), isCurrent: () => ctx.state.version === version && ctx.state.board?.id === b.id });
+    } finally {
+      presentation.disabled = false;
+    }
+  };
   const exportStatus = $("[data-export-status]", box);
   async function exportProject(button) {
     button.disabled = true;
