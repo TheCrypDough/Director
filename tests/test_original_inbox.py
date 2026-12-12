@@ -152,6 +152,28 @@ class OriginalInboxTests(unittest.TestCase):
         self.assertEqual(desk.file(match["url"]).read_bytes(), movie)
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "Requires the local movie renderer")
+    def test_explicit_jpeg_and_later_clip_can_use_different_title_prefixes(self):
+        self.preference(True)
+        still, movie = self.make_motion_fixture()
+        alternate = self.folder / "Alternate display title_AB12CD34.mp4"
+        alternate.write_bytes(movie)
+        self.assertEqual(self.refresh()["waiting_for_still"], 1)
+        self.photo.write_bytes(still)
+        self.photo.with_name(self.photo.name + ".metadata.json").write_text(json.dumps({
+            "original_sha256": hashlib.sha256(still).hexdigest(),
+            "source_url": "https://shotdeck.com/shots?shotId=AB12CD34",
+            "shot_size": "Wide shot",
+        }), encoding="utf8")
+        self.assertEqual(self.refresh()["waiting_for_still"], 1)
+        self.assertEqual(self.refresh()["processed_clips"], 1)
+        shot, = private_feed(self.catalog, {})["shots"]
+        desk = Desk(self.catalog.data_dir, self.catalog)
+        match, = desk.matched_clips(shot["id"])
+        self.assertEqual(desk.file(match["url"]).read_bytes(), movie)
+        self.assertEqual(self.catalog.get(match["id"])["shot_size"], "Wide shot")
+        self.assertEqual(self.refresh()["attempted"], 0)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "Requires the local movie renderer")
     def test_bare_sibling_movie_waits_for_successful_current_jpeg_sidecar(self):
         self.preference(True)
         still, movie = self.make_motion_fixture()

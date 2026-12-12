@@ -560,8 +560,9 @@ def inbox_files(folder, *, custom=False, filename_imports=False):
             (jpeg_name,) = pictures
             (video, original), = [item for item in group if item[0] != jpeg_name]
             jpeg_signatures = files.get(jpeg_name)
-            if (original and jpeg_signatures and jpeg_signatures[1] is not None
-                    and Path(video).stem == Path(jpeg_name).stem):
+            # An explicit JPEG record binds its ID and image checksum. The
+            # receipt and frame check still apply if the title prefixes differ.
+            if original and jpeg_signatures and jpeg_signatures[1] is not None:
                 files[video] = OriginalExport(original.film, original.code, original.signature,
                                               (jpeg_name, jpeg_signatures))
     check_inbox_directory(folder, canonical=custom, expected=directory)
