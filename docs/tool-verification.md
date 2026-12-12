@@ -31,6 +31,10 @@ REA 7.0.0 observed the 0.3.2 inspector and destination picker on a clean loopbac
 
 In 0.3.3, REA also observed the accessible shot layout selector, all three layout options, full-screen action, framing labels and Canvas control. Chromium verified that layout changes keep keyboard focus and selected shots, persist across a delayed save and navigation, and leave Canvas usable in full screen. The masthead keeps the exit action available when leaving the gallery. Large frames use a single column on narrow screens and when a drawer would otherwise make the two layouts the same size.
 
+### Filmstrip and frame capture
+
+On 0.3.49, REA recorded the frame chooser and the saved still inspector in an isolated local Chrome session. The test used a synthetic clip with an abrupt color inversion at one second. It checked both suggested shots, selected the second, pinned the saved still, verified duplicate handling and reopened the source clip. The 390-pixel dialog fit without horizontal overflow. The [browser journey](../tests/browser_smoke.cjs) covers the private source flag and actual clip position. The [decoder tests](../tests/test_clip_frames.py) check variable-rate boundaries and decoded pixels.
+
 ### Live review
 
 On 0.3.48, the [two-workspace test](../tests/live_review_browser.cjs) uses separate Director data directories, loopback servers and Chrome contexts. The host shares an eligible preview and the guest independently renders an identical local reference. The test covers viewer and editor roles, direct edit requests without editor access, hidden note cards, simultaneous drafts, changing permissions, ending access and an outside change to the project. Both browsers ran on one machine. A connection between separate physical computers remains unverified. See [setup and limits](sharing.md#live-review-on-a-local-network).

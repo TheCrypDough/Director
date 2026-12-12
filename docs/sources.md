@@ -58,6 +58,16 @@ The first local frame is frame 1. The displayed seconds mark the start of the ma
 
 This operation uses local FFmpeg and the same file and image checks as automatic pairing. A matching shot ID identifies a candidate clip. A crop, grade, title card or shortened edit may omit the matching frame. Try the source take if available. Very similar frames can be visually indistinguishable. **Show clip** lets you review the footage from the beginning even when a match cannot be verified.
 
+### Save a frame from a clip
+
+1. Install FFmpeg and open **Shot library → All references**. Choose **Local clips** under **Motion availability**. Open the clip by its title or still. If you started on a matching JPEG, open the linked clip itself.
+2. Choose **Save a frame**. The player pauses. **Suggested shots** shows moments on either side of likely cuts. **Across the clip** samples one continuous take at intervals. Select a thumbnail, drag the slider or enter a position in milliseconds. Use the large paused image to judge framing.
+3. Enter a shot type and optionally a title. Choose **Save still**. Use **Pin saved shot to canvas** or **Open saved shot**. The inspector lists its position within the source MP4 and can reopen that clip.
+
+The scan runs on this computer and creates no library entries. It examines up to 1,200 decoded frames in a complete single-video-track MP4 and shows up to 12 suggestions. Camera movement can resemble an edit, and dissolves can go undetected. When a filmstrip is unavailable you can still try the playhead. Previews use reduced color and resolution. Saving reads the original file, including when you use a temporary playback preview.
+
+Director stores the selected video frame as a native-size RGB PNG under **All references**. The 12-megapixel and 16 MiB limits apply. Choosing the same frame of the same clip again reopens the existing entry with its first title and labels. The frame keeps the film credits and source restrictions. It has its own shot type and clip position. A clip position is independent of the film's timecode. An image from a private ShotDeck clip stays private and separate from the imported JPEG count and feed.
+
 ### Automatically import matching motion exports
 
 **When both original filenames include the shot ID**, save the JPEG and MP4 together in the dedicated inbox. For example, `Film_AB12CD34.jpg` and `Film_AB12CD34.mp4` share the same title and eight-character suffix. Keep the ID as exported, using uppercase letters and digits. Either file can arrive first. Director waits for a unique pair with identical stems. It ignores unmatched files, ambiguous extensions and browser copy suffixes such as ` (1)`.

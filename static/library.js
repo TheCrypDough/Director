@@ -18,6 +18,7 @@ import {mountShotPalette} from "./shot-palette.js";
 import {mountTitles} from "./titles.js";
 import {bindShotOrganization, shotOrganization} from "./shot-lifecycle.js";
 import {mountClipPreview} from "./clip-preview.js";
+import {frameTimeLabel, mountFrameCapture} from "./frame-capture.js";
 import {downloadPresentation} from "./presentation-export.js";
 
 const labels = {
@@ -128,9 +129,10 @@ function revealMissingStill(media, onMissing) {
 }
 
 function inspectionStill(shot, thumbnail = false) {
-  return `${shot.thumbnail_url ? `<img${thumbnail ? ' loading="lazy" draggable="false"' : ' class="detail-image"'}
-    src="${h(shot.thumbnail_url)}" alt="${thumbnail ? "" : h(shot.description || shot.title)}">` : ""}
-    <span class="inspection-still-unavailable" data-still-unavailable ${shot.thumbnail_url ? "hidden" : ""}>Still unavailable</span>`;
+  const url = !thumbnail && shot.provenance_kind === "clip_frame" ? shot.image_url || shot.thumbnail_url : shot.thumbnail_url;
+  return `${url ? `<img${thumbnail ? ' loading="lazy" draggable="false"' : ' class="detail-image"'}
+    src="${h(url)}" alt="${thumbnail ? "" : h(shot.description || shot.title)}">` : ""}
+    <span class="inspection-still-unavailable" data-still-unavailable ${url ? "hidden" : ""}>Still unavailable</span>`;
 }
 
 function relatedFacet(shot) {
@@ -291,7 +293,7 @@ function bindClipPinDrag(button, clipId) {
 }
 
 function atClipTime(video, seconds) {
-  return Math.abs(video.currentTime - seconds) < 0.001;
+  return Math.abs(video.currentTime - seconds) < 0.0005;
 }
 
 function seekPausedFrame(video, seconds, signal) {
@@ -459,21 +461,31 @@ async function mountMatchedClips(shelf, shot, ctx, showStill, showClip, signal) 
 
 function renderShotDetail(shot, ctx, box, signal) {
   const clip = shot.motion_clip_url || ctx.state.desk.clips[shot.id];
+  const active = !shot.lifecycle_state || shot.lifecycle_state === "active";
+  const canSaveFrame = active && /^\/clips\/[0-9a-f]{32}\.mp4$/.test(clip);
   const link = safeLink(shot.source_url);
   const original = collectionForShot(shot) === originalsCollection;
+  const clipFrame = shot.provenance_kind === "clip_frame";
+  const imageUrl = clipFrame ? shot.image_url || shot.thumbnail_url : shot.thumbnail_url;
   const media = $(".inspection-media", box);
   const info = $(".detail-info", box);
   $(".matched-motion", box)?.remove();
+  $(".frame-capture", box)?.remove();
   const sourceTimecode = shot.source_timecode ? `<div><dt>Source timecode</dt><dd data-source-timecode>${h(shot.source_timecode)}${shot.source_timecode_fps ? ` · ${h(shot.source_timecode_fps)} fps nominal` : ""}</dd></div>` : "";
+  const framePosition = shot.source_clip_frame_ms ?? shot.source_clip_time_ms;
+  const sourcePosition = clipFrame && Number.isFinite(framePosition)
+    ? `<div><dt>Position in source clip</dt><dd>${frameTimeLabel(Math.round(framePosition))}</dd></div>` : "";
+  const sourceClip = clipFrame && shot.source_clip_id ? '<button type="button" data-frame-source>Open source clip</button>' : "";
   $("#dialog-title").textContent = shot.title;
-  info.innerHTML = `<div class="row spread"><h3>${h(shot.film || (original ? shot.source_name : "Personal shot"))} ${h(shot.year || "")}</h3><button class="primary" data-add>${icon("plus")} Pin to canvas</button></div><p>${h(shot.description)}</p>${original ? `<p class="muted">${h(shot.metadata_origin)}</p>` : ""}<dl class="specs">${Object.entries(
+  info.innerHTML = `<div class="row spread"><h3>${h(shot.film || (original ? shot.source_name : clipFrame ? "Local clip frame" : "Personal shot"))} ${h(shot.year || "")}</h3><button class="primary" data-add>${icon("plus")} Pin to canvas</button></div><p>${h(shot.description)}</p>${(original || clipFrame) && shot.metadata_origin ? `<p class="muted">${h(shot.metadata_origin)}</p>` : ""}<dl class="specs">${Object.entries(
       labels,
     )
       .filter(([k]) => k !== "film" && facetValues(shot[k]).length)
       .map(([k, n]) => `<div><dt>${h(n)}</dt><dd>${h(facetValues(shot[k]).join(" · "))}</dd></div>`)
       .join(
         "",
-      )}${sourceTimecode}</dl><div class="chips">${(shot.tags || []).map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p>${shot.thumbnail_url ? `<a data-download-still download="${h(slug(shot.title))}" href="${h(shot.thumbnail_url)}">Download still</a>` : ""}
+      )}${sourceTimecode}${sourcePosition}</dl><div class="chips">${(shot.tags || []).map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p>${imageUrl ? `<a data-download-still download="${h(slug(shot.title))}${clipFrame ? ".png" : ""}" href="${h(imageUrl)}">Download still</a>` : ""}
+    ${sourceClip}
     ${clip ? `<div data-original-preview></div><a download="${h(slug(shot.title))}.mp4" href="${h(clip)}">Download original clip</a>
     <form id="trim"><h3>Export clip</h3><div class="form-grid"><label>Clip start (seconds)<input type="number" name="start" min="0" value="0" step=".1"></label><label>Duration (seconds)<input type="number" name="duration" min=".1" max="30" value="3" step=".1"></label><label>Format<select name="format"><option>mp4</option><option>gif</option></select></label></div><button>Trim & export</button><output></output></form>` : ""}`;
   let playback;
@@ -496,11 +508,32 @@ function renderShotDetail(shot, ctx, box, signal) {
   }
   if (clip) {
     const controls = $("[data-original-preview]", info);
-    showClip({id: shot.id, url: clip}, controls, {
+    const {video} = showClip({id: shot.id, url: clip}, controls, {
       manual: true,
       onError: () => media.append(controls),
     });
+    if (canSaveFrame) {
+      const shelf = document.createElement("div");
+      shelf.className = "frame-capture";
+      media.after(shelf);
+      mountFrameCapture(shelf, {
+        shot, video, ctx, shotTypes, signal, seekPausedFrame,
+        openFrame: frame => detail(frame, ctx),
+        pinFrame: async frame => {
+          await ctx.pin([frame.id]);
+          if (!signal.aborted) {
+            closeModal();
+            ctx.openCanvas();
+          }
+        },
+      });
+    }
   } else showStill();
+  const sourceButton = $("[data-frame-source]", info);
+  if (sourceButton) sourceButton.onclick = guard(async () => {
+    const source = await ctx.api(`/api/shots/${encodeURIComponent(shot.source_clip_id)}`);
+    if (!signal.aborted) detail(source, ctx);
+  });
   if (shot.provenance_kind === "shotdeck_reference" && shot.shotdeck_id) {
     const shelf = document.createElement("section");
     shelf.className = "matched-motion";
@@ -526,7 +559,7 @@ function renderShotDetail(shot, ctx, box, signal) {
   addElsewhere.textContent = "Add to project…";
   addElsewhere.onclick = () => ctx.addToProject([shot.id]);
   similar.after(addElsewhere);
-  if (!shot.lifecycle_state || shot.lifecycle_state === "active") {
+  if (active) {
     info.insertAdjacentHTML("beforeend", shotOrganization("Organize shot"));
     const organize = $(".shot-organization", info);
     const version = ctx.state.version;

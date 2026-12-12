@@ -4,6 +4,8 @@ A local filmmaking workspace for Windows, macOS and Linux. Search a library of f
 
 **Start in the shot library.** Import your own ShotDeck deck ZIPs to see the original JPEGs and set the framing beneath each image. Projects, reference pixels and captions stay in your local workspace.
 
+**Build a contact sheet from clips.** Choose **All references** and filter for **Local clips**. Open a clip, choose **Save a frame**, then pick a moment from the filmstrip and enter its shot type. Director saves a full-resolution PNG, links it to the source clip and lets you pin it to the canvas. [Frame selection and source credits](docs/sources.md#save-a-frame-from-a-clip)
+
 To get a deck ZIP in ShotDeck, open the deck’s menu, choose **Export**, then choose **ZIP**. Director imports the files you select. It has no live entitlement to ShotDeck’s subscription catalog. [Official export guide](https://help.shotdeck.com/decks/export-a-deck/) · [ShotDeck image-use guidance](https://help.shotdeck.com/content/how-can-i-use-the-images-on-shotdeck/)
 
 ## Get Director

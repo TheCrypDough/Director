@@ -182,7 +182,27 @@ def verify_clip_playback(server, get, ffmpeg, client, session):
                     "-f", "null", "-"], input=sample, capture_output=True, check=True, timeout=15,
                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     assert get(clip["url"]) == video.read_bytes(), "Playback preview changed the imported MP4"
-    return {"matched_frame": position, "clip_preview": "avc1+mp4a-original-preserved"}
+
+    def post_clip(action, payload):
+        request = urllib.request.Request(server.origin + "/api/shots/" + clip["id"] + "/" + action,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Origin": server.origin, "X-Director-Token": session["token"]})
+        with client.open(request, timeout=30) as reply:
+            return json.load(reply)
+
+    strip = post_clip("cuts", {})
+    assert strip["previews"] and strip["previews"][0]["yuv420"], "No clip previews"
+    selection = {"time_ms": 501, "shot_size": "Wide shot"}
+    capture = post_clip("frame", selection)
+    saved = capture["shot"]
+    assert capture["created"] and saved["provenance_kind"] == "clip_frame"
+    assert saved["private_shotdeck_reference"] and saved["source_clip_id"] == clip["id"]
+    assert saved["shot_size"] == "Wide shot" and saved["source_clip_frame_ms"] == 500
+    assert get(saved["image_url"]).startswith(b"\x89PNG\r\n\x1a\n")
+    repeat = post_clip("frame", selection)
+    assert not repeat["created"] and repeat["shot"]["id"] == saved["id"]
+    return {"matched_frame": position, "clip_preview": "avc1+mp4a-original-preserved",
+            "clip_capture": "filmstrip-png-private-deduplicated"}
 
 
 def self_test(output):

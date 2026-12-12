@@ -40,6 +40,8 @@ FACET_OUTPUT_FIELDS = FIELDS + LIST_FIELDS + ("source_name",)
 SEARCH_FIELDS = ("title", "description") + FIELDS + LIST_FIELDS
 FACET_FIELDS = {**{name: name for name in FIELDS + ("source_name", "shot_type")}, "tag": "tags", "color": "colors"}
 DIRECTOR_ORIGINAL = "director_original"
+CLIP_FRAME = "clip_frame"
+CLIP_FRAME_FIELDS = ("source_clip_id", "source_clip_time_ms", "source_clip_frame_ms")
 ORIGINALS_SOURCE = "Director originals"
 ORIGINALS_METADATA = "AI-generated with OpenAI ImageGen; cinematic metadata annotated for Director"
 COLLECTION_PROVENANCE = {"shotdeck": "shotdeck_reference", "director_originals": DIRECTOR_ORIGINAL}
@@ -457,7 +459,15 @@ class Catalog:
         raw, digest = db.execute("SELECT payload,digest FROM shots WHERE id=?", (sid,)).fetchone()
         return self._enrich_shotdeck(db, json.loads(raw), exact_source(metadata, digest), labels)
 
-    def _store(self, payload, data, source=None, *, shotdeck=False, user_import=False, transaction=None, rollback=None):
+    @staticmethod
+    def _restrict_clip_frames(db, clip_id):
+        db.execute("""UPDATE shots SET payload=json_set(payload, '$.private_shotdeck_reference', json('true'))
+            WHERE json_extract(payload, '$.provenance_kind')=?
+              AND json_extract(payload, '$.source_clip_id')=?
+              AND json_extract(payload, '$.private_shotdeck_reference') IS NOT 1""", (CLIP_FRAME, clip_id))
+
+    def _store(self, payload, data, source=None, *, shotdeck=False, user_import=False, transaction=None,
+               rollback=None, capture=None):
         if not isinstance(payload, dict):
             raise ValueError("A shot must be a JSON object.")
         if len(data) > MAX_IMAGE:
@@ -505,6 +515,9 @@ class Catalog:
             """, (origin, origin, digest)).fetchone()
             if existing:
                 shot = json.loads(existing[0])
+                if capture and (shot.get("provenance_kind") != CLIP_FRAME
+                                or shot.get("source_clip_id") != capture["source_clip_id"]):
+                    raise ValueError("This clip frame conflicts with an existing library record.")
                 if origin:
                     db.execute('INSERT OR IGNORE INTO shot_origins VALUES (?,?)', (origin, shot['id']))
                 if existing[1] == digest and (existing[2].startswith("seed:") or not (self.media_dir / existing[2]).is_file()):
@@ -539,6 +552,8 @@ class Catalog:
                     if retired or restored_metadata:
                         shot.update(restored_metadata)
                         db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
+                        if private_shotdeck:
+                            self._restrict_clip_frames(db, shot["id"])
                 if shotdeck and shot.get("provenance_kind") != "shotdeck_reference":
                     # Keep existing board pins, descriptive edits and the earlier credit record.
                     shot["prior_provenance"] = dict(shot.get("original_provenance", {}))
@@ -557,6 +572,7 @@ class Catalog:
                     if not shot.get("title") or shot["title"] == "Untitled still":
                         shot["title"] = clean(payload.get("title"), 300) or shot["original_filename"]
                     db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot["id"]))
+                    self._restrict_clip_frames(db, shot["id"])
                     return visible_shot(shot), True
                 if shotdeck_source:
                     self._enrich_shotdeck(db, shot, shotdeck_source)
@@ -594,6 +610,8 @@ class Catalog:
                 shot[PRIVATE_SHOTDECK_FIELD] = True
             shot.update(timecode)
             shot["original_provenance"] = private_history or {key: shot[key] for key in RIGHTS_FIELDS}
+            if capture:
+                shot.update(capture, provenance_kind=CLIP_FRAME)
             media = sid + extension
             store_media(self.media_dir / media, data, rollback)
             db.execute("INSERT INTO shots VALUES (?,?,?,?,?)", (sid, digest, origin, json.dumps(shot), media))
@@ -685,11 +703,12 @@ class Catalog:
             shot = json.loads(row[0])
             # Older saved libraries predate provenance_kind. A retained source
             # identity makes those rows conservatively immutable as well.
-            sourced = (shot.get("provenance_kind") in {"shotdeck_reference", "licensed_source", DIRECTOR_ORIGINAL}
+            sourced = (shot.get("provenance_kind") in {"shotdeck_reference", "licensed_source", DIRECTOR_ORIGINAL, CLIP_FRAME}
                        or ("provenance_kind" not in shot and bool(row[1])))
             rights_locked = sourced or is_private_shotdeck_reference(shot)
             immutable = ("id", "image_url", "thumbnail_url", "added_at", "provenance_kind", "original_provenance",
-                         "original_sha256", "original_filename", "prior_provenance", "shotdeck_id", PRIVATE_SHOTDECK_FIELD)
+                         "original_sha256", "original_filename", "prior_provenance", "shotdeck_id",
+                         PRIVATE_SHOTDECK_FIELD, *CLIP_FRAME_FIELDS)
             for key in immutable + (rights_fields if rights_locked else ()):
                 if key in payload and payload[key] != shot.get(key):
                     raise ValueError("Original source licensing, credit, provenance and image identity are read-only.")
@@ -717,6 +736,8 @@ class Catalog:
             shot["metadata_edited_at"] = now()
             db.execute("DELETE FROM retired_catalog_shots WHERE id=?", (sid,))
             db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), sid))
+            if not rights_locked and is_private_shotdeck_reference(shot):
+                self._restrict_clip_frames(db, sid)
             return shot_lifecycle.with_state(visible_shot(shot), row[2], row[3])
 
     def media_path(self, sid):
