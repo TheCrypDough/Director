@@ -139,6 +139,8 @@ Add the [public feed](https://raw.githubusercontent.com/TheCrypDough/Director/ma
 
 ## Optional JSON feeds
 
+For each image, the publisher can include a `sha256` field containing the 64 hexadecimal characters of the file’s SHA-256 digest. Use the bytes served by `image_url`, or by `thumbnail_url` when that is the only image provided. Director checks each new download against that value before saving it. A mismatch stops the current page and schedules a retry. Earlier imports stay available. Feeds without a checksum still work, and Director skips previously imported origins.
+
 Add a public HTTPS JSON feed in Sources. Use an authorized feed with explicit image rights and credit. The feed must work without account credentials, cookies, API keys, or secret query parameters. Director checks resolved addresses before network requests and validates redirects. Feed pages and feed redirects stay on the configured hostname. Images may come from a separate public HTTPS host.
 
 ```json

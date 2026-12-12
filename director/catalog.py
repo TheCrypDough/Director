@@ -977,15 +977,23 @@ class Catalog:
         return rows, following, known_page
 
     def _consume_page(self, source, rows, stats):
-        for row in rows:
+        for position, row in enumerate(rows, start=1):
             image_url = row.get("image_url") or row.get("thumbnail_url")
             if not image_url or any(not clean(row.get(key)) for key in ("license", "attribution", "source_url")):
                 raise ValueError("Feed shots require image_url, source_url, license and attribution.")
             if self._known_origin(row):
                 continue
+            expected_digest = None
+            if source["kind"] == "json" and "sha256" in row:
+                checksum = row["sha256"]
+                if not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", checksum):
+                    raise ValueError(f"Feed item {position} on this page requires a 64-character hexadecimal SHA-256.")
+                expected_digest = checksum.lower()
             with self._db() as db:
                 self._source_current(db, source)
             image, _ = self._fetch(image_url)
+            if expected_digest is not None and hashlib.sha256(image).hexdigest() != expected_digest:
+                raise ValueError(f"Feed item {position} on this page has a SHA-256 that differs from the download.")
             _, created = self._store(dict(row, origin=row.get("origin") or image_url,
                                           source_name=row.get("source_name") or source["name"]),
                                      image, source=source)
