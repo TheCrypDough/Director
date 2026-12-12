@@ -48,6 +48,16 @@ When the private JPEG and imported MP4 carry the same exact ShotDeck shot ID, th
 
 In the library, open **Motion availability** and choose **Local clips** for imported MP4s or **Stills with matching clips** for original ShotDeck JPEGs with an active exact-ID match in the workspace. The filter composes with text, framing, and the current collection. Choose **All references** to find local clips across collections. For the associated stills, choose **ShotDeck** and **Stills with matching clips**. **Movement** filters written camera-movement metadata.
 
+### Find a still in a clip
+
+1. In **Shot library**, select **ShotDeck** and set **Motion availability** to **Stills with matching clips**.
+2. Open the still. Under **Matching motion**, choose a take if several are available.
+3. Choose **Find frame in clip**. Director pauses at the closest verified visual match. Press play to watch what happens next. Choose **Show still** to return to the JPEG.
+
+The first local frame is frame 1. The displayed seconds mark the start of the matched frame inside this MP4. **Source timecode** is the separately recorded position in the film. The lookup leaves that field, the clip and the canvas sequence unchanged.
+
+This operation uses local FFmpeg and the same file and image checks as automatic pairing. A matching shot ID identifies a candidate clip. A crop, grade, title card or shortened edit may omit the matching frame. Try the source take if available. Very similar frames can be visually indistinguishable. **Show clip** lets you review the footage from the beginning even when a match cannot be verified.
+
 ### Automatically import matching motion exports
 
 **When both original filenames include the shot ID**, save the JPEG and MP4 together in the dedicated inbox. For example, `Film_AB12CD34.jpg` and `Film_AB12CD34.mp4` share the same title and eight-character suffix. Keep the ID as exported, using uppercase letters and digits. Either file can arrive first. Director waits for a unique pair with identical stems. It ignores unmatched files, ambiguous extensions and browser copy suffixes such as ` (1)`.

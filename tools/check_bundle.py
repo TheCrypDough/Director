@@ -126,6 +126,8 @@ def main():
         mcp_executable = executable
     output = options.output.resolve()
     result = run_self_test(executable.resolve(), output)
+    if result.get("matched_frame", {}).get("frame_index") != 12:
+        raise SystemExit("Frozen app did not find the expected JPEG in the local video")
     requirements = Path(__file__).resolve().parents[1] / "requirements-image-search.txt"
     image_search_versions = dict(line.lower().split("==", 1) for line in requirements.read_text(encoding="utf-8").splitlines()
                                  if line and not line.startswith("#"))

@@ -3088,10 +3088,53 @@ function writeDeck(file, images, stem) {
   const verifiedPair = (await api('/api/shots?collection=shotdeck&motion=matched')).shots.find(s => s.shotdeck_id === 'PAIR3456');
   assert(verifiedPair);
   await cardFor(verifiedPair).getByRole('button', {name: /^Inspect /}).click();
-  await page.getByRole('button', {name: 'Show clip', exact: true}).click();
+  await inspector.getByRole('button', {name: 'Show clip', exact: true}).click();
+  const pairVideo = inspector.locator('.inspection-media video');
   await page.waitForFunction(() => document.querySelector('dialog video')?.videoWidth === 320);
+  assert.equal(await pairVideo.evaluate(element => element.currentTime), 0);
+  await inspector.getByRole('button', {name: 'Show still', exact: true}).click();
+  await inspector.locator('.inspection-media img').waitFor();
+  const findPairFrame = inspector.getByRole('button', {name: 'Find frame in clip', exact: true});
+  const frameLookup = '**/api/desk/matched-frame?*';
+  const missingFrame = 'No reliable matching frame was found in this clip.';
+  await page.route(frameLookup, route => route.fulfill({status: 422, json: {error: missingFrame}}), {times: 1});
+  await findPairFrame.click();
+  await inspector.getByRole('status').filter({hasText: missingFrame}).waitFor();
+  assert.equal(await pairVideo.count(), 0);
+  const frameResult = inspector.getByRole('status').filter({hasText: 'Local frame 13 of 24 · starts at 0.500 s'});
+  await findPairFrame.click();
+  await frameResult.waitFor();
+  assert(await pairVideo.evaluate(element => {
+    return element?.paused && !element.seeking && element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+      element.currentTime >= 0.5 && element.currentTime < 13 / 24;
+  }));
+  await findPairFrame.click();
+  await frameResult.waitFor();
+  await pairVideo.evaluate(element => { element.currentTime = 0.125; });
+  await frameResult.waitFor({state: 'hidden'});
+
+  let releaseFrameLookup, recordFrameLookup;
+  const frameLookupHeld = new Promise(resolve => { releaseFrameLookup = resolve; });
+  const frameLookupStarted = new Promise(resolve => { recordFrameLookup = resolve; });
+  await page.route(frameLookup, async route => {
+    recordFrameLookup();
+    await frameLookupHeld;
+    await route.fulfill({json: {frame_index: 12, seconds: 25 / 48, starts_at: 0.5, frame_count: 24}});
+  }, {times: 1});
+  await findPairFrame.click();
+  await frameLookupStarted;
+  const lateFrameResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/desk/matched-frame');
+  try {
+    await inspector.getByRole('button', {name: 'Show still', exact: true}).click();
+  } finally {
+    releaseFrameLookup();
+  }
+  await (await lateFrameResponse).finished();
+  await inspector.locator('.inspection-media img').waitFor();
+  assert.equal(await frameResult.count(), 0);
+  assert.equal(await findPairFrame.isEnabled(), true);
   await page.locator('#close-dialog').click();
-  check('a JPEG and MP4 pair imports without a sidecar and plays from the matched stills link');
+  check('a JPEG and MP4 pair previews normally, finds local frame 13 after a retry, and clears the result on scrub or return to still');
 
   assert.deepEqual(errors, [], 'No uncaught browser exceptions');
   assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');

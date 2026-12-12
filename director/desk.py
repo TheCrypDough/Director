@@ -13,16 +13,19 @@ from collections import defaultdict
 from contextlib import ExitStack, closing, nullcontext
 from fractions import Fraction
 from pathlib import Path
+from threading import Lock
 
+from . import pair_match
 from .catalog import (DIRECTOR_ORIGINAL, FIELDS, LIST_FIELDS, MAX_IMAGE, SOURCE_TIMECODE_FIELDS,
                       store_media, visible_shot)
 from .reference_privacy import (PRIVATE_SHOTDECK_FIELD, exact_motion_source_id,
                                 is_private_shotdeck_reference, retained_shotdeck_source)
-from .shotdeck import RIGHTS_FIELDS, file_signature, is_link
+from .shotdeck import RIGHTS_FIELDS, file_signature, inbox_stream, is_link
 
 
 MAX_CLIP_BYTES = 32 * 1024 * 1024
 POSTER_IDENTITY_MARKER = b"\xff\xd8\xff\xfe\x00\x42"
+_MATCHED_FRAME_LOCK = Lock()
 
 
 class Desk:
@@ -115,6 +118,8 @@ class Desk:
     def handle(self, method, path, payload):
         if method == "GET" and path == "/api/desk/matched-clips":
             return {"clips": self.matched_clips(payload.get("id"))}
+        if method == "GET" and path == "/api/desk/matched-frame":
+            return self.matched_frame(payload.get("id"), payload.get("clip_id"))
         if method == "POST" and path == "/api/desk/import-clip":
             return self.import_clip(payload)
         if method == "POST" and path == "/api/desk/trim":
@@ -173,6 +178,63 @@ class Desk:
                     target = edits if comparison else pairs
                     target.append({"id": sid, "title": visible_shot(shot)["title"], "url": available[0]})
             return pairs + edits
+
+    @staticmethod
+    def _read_frame_asset(path, limit, digest, label):
+        try:
+            info = path.lstat()
+            if not 0 < info.st_size <= limit:
+                raise ValueError("Invalid file size.")
+            with inbox_stream(path, file_signature(info), label) as (source, check):
+                data = source.read(limit + 1)
+                check()
+        except (OSError, ValueError):
+            raise ValueError(f"The saved {label} is unavailable or changed. Check the local media.") from None
+        if len(data) != info.st_size or hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f"The saved {label} no longer matches its catalog record.")
+        return data
+
+    def matched_frame(self, still_id, clip_id):
+        if (still_id == clip_id or any(not isinstance(sid, str) or not re.fullmatch(r"shot-[0-9a-f]{20}", sid)
+                                       for sid in (still_id, clip_id))):
+            raise ValueError("Choose a ShotDeck still and its matched local clip.")
+        with self.catalog._db() as db:
+            db.execute("ATTACH DATABASE ? AS desk", (str(self.db),))
+            row = db.execute("""SELECT still.media, still.digest, json_extract(still.payload, '$.shotdeck_id'),
+                    movie.media, movie.digest, movie.payload, clip.asset, identity.digest
+                FROM active_catalog_shots AS still
+                CROSS JOIN desk.clips AS clip ON clip.shot=?
+                JOIN active_catalog_shots AS movie ON movie.id=clip.shot
+                LEFT JOIN desk.clip_identities AS identity ON identity.shot=clip.shot
+                WHERE still.id=? AND json_extract(still.payload, '$.provenance_kind')='shotdeck_reference'
+                  AND json_extract(still.payload, '$.original_sha256')=still.digest
+                  AND NOT EXISTS (SELECT 1 FROM desk.clips WHERE shot=still.id)""", (clip_id, still_id)).fetchone()
+        if not row:
+            raise ValueError("Choose an active original ShotDeck still and its matched local clip.")
+        media, digest, source_id, poster, poster_digest, movie, asset, movie_digest = row
+        if media != still_id + ".jpg" or not source_id or exact_motion_source_id(json.loads(movie)) != source_id:
+            raise ValueError("Choose an original ShotDeck JPEG and a clip with the same ShotDeck ID.")
+        movie_path = self.file("/clips/" + asset) if isinstance(asset, str) else None
+        if movie_path is None or movie_path.suffix != ".mp4":
+            raise ValueError("The matched local MP4 is unavailable.")
+
+        if not _MATCHED_FRAME_LOCK.acquire(blocking=False):
+            raise ValueError("Director is checking another frame. Try again in a moment.")
+        try:
+            if movie_digest is None:
+                # Older imports recorded the MP4 identity inside the cataloged poster.
+                if poster != clip_id + ".jpg":
+                    raise ValueError("The saved MP4 is missing its verified identity.")
+                cover = self._read_frame_asset(self.catalog.media_dir / poster, MAX_IMAGE, poster_digest, "clip poster")
+                marker = len(POSTER_IDENTITY_MARKER)
+                if not cover.startswith(POSTER_IDENTITY_MARKER) or not re.fullmatch(rb"[0-9a-f]{64}", cover[marker:marker + 64]):
+                    raise ValueError("The saved MP4 is missing its verified identity.")
+                movie_digest = cover[marker:marker + 64].decode("ascii")
+            jpeg = self._read_frame_asset(self.catalog.media_dir / media, MAX_IMAGE, digest, "ShotDeck JPEG")
+            mp4 = self._read_frame_asset(movie_path, MAX_CLIP_BYTES, movie_digest, "MP4")
+            return pair_match.locate_motion_frame(jpeg, mp4)
+        finally:
+            _MATCHED_FRAME_LOCK.release()
 
     @staticmethod
     def ffmpeg(args, *, failure="FFmpeg could not read this clip or encode the chosen range."):

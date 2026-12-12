@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from director.pair_match import verify_motion_pair
+from director.pair_match import _presentation_interval, locate_motion_frame, verify_motion_pair
 
 
 FFMPEG = shutil.which("ffmpeg")
@@ -46,6 +46,17 @@ class PairMatchErrorsTests(unittest.TestCase):
                 verify_motion_pair(self.jpeg[:-2], self.mp4)
             find.assert_not_called()
 
+    def test_refuses_ambiguous_presentation_timestamps(self):
+        def packet(pts, duration=2):
+            return f"0, {pts}, {pts}, {duration}, 7776, 0x00000000\n".encode()
+
+        base = b"#tb 0: 1/1000\n"
+        for timing in (base + packet(-1) + packet(2), base + packet(2) + packet(2),
+                       base + packet(2) + packet(1), base + packet(0),
+                       base + packet(0) + packet(2, duration=0), packet(0) + packet(2)):
+            with self.subTest(timing=timing), self.assertRaisesRegex(ValueError, "ambiguous presentation timeline"):
+                _presentation_interval(timing, 1, 2)
+
 
 def pattern(*, shift=0, bright=0, recolor=False):
     pixels = bytearray()
@@ -72,12 +83,15 @@ class PairMatchDecodeTests(unittest.TestCase):
         return cls.render(["-frames:v", "1", "-c:v", "mjpeg", "-q:v", "2", "-f", "image2pipe", "pipe:1"], [image])
 
     @classmethod
-    def mp4(cls, frames, *, video_filter=None, faststart=False):
+    def mp4(cls, frames, *, video_filter=None, faststart=False, b_frames=2, edit_list=True, offset=0):
         with TemporaryDirectory(prefix="director-pair-fixture-") as temporary:
             movie = Path(temporary) / "fixture.mp4"
             filters = ["-vf", video_filter] if video_filter else []
             flags = ["-movflags", "+faststart"] if faststart else []
-            cls.render([*filters, "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", *flags, str(movie)], frames)
+            cls.render([*filters, "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p",
+                        "-bf", str(b_frames), "-x264-params", "b-adapt=0:scenecut=0",
+                        "-fps_mode", "passthrough", "-enc_time_base", "-1", "-movie_timescale", "12000",
+                        "-use_editlist", str(int(edit_list)), "-output_ts_offset", str(offset), *flags, str(movie)], frames)
             return movie.read_bytes()
 
     @classmethod
@@ -89,13 +103,42 @@ class PairMatchDecodeTests(unittest.TestCase):
     def test_matches_a_late_frame_in_a_clip_with_its_index_at_the_end(self):
         self.assertLess(self.clip.index(b"mdat"), self.clip.index(b"moov"))
         self.assertIsNone(verify_motion_pair(self.still, self.clip))
+        self.assert_locator(self.clip, 3, 4, 3 / 12, 4 / 12)
+
+    def assert_locator(self, clip, index, count, start, end):
+        found = locate_motion_frame(self.still, clip)
+        self.assertEqual(found["frame_index"], index)
+        self.assertEqual(found["frame_count"], count)
+        self.assertAlmostEqual(found["starts_at"], start, places=6)
+        self.assertLess(start, found["seconds"])
+        self.assertLess(found["seconds"], end)
+
+    def test_keeps_presentation_times_for_variable_frame_spacing(self):
+        frames = [*self.motion, pattern(shift=22)]
+        # Presented at ticks 0, 1, 3, 6 and 9. FFmpeg 7.1 can write a VFR
+        # edit list ending at the last packet's start, so omit that list here.
+        clip = self.mp4(frames, video_filter="setpts='if(lt(N,2),N,3*N-3)'", b_frames=0, edit_list=False)
+        self.assert_locator(clip, 3, 5, 6 / 12, 9 / 12)
+
+    def test_keeps_a_positive_presentation_offset(self):
+        clip = self.mp4(self.motion, offset=0.5)
+        self.assert_locator(clip, 3, 4, 0.5 + 3 / 12, 0.5 + 4 / 12)
+
+    def test_selects_best_match_even_when_an_earlier_candidate_passes(self):
+        near_match = pattern(bright=6)
+        earlier = self.mp4([near_match, *self.motion[:2]])
+        self.assert_locator(earlier, 0, 3, 0, 1 / 12)
+        sequence = self.mp4([near_match, *self.motion])
+        self.assert_locator(sequence, 4, 5, 4 / 12, 5 / 12)
 
     def test_different_contents_fail_even_with_identical_dimensions(self):
         for label, image in [("different scene", pattern(shift=16)),
                              ("brightness shift", pattern(bright=24)),
                              ("nearly isoluminant recolor", pattern(recolor=True))]:
-            with self.subTest(label=label), self.assertRaisesRegex(ValueError, "does not contain a frame"):
-                verify_motion_pair(self.jpeg(image), self.clip)
+            still = self.jpeg(image)
+            for match in (verify_motion_pair, locate_motion_frame):
+                with self.subTest(label=label, match=match.__name__), self.assertRaisesRegex(ValueError, "does not contain a frame"):
+                    match(still, self.clip)
 
     def test_refuses_another_video_track_or_attached_cover(self):
         with TemporaryDirectory(prefix="director-multi-video-") as directory:
@@ -109,8 +152,9 @@ class PairMatchDecodeTests(unittest.TestCase):
                 subprocess.run([FFMPEG, "-v", "error", "-nostdin", "-i", str(clip), "-i", str(extra),
                                 "-map", "0:v", "-map", "1:v", "-c", "copy", *flags, str(target)],
                                check=True, capture_output=True, timeout=15)
-                with self.subTest(extra=extra.name), self.assertRaisesRegex(ValueError, "MP4"):
-                    verify_motion_pair(self.still, target.read_bytes())
+                for match in (verify_motion_pair, locate_motion_frame):
+                    with self.subTest(extra=extra.name, match=match.__name__), self.assertRaisesRegex(ValueError, "MP4"):
+                        match(self.still, target.read_bytes())
 
     def test_refuses_different_display_aspect_ratios(self):
         clip = self.mp4(self.motion, video_filter="setsar=4/3")
