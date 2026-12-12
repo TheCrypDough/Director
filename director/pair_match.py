@@ -50,12 +50,15 @@ def _decode(binary, data, *, clip):
     # open an arbitrary file or fetch a remote resource.
     source = (["-f", "mov", "-enable_drefs", "0", "-read_ahead_limit", "-1", "-i", "cache:pipe:0"]
               if clip else ["-f", "mjpeg", "-i", "pipe:0"])
+    # YUV4MPEG accepts one video stream. Include any second track (even
+    # cover art) to fail closed when verification and playback could differ.
+    streams = ["-map", "0:V:0", "-map", "0:v:1?"] if clip else ["-map", "0:V:0"]
     limit = _MAX_CLIP_FRAMES + 1 if clip else 1
     command = [
         binary, "-hide_banner", "-nostdin", "-loglevel", "error", "-xerror",
         "-protocol_whitelist", "cache,pipe" if clip else "pipe",
         "-max_alloc", "134217728", "-max_pixels", "12000000", "-threads", "1", "-err_detect", "explode",
-        *source, "-map", "0:V:0", "-filter_threads", "1", "-vf",
+        *source, *streams, "-filter_threads", "1", "-vf",
         rf"setsar=sar=if(gt(sar\,0)\,sar\,1):max=10000,scale={_WIDTH}:{_HEIGHT}:flags=area:out_range=full",
         "-frames:v", str(limit), "-fps_mode", "passthrough", "-threads", "1", "-pix_fmt", "yuv420p",
         "-f", "yuv4mpegpipe", "pipe:1",

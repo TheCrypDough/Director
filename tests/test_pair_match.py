@@ -97,6 +97,21 @@ class PairMatchDecodeTests(unittest.TestCase):
             with self.subTest(label=label), self.assertRaisesRegex(ValueError, "does not contain a frame"):
                 verify_motion_pair(self.jpeg(image), self.clip)
 
+    def test_refuses_another_video_track_or_attached_cover(self):
+        with TemporaryDirectory(prefix="director-multi-video-") as directory:
+            clip = Path(directory) / "motion.mp4"
+            cover = Path(directory) / "cover.jpg"
+            clip.write_bytes(self.clip)
+            cover.write_bytes(self.still)
+            for extra in (clip, cover):
+                target = Path(directory) / (extra.stem + "-multi.mp4")
+                flags = ["-disposition:v:1", "attached_pic"] if extra == cover else []
+                subprocess.run([FFMPEG, "-v", "error", "-nostdin", "-i", str(clip), "-i", str(extra),
+                                "-map", "0:v", "-map", "1:v", "-c", "copy", *flags, str(target)],
+                               check=True, capture_output=True, timeout=15)
+                with self.subTest(extra=extra.name), self.assertRaisesRegex(ValueError, "MP4"):
+                    verify_motion_pair(self.still, target.read_bytes())
+
     def test_refuses_different_display_aspect_ratios(self):
         clip = self.mp4(self.motion, video_filter="setsar=4/3")
         with self.assertRaisesRegex(ValueError, "display aspect ratios differ"):

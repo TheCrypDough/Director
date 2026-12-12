@@ -79,6 +79,16 @@ class PairImportTests(unittest.TestCase):
         self.assertEqual(self.catalog.count(), 2)
         self.assertEqual(list(self.desk.dir.iterdir()), [self.desk.clip_path(clip["id"])])
 
+    def test_replaying_original_keeps_existing_trim_with_same_source(self):
+        self.import_pair()
+        still_id = "shot-" + hashlib.sha256(JPEG).hexdigest()[:20]
+        self.desk.import_clip_bytes({"title": "Shorter edit", "source_url": URL}, OTHER_CLIP)
+        before = self.desk.matched_clips(still_id)
+        self.assertEqual(len(before), 2)
+        self.assertEqual(self.import_pair(), {"imported": 0, "enriched": 0})
+        self.assertEqual(self.desk.matched_clips(still_id), before)
+        self.assertEqual(self.catalog.count(), 3)
+
     def test_existing_still_and_desk_movie_receive_missing_source_and_film(self):
         still = self.import_still()
         clip = self.desk.import_clip_bytes({"title": "Earlier motion caption", "source_url": "https://example.com/"},

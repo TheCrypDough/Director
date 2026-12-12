@@ -3074,6 +3074,13 @@ function writeDeck(file, images, stem) {
   if (pairResult.shotdeck_inbox?.processed_pairs) {
     await page.locator('#inbox-process-status').filter({hasText: 'Verified 1 motion pair.'}).waitFor();
   } else if (pairResult.status === 'already_running') {
+    const pairDeadline = Date.now() + 20000;
+    let saved = false;
+    while (!saved && Date.now() < pairDeadline) {
+      saved = (await api('/api/shots?collection=shotdeck&motion=matched')).shots.some(s => s.shotdeck_id === 'PAIR3456');
+      if (!saved) await delay(250);
+    }
+    assert(saved, 'Scheduled inbox processing should commit the pair before reloading');
     await page.reload();
   }
   await page.getByRole('link', {name: 'View stills with matching clips'}).waitFor();

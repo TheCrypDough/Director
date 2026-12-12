@@ -60,12 +60,14 @@ def _link_clip(db, desk, shot_id, asset, digest, before, code, source_url, film)
     if (_source_ids(before) | _source_ids(shot)) - {code} or shot.get("provenance_kind") == "shotdeck_reference":
         raise ValueError("This motion clip already has a different ShotDeck identity.")
 
-    # Include legacy links with percent-encoded IDs when looking for nearby conflicts.
-    candidates = db.execute("""SELECT shot.payload FROM desk.clips AS clip
-        CROSS JOIN shots AS shot ON shot.id=clip.shot WHERE clip.shot<>?
-        AND (instr(shot.payload, ?) OR instr(shot.payload, '%'))""", (shot_id, code))
-    if any(code in _source_ids(json.loads(payload)) for payload, in candidates):
-        raise ValueError("A different motion clip already uses this ShotDeck shot ID.")
+    # Replaying an already linked original must work even when the user has
+    # retained trims with the same source. Only new claims need a conflict check.
+    if exact_motion_source_id(before) != code:
+        candidates = db.execute("""SELECT shot.payload FROM desk.clips AS clip
+            CROSS JOIN shots AS shot ON shot.id=clip.shot WHERE clip.shot<>?
+            AND (instr(shot.payload, ?) OR instr(shot.payload, '%'))""", (shot_id, code))
+        if any(code in _source_ids(json.loads(payload)) for payload, in candidates):
+            raise ValueError("A different motion clip already uses this ShotDeck shot ID.")
 
     history = retained_shotdeck_source(shot)
     if history is None:
