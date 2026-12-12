@@ -18,7 +18,7 @@ Save subsequent exports in `shotdeck-inbox` in your Director data folder. The no
 
 For a batch of local exports, open **Shot sources** and select **Process inbox**. It checks up to 32 ready exports and works in offline mode. A deck ZIP, a JPEG and MP4 pair, or an MP4 with its metadata file each count as one export. Director finishes the current export if the batch exceeds 30 seconds. It skips web feeds and shows completed work, ready exports left, and files awaiting retry. Select it again if more exports are ready.
 
-To save exports directly to a different folder, create a folder dedicated to ShotDeck deck ZIPs. In the Director desktop window, select **Choose inbox folder** and choose that folder. Select it as the save destination when you download a deck in your browser. **Shot sources** shows the selected folder name and any import errors. If the folder becomes unavailable, Director retries it when it returns. **Use workspace inbox** switches back to `shotdeck-inbox`. Previously imported frames, metadata and canvas pins stay in the workspace.
+To save exports directly to a different folder, create a folder dedicated to ShotDeck exports. In the Director desktop window, select **Choose inbox folder** and choose that folder. Select it as the save destination when you download a deck in your browser. **Shot sources** shows the selected folder name and any import errors. If the folder becomes unavailable, Director retries it when it returns. **Use workspace inbox** switches back to `shotdeck-inbox`. Previously imported frames, metadata and canvas pins stay in the workspace.
 
 For a headless workspace, use the desktop command listed below with `--set-shotdeck-inbox` followed by the absolute folder path, and `--data-dir` followed by the workspace path. For example, on Windows run `Director-MCP.exe --set-shotdeck-inbox "C:\ShotDeck exports" --data-dir "C:\Director workspace"`. In a source checkout, use `python desktop_launcher.py` with those arguments. Use `--reset-shotdeck-inbox` with the same data directory to restore the workspace inbox. The choice persists across restarts and applies to `--sync`, **Refresh now**, and scheduled refreshes.
 
@@ -89,7 +89,7 @@ Director reads the ID from the names and uses FFmpeg to compare the JPEG with de
 
 Automatic pairing accepts JPEGs up to 16 MiB and non-fragmented MP4s up to 32 MiB with one video track, no embedded cover art and 3 to 1,200 frames. The decoder limits each image to 12 megapixels and each verification pass to eight seconds. The still and clip must have similar aspect ratios, and the clip must show motion. Director compares brightness, color and image structure. It declines ambiguous images and conflicting shot IDs. It never changes the files in your inbox.
 
-**When an MP4 lacks a matching JPEG filename**, use a metadata file instead. This also works for a shot that is too dark or static to verify visually. For `council.mp4`, name the sidecar `council.mp4.metadata.json`. Place the sidecar in the inbox **before the first import** to override filename matching. A later sidecar cannot replace a saved source ID. If you imported a misnamed pair, move those files out of the inbox and archive the incorrect entries. Keep the original workspace intact. Use the desktop workspace selector to open a fresh workspace, then import the correctly named originals there. If you have a workspace backup from before the import, you can open a separate copy of that backup instead.
+**When an MP4 lacks a matching JPEG filename**, [match it to a saved still](#import-by-filename) or use a metadata file. This also works for a shot that is too dark or static to verify visually. For `council.mp4`, name the sidecar `council.mp4.metadata.json`. Place the sidecar in the inbox **before the first import** to override filename matching. A later sidecar cannot replace a saved source ID. If you imported a misnamed pair, move those files out of the inbox and archive the incorrect entries. Keep the original workspace intact. Use the desktop workspace selector to open a fresh workspace, then import the correctly named originals there. If you have a workspace backup from before the import, you can open a separate copy of that backup instead.
 
 ```json
 {
@@ -113,7 +113,7 @@ Choose **Arrivals** in the navigation rail. The count shows unread original Shot
 
 For a manual import, select **Shot library** and **ShotDeck**, then **Import from ShotDeck** or **Choose JPEGs or ZIPs**. Select one or more JPEGs in the same picker as deck ZIPs. Keep the original filename with the eight-character shot ID, such as `Film_AB12CD34.jpg`. Director records the ID from the filename and computes the checksum locally. A filename is a label supplied by the user. Director makes no request to the publisher to authenticate it. Renamed images without the ID require the inbox method below or a deck ZIP.
 
-For unattended intake, save an original JPEG and its metadata file in the inbox. Use the complete filename plus `.metadata.json`, for example `scene.jpg.metadata.json`. Replace the example checksum and shot link with the values for your file. An ID in the original filename must agree with the link. The same optional fields used for deck frames are available.
+For unattended intake with custom labels or a renamed file, save an original JPEG and its metadata file in the inbox. Use the complete filename plus `.metadata.json`, for example `scene.jpg.metadata.json`. Replace the example checksum and shot link with the values for your file. An ID in the original filename must agree with the link. The same optional fields used for deck frames are available.
 
 ```json
 {
@@ -124,7 +124,24 @@ For unattended intake, save an original JPEG and its metadata file in the inbox.
 }
 ```
 
-The inbox waits for the metadata file when a still arrives alone. For automatic pairing with a matching MP4, omit both metadata files and keep the two original names. If you provide separate metadata files for both, Director processes each export independently. A single original JPEG is limited to 16 MiB. Repeated imports of identical bytes preserve the existing record and read status.
+With **Import by filename** off, the inbox waits for a metadata file when a still arrives alone. For automatic pairing with a matching MP4, omit both metadata files and keep the two original names. If you provide separate metadata files for both, Director processes each export independently. A single original JPEG is limited to 16 MiB. Repeated imports of identical bytes preserve the existing record and read status.
+
+### Import by filename
+
+1. Use the workspace inbox or select **Choose inbox folder** in the desktop window. Choose a dedicated folder, since this option also processes matching files already there.
+2. In **Shot sources**, turn on **Import by filename**. The choice starts off and resets when you switch folders. The current folder keeps its setting across desktop restarts and scheduled checks.
+3. Save the original `Film_AB12CD34.jpg` there. Keep the underscore and eight uppercase letters or digits. Director imports it without a metadata file. Check **Arrivals** and add any missing framing in the inspector.
+4. Save the original `Film_AB12CD34.mp4` in the inbox when available. If the JPEG is already in the library, Director can match the MP4 even when the JPEG is no longer in the inbox. It checks the exact ID and compares decoded frames with the saved original. A new standalone clip inherits known framing, shot classifications, release year, media type and source timecode from the matching still. It has its own playback position and notes.
+
+**If the MP4 arrives first**, it waits without holding up other files. If the two originals are present together, Director verifies them as a pair before saving either one. Select **Process inbox** to check now. When a ZIP or a JPEG with metadata provides a missing still, the next check can match the waiting clip. Restore an archived still before trying to link another clip.
+
+**When you supply metadata**, copy it into the folder before the corresponding media. Director uses those instructions during import. Late metadata can fill gaps, but it does not replace saved titles or user edits. Use **Edit shot metadata** for corrections. Resolve duplicate filenames and ambiguous IDs before importing. A filename alone cannot authenticate a source.
+
+Turning off **Import by filename** keeps the saved library and leaves the originals in place. Deck ZIPs, explicit metadata imports and matching JPEG/MP4 pairs still work. No option signs in to the publisher or retrieves member files.
+
+### Sort by shot time
+
+Filter to a film and select **Shot time** in the library sort menu. Director orders recorded positions from earliest to latest and shows them under the images. Frame numbers are compared using the nominal rate saved with each shot. Equal positions show newer imports first. Untimed and invalid positions follow the timed shots. Use **Find frame in clip** for the corresponding position within a local MP4.
 
 ## Private ShotDeck feed
 

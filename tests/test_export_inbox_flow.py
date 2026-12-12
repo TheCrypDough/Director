@@ -215,6 +215,8 @@ class ExportInboxFlowTests(unittest.TestCase):
                 status = self.change_inbox(workspace, "--set-shotdeck-inbox", watched)
                 self.assertTrue(status["custom_folder"])
                 exposed = request_json(origin, "/api/sources")["shotdeck_inbox"]
+                self.assertRegex(exposed["folder_token"], r"^[a-f0-9]{32}$")
+                self.assertNotEqual(exposed.pop("folder_token"), default["folder_token"])
                 self.assertEqual(exposed, {"folder": watched.name, "custom_folder": True,
                                            "imported_decks": 0, "retrying": 0, "last_error": ""})
 

@@ -82,6 +82,33 @@ def _link_clip(db, desk, shot_id, asset, digest, before, code, source_url, film)
         db.execute("UPDATE shots SET payload=? WHERE id=?", (json.dumps(shot), shot_id))
 
 
+def _shotdeck_source_url(film, code):
+    if not isinstance(film, str) or not 1 <= len(film) <= 300 or not film.isprintable() or not clean(film):
+        raise ValueError("Provide the film title from the ShotDeck export.")
+    source_url = f"https://shotdeck.com/shots?shotId={code}"
+    if not isinstance(code, str) or not SOURCE_SHOT.fullmatch(source_url):
+        raise ValueError("Provide the exact ShotDeck shot ID.")
+    return source_url
+
+
+def _import_verified_motion(catalog, *, mp4, film, code, source_url, complete, store_still=None, labels=None):
+    rights = dict(source_name="ShotDeck official motion export", source_url=source_url,
+                  license=REFERENCE_RIGHTS, license_url="",
+                  attribution="Motion footage rights remain with the respective owners.",
+                  metadata_origin="User-supplied ShotDeck motion export.")
+    motion_metadata = dict(title=film, film=film, original_provenance=rights, **rights, **(labels or {}))
+    movie_digest = hashlib.sha256(mp4).hexdigest()
+    desk = Desk(catalog.data_dir, catalog)
+
+    def store_companion(db, rollback, clip, asset, previous_clip):
+        _link_clip(db, desk, clip["id"], asset, movie_digest, previous_clip or {}, code, source_url, clean(film, 300))
+        if store_still is not None:
+            store_still(db, rollback)
+
+    desk.import_clip_bytes(motion_metadata, mp4, verify_full=True, store_companion=store_companion,
+                           complete=lambda db, shot: complete(db))
+
+
 def import_motion_pair(catalog, *, jpeg, mp4, filename, film, code, complete):
     """Import original media and call complete(db) before the shared commit."""
     if not isinstance(filename, str) or not 1 <= len(filename) <= 255 or not filename.isprintable():
@@ -89,11 +116,7 @@ def import_motion_pair(catalog, *, jpeg, mp4, filename, film, code, complete):
     name = PureWindowsPath(filename)
     if name.name != filename or name.suffix.lower() not in {".jpg", ".jpeg"}:
         raise ValueError("Provide the original ShotDeck JPEG filename without a directory.")
-    if not isinstance(film, str) or not 1 <= len(film) <= 300 or not film.isprintable() or not clean(film):
-        raise ValueError("Provide the film title from the ShotDeck export.")
-    source_url = f"https://shotdeck.com/shots?shotId={code}"
-    if not isinstance(code, str) or not SOURCE_SHOT.fullmatch(source_url):
-        raise ValueError("Provide the exact ShotDeck shot ID.")
+    source_url = _shotdeck_source_url(film, code)
     if len(jpeg) > MAX_IMAGE:
         raise ValueError("Images must be 16 MB or smaller.")
     framing = check_jpeg(jpeg, filename)
@@ -103,18 +126,11 @@ def import_motion_pair(catalog, *, jpeg, mp4, filename, film, code, complete):
         labels["shot_size"] = framing
 
     jpeg_digest = hashlib.sha256(jpeg).hexdigest()
-    movie_digest = hashlib.sha256(mp4).hexdigest()
     still_metadata = dict(title=film, film=film, original_filename=filename,
                           shotdeck_id=code, source_url=source_url, original_sha256=jpeg_digest)
-    rights = dict(source_name="ShotDeck official motion export", source_url=source_url,
-                  license=REFERENCE_RIGHTS, license_url="",
-                  attribution="Motion footage rights remain with the respective owners.",
-                  metadata_origin="User-supplied ShotDeck motion export.")
-    motion_metadata = dict(title=film, film=film, original_provenance=rights, **rights)
-    desk = Desk(catalog.data_dir, catalog)
     imported = enriched = 0
 
-    def store_still(db, rollback, clip, asset, previous_clip):
+    def store_still(db, rollback):
         nonlocal imported, enriched
         if db.execute("""SELECT 1 FROM shots
             WHERE json_extract(payload, '$.provenance_kind')='shotdeck_reference'
@@ -128,7 +144,6 @@ def import_motion_pair(catalog, *, jpeg, mp4, filename, film, code, complete):
         if row and db.execute("SELECT 1 FROM desk.clips WHERE shot=?", (row[0],)).fetchone():
             raise ValueError("This JPEG is already the poster for a Desk clip.")
 
-        _link_clip(db, desk, clip["id"], asset, movie_digest, previous_clip or {}, code, source_url, film_label)
         still, added = catalog._store(still_metadata, jpeg, shotdeck=True, transaction=db, rollback=rollback)
         catalog._enrich_inbox_shot(db, still["id"], still_metadata, labels)
         payload, media = db.execute("SELECT payload, media FROM shots WHERE id=?", (still["id"],)).fetchone()
@@ -138,6 +153,6 @@ def import_motion_pair(catalog, *, jpeg, mp4, filename, film, code, complete):
         imported = int(added)
         enriched = int(not added and after != before)
 
-    desk.import_clip_bytes(motion_metadata, mp4, verify_full=True, store_companion=store_still,
-                           complete=lambda db, shot: complete(db))
+    _import_verified_motion(catalog, mp4=mp4, film=film, code=code, source_url=source_url,
+                            complete=complete, store_still=store_still)
     return {"imported": imported, "enriched": enriched}
