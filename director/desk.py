@@ -15,9 +15,9 @@ from fractions import Fraction
 from pathlib import Path
 from threading import Lock
 
-from . import clip_preview, pair_match
+from . import clip_cuts, clip_frame, clip_preview, pair_match, shot_lifecycle
 from .catalog import (DIRECTOR_ORIGINAL, FIELDS, LIST_FIELDS, MAX_IMAGE, SOURCE_TIMECODE_FIELDS,
-                      store_media, visible_shot)
+                      clean, store_media, visible_shot)
 from .reference_privacy import (PRIVATE_SHOTDECK_FIELD, exact_motion_source_id,
                                 is_private_shotdeck_reference, retained_shotdeck_source)
 from .shotdeck import RIGHTS_FIELDS, file_signature, inbox_stream, is_link
@@ -27,6 +27,9 @@ MAX_CLIP_BYTES = 32 * 1024 * 1024
 POSTER_IDENTITY_MARKER = b"\xff\xd8\xff\xfe\x00\x42"
 _MATCHED_FRAME_LOCK = Lock()
 _CLIP_PREVIEW_LOCK = Lock()
+_CLIP_FRAME_LOCK = Lock()
+_CLIP_CUTS_LOCK = Lock()
+CLIP_METADATA_FIELDS = ("film", "year", "media_type", "director", "cinematographer", "genre")
 
 
 class Desk:
@@ -245,34 +248,106 @@ class Desk:
                 return legacy_digest.decode("ascii")
         raise ValueError("The saved MP4 is missing its verified identity.")
 
-    @contextmanager
-    def clip_preview(self, shot_id):
+    def _clip_source(self, db, shot_id):
+        return db.execute("""SELECT clip.asset, shot.media, shot.digest, identity.digest, shot.payload
+            FROM active_catalog_shots AS shot
+            JOIN desk.clips AS clip ON clip.shot=shot.id
+            LEFT JOIN desk.clip_identities AS identity ON identity.shot=shot.id
+            WHERE shot.id=?""", (shot_id,)).fetchone()
+
+    def _verified_motion(self, shot_id):
         if not isinstance(shot_id, str) or not re.fullmatch(r"shot-[0-9a-f]{20}", shot_id):
             raise ValueError("Choose an active imported MP4.")
+        with self.catalog._db() as db:
+            db.execute("ATTACH DATABASE ? AS desk", (str(self.db),))
+            row = self._clip_source(db, shot_id)
+        if not row:
+            raise ValueError("Choose an active imported MP4.")
+        asset, poster, poster_digest, movie_digest, _ = row
+        available = self._available_mp4(asset)
+        workspace = self.catalog.data_dir.absolute()
+        try:
+            if (not available or str(workspace).startswith(("//", "\\\\"))
+                    or workspace.resolve(strict=True) != workspace):
+                raise ValueError("The saved MP4 is unavailable. Check the local media.")
+        except (OSError, RuntimeError):
+            raise ValueError("The saved MP4 is unavailable. Check the local media.") from None
+        digest = self._verified_clip_digest(shot_id, poster, poster_digest, movie_digest)
+        raw = self._read_frame_asset(self.file(available[0]), MAX_CLIP_BYTES, digest, "MP4")
+        return raw, row[:4], available
+
+    @contextmanager
+    def _motion_snapshot(self, shot_id):
+        raw, identity, available = self._verified_motion(shot_id)
+        # The decoder reads a private snapshot of the exact bytes whose digest was checked.
+        with tempfile.TemporaryDirectory(prefix="director-clip-") as directory:
+            path = Path(directory) / "input.mp4"
+            path.write_bytes(raw)
+            del raw
+            yield path, identity, available
+
+    def clip_cuts(self, shot_id):
+        if not _CLIP_CUTS_LOCK.acquire(blocking=False):
+            raise ValueError("Director is checking another clip for cuts. Try again in a moment.")
+        try:
+            with self._motion_snapshot(shot_id) as (path, _, _):
+                return clip_cuts.find_cuts(path)
+        finally:
+            _CLIP_CUTS_LOCK.release()
+
+    def capture_frame(self, shot_id, payload):
+        if not isinstance(payload, dict) or set(payload) - {"time_ms", "shot_size", "title"}:
+            raise ValueError("Provide a playhead position, shot type and optional title.")
+        time_ms = payload.get("time_ms")
+        if type(time_ms) is not int or not 0 <= time_ms <= clip_frame.MAX_TIME_MS:
+            raise ValueError("Choose a playhead position within the clip's video in whole milliseconds.")
+        size = payload.get("shot_size")
+        if not isinstance(size, str) or len(size) > 300 or not (shot_size := clean(size, 300)):
+            raise ValueError("Enter a shot type up to 300 characters.")
+        title = payload.get("title", "")
+        if not isinstance(title, str) or len(title) > 300:
+            raise ValueError("Enter a title up to 300 characters.")
+        if not _CLIP_FRAME_LOCK.acquire(blocking=False):
+            raise ValueError("Director is saving another clip frame. Try again in a moment.")
+        try:
+            with self._motion_snapshot(shot_id) as (path, identity, available):
+                image, index, start = clip_frame.extract(path, time_ms)
+            origin = f"director:clip-frame:{shot_id}:{index}"
+            image = clip_frame.stamp_image(image, hashlib.sha256(origin.encode()).digest())
+
+            with self.catalog._lock, self.catalog._media_transaction(None, None) as (db, rollback):
+                db.execute("ATTACH DATABASE ? AS desk", (str(self.db),))
+                db.execute("BEGIN IMMEDIATE")
+                current = self._clip_source(db, shot_id)
+                if not current or current[:4] != identity or self._available_mp4(current[0]) != available:
+                    raise ValueError("The source clip changed. Reopen the clip and try again.")
+                source = json.loads(current[4])
+                metadata = {key: source.get(key, "") for key in CLIP_METADATA_FIELDS + RIGHTS_FIELDS}
+                metadata.update(origin=origin, shot_size=shot_size,
+                                title=clean(title, 300) or f"{source.get('title') or 'Clip'} · Frame",
+                                metadata_origin="Local clip frame with shot type chosen at capture.")
+                capture = {"source_clip_id": shot_id, "source_clip_time_ms": time_ms,
+                           "source_clip_frame_ms": float(start * 1000)}
+                for field in ("original_provenance", "prior_provenance"):
+                    if isinstance(source.get(field), dict):
+                        metadata[field] = capture[field] = source[field]
+                if is_private_shotdeck_reference(source):
+                    metadata[PRIVATE_SHOTDECK_FIELD] = True
+                shot, created = self.catalog._store(metadata, image, user_import=True,
+                                                    transaction=db, rollback=rollback, capture=capture)
+                state = db.execute("SELECT state, changed_at FROM shot_lifecycle WHERE id=?", (shot["id"],)).fetchone()
+                if state:
+                    shot_lifecycle.with_state(shot, *state)
+            return {"shot": shot, "created": created}
+        finally:
+            _CLIP_FRAME_LOCK.release()
+
+    @contextmanager
+    def clip_preview(self, shot_id):
         if not _CLIP_PREVIEW_LOCK.acquire(blocking=False):
             raise ValueError("Director is preparing another preview. Try again in a moment.")
         try:
-            with self.catalog._db() as db:
-                db.execute("ATTACH DATABASE ? AS desk", (str(self.db),))
-                row = db.execute("""SELECT clip.asset, shot.media, shot.digest, identity.digest
-                    FROM active_catalog_shots AS shot
-                    JOIN desk.clips AS clip ON clip.shot=shot.id
-                    LEFT JOIN desk.clip_identities AS identity ON identity.shot=shot.id
-                    WHERE shot.id=?""", (shot_id,)).fetchone()
-            if not row:
-                raise ValueError("Choose an active imported MP4.")
-            asset, poster, poster_digest, movie_digest = row
-            movie = self.file("/clips/" + asset) if isinstance(asset, str) else None
-            workspace = self.catalog.data_dir.absolute()
-            if movie is None or movie.suffix != ".mp4" or str(workspace).startswith(("//", "\\\\")):
-                raise ValueError("The saved MP4 is unavailable. Check the local media.")
-            try:
-                if workspace.resolve(strict=True) != workspace:
-                    raise ValueError("The saved MP4 is unavailable. Check the local media.")
-            except (OSError, RuntimeError):
-                raise ValueError("The saved MP4 is unavailable. Check the local media.") from None
-            digest = self._verified_clip_digest(shot_id, poster, poster_digest, movie_digest)
-            raw = self._read_frame_asset(movie, MAX_CLIP_BYTES, digest, "MP4")
+            raw, _, _ = self._verified_motion(shot_id)
             with clip_preview.encode(raw) as preview:
                 yield preview
         finally:

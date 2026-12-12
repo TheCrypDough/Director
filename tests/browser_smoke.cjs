@@ -2062,6 +2062,32 @@ function writeDeck(file, images, stem) {
   await cardFor(soundShot).locator('.tile-video').evaluate(video => video.pause());
   check('Local clips composes with text search, survives a reload and plays real MP4 bytes');
 
+  await cardFor(soundShot).locator('.shot-title[data-inspect]').click();
+  await inspector.locator('[data-frame-toggle]').click();
+  const capture = inspector.locator('[data-frame-form]');
+  const moment = capture.locator('[data-frame-seek]').nth(1);
+  await moment.click();
+  const selectedMs = Number(await moment.getAttribute('data-frame-seek'));
+  assert.equal(Number(await capture.locator('[name=time_ms]').inputValue()), selectedMs);
+  await capture.locator('[name=shot_size]').fill('Extreme close-up');
+  await capture.locator('[name=title]').fill('Interval test chart');
+  const savedFrameReply = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/shots/' + soundShot.id + '/frame');
+  await capture.locator('[data-frame-submit]').click();
+  const captured = await (await savedFrameReply).json();
+  assert.equal(captured.created, true, captured.error);
+  assert.equal(captured.shot.source_clip_id, soundShot.id);
+  assert.equal(captured.shot.source_clip_time_ms, selectedMs);
+  assert.equal(captured.shot.shot_size, 'Extreme close-up');
+  assert.equal(captured.shot.private_shotdeck_reference, true);
+  assert.equal(captured.shot.provenance_kind, 'clip_frame');
+  await capture.locator('[data-frame-open]').click();
+  await inspector.getByRole('heading', {name: /Interval test chart/}).first().waitFor();
+  assert.equal(await inspector.locator('[data-frame-toggle]').count(), 0);
+  await page.locator('#close-dialog').click();
+  await inspector.waitFor({state:'hidden'});
+  check('a filmstrip preview saves and opens a typed private still with its original clip and playhead position');
+
   await Promise.all([
     libraryResponse('shotdeck', {motion: 'clip', q: null}),
     page.getByRole('button', {name: 'ShotDeck', exact: true}).click(),

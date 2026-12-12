@@ -1,0 +1,36 @@
+[data-frame-cuts] {
+  color: var(--muted);
+  font-size: 13px;
+  min-width: 0;
+  grid-column: 1 / -1;
+}
+.clip-filmstrip {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  padding: 5px 3px;
+  scrollbar-width: thin;
+}
+.clip-filmstrip button {
+  display: grid;
+  gap: 4px;
+  flex: 0 0 clamp(76px, 18%, 116px);
+  align-content: end;
+  border: none;
+  background: none;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.clip-filmstrip canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 120px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+}
+.clip-filmstrip button:is(:hover, :focus-visible) { color: var(--accent); }
+.clip-filmstrip button:is(:hover, :focus-visible) canvas { border-color: var(--accent); }

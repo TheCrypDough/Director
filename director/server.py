@@ -179,6 +179,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         path = unquote(parsed.path)
         method = "GET" if self.command == "HEAD" else self.command
+        clip_action = re.fullmatch(r"/api/shots/([^/]+)/(frame|cuts)", path) if method == "POST" else None
         params = {}
         for key, value in parse_qsl(parsed.query, keep_blank_values=True, max_num_fields=80):
             if path == "/api/shots" and method == "GET" and key in FACET_FIELDS:
@@ -202,7 +203,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json":
                 return self.reply({"error": "Expected JSON."}, 415)
             size = int(self.headers.get("Content-Length", "0"))
-            limit = {"/api/desk/clip-preview": 4096, "/api/desk/guide-media": 256 * 1024,
+            limit = 4096 if clip_action else {"/api/desk/clip-preview": 4096, "/api/desk/guide-media": 256 * 1024,
                      "/api/live/board": 4096, "/api/live/image": 4096, "/api/live/edit": 128 * 1024,
                      "/api/live/matches": 32 * 1024}.get(path, MAX_BODY)
             if not 0 <= size <= limit:
@@ -256,6 +257,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(server.title_details.save(params))
         if path == "/api/shots" and method == "POST":
             return self.reply(server.catalog.import_shot(params), 201)
+        if clip_action:
+            shot_id, action = clip_action.groups()
+            if action == "frame":
+                result = server.desk.capture_frame(shot_id, params)
+                return self.reply(result, 201 if result["created"] else 200)
+            if params:
+                raise ValueError("Choose a saved local clip to find cuts.")
+            return self.reply(server.desk.clip_cuts(shot_id))
         if path.startswith("/api/shots/") and method == "GET":
             shot = server.catalog.get(path.removeprefix("/api/shots/"))
             return self.reply(shot or {"error": "Shot not found."}, 200 if shot else 404)

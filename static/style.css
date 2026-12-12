@@ -1094,6 +1094,130 @@ dialog.wide {
 .inspection-media .inspection-still-unavailable {
   min-height: clamp(120px, 26vw, 240px);
 }
+.frame-capture {
+  position: relative;
+  margin-block: 10px 16px;
+}
+.frame-capture-trigger:has([aria-expanded="true"]) {
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-end: 7px;
+}
+.frame-capture-trigger [aria-expanded="true"] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  min-width: 34px;
+  min-height: 32px;
+  padding: 6px;
+}
+.frame-capture-trigger [aria-expanded="true"]:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+.frame-capture-form {
+  display: grid;
+  gap: 12px;
+  padding: 13px 16px 16px;
+  background: var(--shade);
+  border: 1px solid var(--edge-soft);
+  border-radius: 6px;
+}
+.frame-capture-head,
+.frame-capture-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.frame-capture-head {
+  border-bottom: 1px solid var(--edge-soft);
+  padding-block-end: 9px;
+  padding-inline-end: 32px;
+}
+.frame-capture-head h3,
+.frame-capture-note,
+.frame-capture-status {
+  margin: 0;
+}
+.frame-capture-timecode {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.22rem;
+  line-height: 1;
+}
+.frame-capture-position {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(8rem, 10rem) auto;
+  align-items: end;
+  gap: 7px 12px;
+}
+.frame-capture-form label {
+  display: block;
+  color: var(--ink);
+  font-size: 0.875rem;
+  min-width: 0;
+}
+.frame-capture-form label input {
+  display: block;
+  width: 100%;
+  margin-block-start: 4px;
+  font-size: 0.9375rem;
+}
+.frame-capture-position [name="time_ms"] {
+  background: var(--pane);
+  font-variant-numeric: tabular-nums;
+  padding-block: 7px;
+}
+.frame-capture-scrub input[type="range"] {
+  padding: 0;
+  height: 37px;
+  accent-color: var(--accent);
+  background: transparent;
+  border: 0;
+}
+.frame-capture-fields {
+  gap: 8px 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.frame-capture-fields input:not([type="checkbox"]) {
+  background: var(--pane);
+}
+.frame-capture-actions {
+  justify-content: start;
+}
+.frame-capture-note {
+  flex: 1 1 14rem;
+  font-size: 0.8125rem;
+}
+.frame-capture-status {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.frame-capture-status:empty {
+  position: absolute;
+}
+.frame-capture-status.error {
+  color: var(--issue);
+}
+.detail-view:has([data-frame-toggle][aria-expanded="true"]) .inspection-media video {
+  max-height: 34vh;
+}
+@media (max-width: 540px) {
+  .frame-capture-form {
+    padding-inline: 12px;
+  }
+  .frame-capture-position {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .frame-capture-scrub {
+    grid-column: 1 / -1;
+  }
+  .frame-capture-fields {
+    grid-template-columns: 1fr;
+  }
+}
 .matched-motion {
   margin-block: 12px 16px;
 }
