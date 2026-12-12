@@ -1,4 +1,5 @@
 import {mountSharing} from "./sharing.js";
+import { takePlayer } from "./take-player.js";
 import { dragPin, movePin, pinDrag, shotDrag, transferPinDrag } from "./canvas-dock.js";
 import { changeProjectLifecycle, projectOptions } from "./project-folders.js";
 import { mountContactSheet } from "./contact-sheet.js";
@@ -73,20 +74,20 @@ function frameEditor(ctx, id) {
   const index = board.frames.findIndex((f) => f.id === id);
   if (index < 0) return;
   const f = board.frames[index];
-  const linkedClip = ctx.state.desk.clips[f.production_take?.shot_id];
+  const takeId = f.production_take?.shot_id || f.shot_id;
+  const linkedClip = ctx.state.desk.clips[takeId];
   const box = modal(
     f.type === "note" ? "Canvas note" : "Shot direction",
     `<form class="stack">${source(f) ? `<img class="edit-still" src="${h(source(f))}" alt="">` : ""}<label>Title<input name="title" required value="${h(f.title)}"></label><label>Direction<textarea name="notes" rows="3">${h(f.notes)}</textarea></label>${f.type !== "note" ? `<label>Motion prompt<textarea name="prompt" rows="2">${h(f.prompt)}</textarea></label><div class="form-grid"><label>Duration (seconds)<input type="number" name="duration" value="${h(f.duration)}" min=".1" max="30" step="any" required></label><label>Sequence position<input type="number" min="1" max="${board.frames.length}" name="position" value="${index + 1}"></label></div>` : ""}<div class="form-grid"><label>Canvas X<input type="number" name="x" value="${h(f.x)}" step="any"></label><label>Canvas Y<input type="number" name="y" value="${h(f.y)}" step="any"></label></div><div class="row spread"><button type="button" class="quiet" data-remove>Unpin</button><button class="primary">Save changes</button></div></form>`,
   );
-  if (f.production_take) {
-    const link = document.createElement(linkedClip ? "a" : "p");
-    link.textContent = linkedClip ? "Play linked take" : "Linked take unavailable. Open Production to unlink it.";
-    if (linkedClip) {
-      link.href = linkedClip;
-      link.target = "_blank";
-      link.rel = "noopener";
-    }
-    $(".edit-still", box)?.after(link);
+  if (linkedClip) {
+    const link = document.createElement("a");
+    link.textContent = f.production_take ? "Play linked take" : "Play pinned clip";
+    const slot = document.createElement("div");
+    $(".edit-still", box)?.after(link, slot);
+    takePlayer(link, slot).set(takeId, linkedClip);
+  } else if (f.production_take) {
+    $(".edit-still", box)?.after("Linked take unavailable. Open Production to unlink it.");
   }
   $("form", box).onsubmit = guard(async (e) => {
     e.preventDefault();

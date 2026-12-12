@@ -147,14 +147,15 @@ def verify_workspace_reopen(directory, client):
         workspace.close()
 
 
-def verify_frame_lookup(server, get, ffmpeg, client, session):
-    """Locate a known frame through the actual desktop inbox and HTTP handler."""
+def verify_clip_playback(server, get, ffmpeg, client, session):
+    """Exercise the desktop inbox, frame lookup and temporary playback route."""
     folder = server.catalog.shotdeck_inbox_path()
     folder.mkdir(exist_ok=True)
     video = folder / "Test_FRAME123.mp4"
     args = [ffmpeg, "-nostdin", "-v", "error"]
     for command in (
-        ["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=1", "-c:v", "libx264", str(video)],
+        ["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=1",
+         "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:v", "libx264", "-c:a", "aac", str(video)],
         ["-ss", "0.5", "-i", str(video), "-frames:v", "1", "-q:v", "2", str(video.with_suffix(".jpg"))],
     ):
         subprocess.run([*args, *command], check=True, capture_output=True, timeout=15,
@@ -170,7 +171,18 @@ def verify_frame_lookup(server, get, ffmpeg, client, session):
         position = json.load(reply)
     assert position["frame_index"] == 12 and position["frame_count"] == 24, "Wrong frame in synthetic clip"
     assert abs(position["starts_at"] - 0.5) < 0.001 and 0.5 <= position["seconds"] < 13 / 24
-    return position
+    preview = urllib.request.Request(server.origin + "/api/desk/clip-preview",
+        data=json.dumps({"id": clip["id"]}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Origin": server.origin, "X-Director-Token": session["token"]})
+    with client.open(preview, timeout=30) as reply:
+        assert reply.headers.get_content_type() == "video/mp4" and reply.headers["Cache-Control"] == "no-store"
+        sample = reply.read()
+    assert sample[4:8] == b"ftyp" and b"avc1" in sample and b"mp4a" in sample
+    subprocess.run([*args, "-xerror", "-f", "mov", "-i", "pipe:0", "-map", "0:v:0", "-map", "0:a:0",
+                    "-f", "null", "-"], input=sample, capture_output=True, check=True, timeout=15,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    assert get(clip["url"]) == video.read_bytes(), "Playback preview changed the imported MP4"
+    return {"matched_frame": position, "clip_preview": "avc1+mp4a-original-preserved"}
 
 
 def self_test(output):
@@ -257,7 +269,7 @@ def self_test(output):
                 if frozen:
                     result["image_search_runtime"] = verify_image_search_runtime()
                 if ffmpeg := shutil.which("ffmpeg"):
-                    result["matched_frame"] = verify_frame_lookup(server, get, ffmpeg, client, session)
+                    result.update(verify_clip_playback(server, get, ffmpeg, client, session))
             finally:
                 server.shutdown()
                 thread.join(timeout=3)

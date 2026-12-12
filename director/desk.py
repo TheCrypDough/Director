@@ -10,12 +10,12 @@ import subprocess
 import tempfile
 import uuid
 from collections import defaultdict
-from contextlib import ExitStack, closing, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from fractions import Fraction
 from pathlib import Path
 from threading import Lock
 
-from . import pair_match
+from . import clip_preview, pair_match
 from .catalog import (DIRECTOR_ORIGINAL, FIELDS, LIST_FIELDS, MAX_IMAGE, SOURCE_TIMECODE_FIELDS,
                       store_media, visible_shot)
 from .reference_privacy import (PRIVATE_SHOTDECK_FIELD, exact_motion_source_id,
@@ -26,6 +26,7 @@ from .shotdeck import RIGHTS_FIELDS, file_signature, inbox_stream, is_link
 MAX_CLIP_BYTES = 32 * 1024 * 1024
 POSTER_IDENTITY_MARKER = b"\xff\xd8\xff\xfe\x00\x42"
 _MATCHED_FRAME_LOCK = Lock()
+_CLIP_PREVIEW_LOCK = Lock()
 
 
 class Desk:
@@ -194,6 +195,51 @@ class Desk:
             raise ValueError(f"The saved {label} no longer matches its catalog record.")
         return data
 
+    def _verified_clip_digest(self, shot_id, poster, poster_digest, movie_digest):
+        if movie_digest is not None:
+            return movie_digest
+        # Older imports recorded the MP4 identity inside the cataloged poster.
+        if poster == shot_id + ".jpg":
+            cover = self._read_frame_asset(self.catalog.media_dir / poster, MAX_IMAGE, poster_digest, "clip poster")
+            offset = len(POSTER_IDENTITY_MARKER)
+            legacy_digest = cover[offset:offset + 64]
+            if cover.startswith(POSTER_IDENTITY_MARKER) and re.fullmatch(rb"[0-9a-f]{64}", legacy_digest):
+                return legacy_digest.decode("ascii")
+        raise ValueError("The saved MP4 is missing its verified identity.")
+
+    @contextmanager
+    def clip_preview(self, shot_id):
+        if not isinstance(shot_id, str) or not re.fullmatch(r"shot-[0-9a-f]{20}", shot_id):
+            raise ValueError("Choose an active imported MP4.")
+        if not _CLIP_PREVIEW_LOCK.acquire(blocking=False):
+            raise ValueError("Director is preparing another preview. Try again in a moment.")
+        try:
+            with self.catalog._db() as db:
+                db.execute("ATTACH DATABASE ? AS desk", (str(self.db),))
+                row = db.execute("""SELECT clip.asset, shot.media, shot.digest, identity.digest
+                    FROM active_catalog_shots AS shot
+                    JOIN desk.clips AS clip ON clip.shot=shot.id
+                    LEFT JOIN desk.clip_identities AS identity ON identity.shot=shot.id
+                    WHERE shot.id=?""", (shot_id,)).fetchone()
+            if not row:
+                raise ValueError("Choose an active imported MP4.")
+            asset, poster, poster_digest, movie_digest = row
+            movie = self.file("/clips/" + asset) if isinstance(asset, str) else None
+            workspace = self.catalog.data_dir.absolute()
+            if movie is None or movie.suffix != ".mp4" or str(workspace).startswith(("//", "\\\\")):
+                raise ValueError("The saved MP4 is unavailable. Check the local media.")
+            try:
+                if workspace.resolve(strict=True) != workspace:
+                    raise ValueError("The saved MP4 is unavailable. Check the local media.")
+            except (OSError, RuntimeError):
+                raise ValueError("The saved MP4 is unavailable. Check the local media.") from None
+            digest = self._verified_clip_digest(shot_id, poster, poster_digest, movie_digest)
+            raw = self._read_frame_asset(movie, MAX_CLIP_BYTES, digest, "MP4")
+            with clip_preview.encode(raw) as preview:
+                yield preview
+        finally:
+            _CLIP_PREVIEW_LOCK.release()
+
     def matched_frame(self, still_id, clip_id):
         if (still_id == clip_id or any(not isinstance(sid, str) or not re.fullmatch(r"shot-[0-9a-f]{20}", sid)
                                        for sid in (still_id, clip_id))):
@@ -221,15 +267,7 @@ class Desk:
         if not _MATCHED_FRAME_LOCK.acquire(blocking=False):
             raise ValueError("Director is checking another frame. Try again in a moment.")
         try:
-            if movie_digest is None:
-                # Older imports recorded the MP4 identity inside the cataloged poster.
-                if poster != clip_id + ".jpg":
-                    raise ValueError("The saved MP4 is missing its verified identity.")
-                cover = self._read_frame_asset(self.catalog.media_dir / poster, MAX_IMAGE, poster_digest, "clip poster")
-                marker = len(POSTER_IDENTITY_MARKER)
-                if not cover.startswith(POSTER_IDENTITY_MARKER) or not re.fullmatch(rb"[0-9a-f]{64}", cover[marker:marker + 64]):
-                    raise ValueError("The saved MP4 is missing its verified identity.")
-                movie_digest = cover[marker:marker + 64].decode("ascii")
+            movie_digest = self._verified_clip_digest(clip_id, poster, poster_digest, movie_digest)
             jpeg = self._read_frame_asset(self.catalog.media_dir / media, MAX_IMAGE, digest, "ShotDeck JPEG")
             mp4 = self._read_frame_asset(movie_path, MAX_CLIP_BYTES, movie_digest, "MP4")
             return pair_match.locate_motion_frame(jpeg, mp4)

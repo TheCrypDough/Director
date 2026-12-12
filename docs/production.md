@@ -98,9 +98,19 @@ Choose a destination with **Use clip for**, then submit the import. Director che
 
 `POST /api/studio/boards/{id}/import-clip` accepts `video_base64`, optional `title`, and optional `higgsfield_job_id`. The append result is `{board, shot, added}` and `added` is `1` for a new pin. Supply `frame_id` and `expected_revision` to link a take to a specific frame. This returns `added: 0` and `linked` indicating whether the selected frame changed. The frame’s `production_take` holds the clip’s `shot_id` and its optional `higgsfield_job_id`. Render manifests credit the take and record its reference ID. Private render credits include a clip pin’s saved Higgsfield job ID when that clip supplies the picture, or the overriding take’s own job ID when available.
 
-`POST /api/studio/boards/{id}/import-higgsfield-clip` uses the same response and destination fields. Send a nonempty `higgsfield_job_id` in place of `video_base64`. The browser uses the current local Director origin. Verification used the current `jobs_wait` schema and a synthetic completed job with real MP4 bytes. A live completed-video transfer requires an authorized job and direct server connection.
+`POST /api/studio/boards/{id}/import-higgsfield-clip` uses the same response and destination fields. Send a nonempty `higgsfield_job_id` in place of `video_base64`. The browser uses the current local Director origin.
+
+On December 12, 2026, a live transfer check used the signed-in desktop session for the read-only `jobs_wait` request. An isolated Director 0.3.44 workspace downloaded the completed 1080p HEVC MP4, verified its original bytes, pinned it to a test canvas and decoded all 121 frames. The temporary workspace was removed. No new video generation was requested.
 
 `POST /api/studio/boards/{id}/attach-library-clip` accepts the saved `shot_id`, destination `frame_id` and current `expected_revision`. The response contains the updated board, the clip and whether the link changed. The project keeps one planned frame and uses the saved MP4 for its local render.
+
+### Preview an imported clip
+
+An MP4 can contain video that the browser cannot decode. Open the clip in the library and choose **Make playable preview**. For a clip linked to a storyboard frame, choose **Play linked take** in Canvas or Production first. For a direct video pin, choose **Play pinned clip** in the Canvas editor. Press Play when the temporary preview is ready.
+
+Director uses FFmpeg locally to create an H.264 preview that fits within 1280 × 720. If the file includes audio, the preview carries the first audio track as stereo AAC. Previewing requires an active library clip and an FFmpeg build with the source decoder, libx264 and AAC. Director makes one preview at a time. The output must fit within 32 MiB and encoding must finish within 90 seconds.
+
+The player releases the temporary copy when you leave it. Previewing keeps the original MP4, the saved canvas and production settings unchanged. Use **Download original clip** in the clip inspector for the source file. Trims, editable project exports and film renders continue to read the original.
 
 ## Optional direct remote MCP
 

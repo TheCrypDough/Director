@@ -1,5 +1,6 @@
 // Director production panel. No provider credentials enter this module.
 import { dragShot } from './canvas-dock.js';
+import { takePlayer } from './take-player.js';
 import { guidedHiggsfieldVideo } from './higgsfield-video-form.js';
 import { useReplyInProduction } from './production-reply.js';
 import { file64, guard, toast } from './ui.js';
@@ -315,8 +316,8 @@ function completedClipForm({api, accountRequest, pin, state, refreshProductionCl
   const destination = node('select');
   const destinationField = field('Use clip for', destination);
   const preview = node('a', 'Play linked take');
-  preview.target = '_blank';
-  preview.rel = 'noopener';
+  const playback = node('div');
+  const take = takePlayer(preview, playback);
   const canLinkTake = frame => frame.type !== 'note' && frame.shot_id;
   const selected = (current = activeBoard()) => current?.frames.find(frame => frame.id === destination.value && canLinkTake(frame));
   const updateDestinations = () => {
@@ -385,10 +386,8 @@ function completedClipForm({api, accountRequest, pin, state, refreshProductionCl
       ? (saving ? 'Importing completed clip…' : frame ? 'Link completed Higgsfield take' : 'Import completed Higgsfield clip')
       : (saving ? 'Saving clip…' : useLibrary || frame ? 'Link take to shot' : 'Add clip to project');
     unlink.hidden = !frame?.production_take;
-    const clipUrl = state.desk.clips[frame?.production_take?.shot_id];
-    preview.hidden = !clipUrl;
-    if (clipUrl) preview.href = clipUrl;
-    else preview.removeAttribute('href');
+    const id = frame?.production_take?.shot_id;
+    take.set(id, state.desk.clips[id]);
   };
   const updateBoard = () => {
     updateDestinations();
@@ -500,11 +499,13 @@ function completedClipForm({api, accountRequest, pin, state, refreshProductionCl
     }
   });
   updateBoard();
-  form.append(sourceField, fileField, fileSize, library.element, destinationField, fields, actions, feedback);
+  form.append(sourceField, fileField, fileSize, library.element, destinationField, fields, actions, playback, feedback);
   const details = node('details', undefined, 'production-clip-return');
   details.append(node('summary', 'Add completed MP4'), form);
+  details.addEventListener('toggle', () => { if (!details.open) take.close(); });
   return {
     details,
+    dispose: take.close,
     updateBoard,
     updateControls,
     setHiggsfieldImportEnabled(enabled) {
@@ -1104,6 +1105,6 @@ export function mountProduction(container, board, ctx) {
       guided.refreshFrames();
     },
     refreshClips() { if (isActive()) clipForm.updateControls(); },
-    dispose() { alive = false; clearTimeout(timer); clearTimeout(planTimer); account.dispose(); },
+    dispose() { alive = false; clearTimeout(timer); clearTimeout(planTimer); account.dispose(); clipForm.dispose(); },
   };
 }
