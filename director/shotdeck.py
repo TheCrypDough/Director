@@ -387,17 +387,22 @@ def receive_reference_jpeg(catalog, stream, size, params):
     """Read an explicitly selected original export. Never infer its ID from an unrelated image."""
     from .catalog import MAX_IMAGE
 
-    filename = params.get("filename", "")
-    name = PAIR_NAME.fullmatch(filename)
-    if (not name or not filename.lower().endswith(JPEG_SUFFIXES) or not name[1].strip()
-            or len(filename) > 255 or not filename.isprintable()):
-        raise ValueError("Choose a JPEG with its original ShotDeck filename, such as Film_AB12CD34.jpg.")
+    # Closing with unread upload bytes can reset the Windows socket before
+    # the client receives the filename error. Keep the size gate first.
     if not 0 < size <= MAX_IMAGE:
         raise ValueError("Choose a JPEG up to 16 MiB.")
     data = stream.read(size)
     if len(data) != size:
         raise ValueError("The JPEG upload was incomplete.")
-    entry = original_jpeg_metadata(name[1].strip(), name[2], hashlib.sha256(data).hexdigest(), params.get("shot_size"))
+    fields = dict(params)
+    if len(fields) != len(params) or fields.keys() - {"filename", "shot_size"}:
+        raise ValueError("Supply a single filename and optional shot size.")
+    filename = fields.get("filename", "")
+    name = PAIR_NAME.fullmatch(filename)
+    if (not name or not filename.lower().endswith(JPEG_SUFFIXES) or not name[1].strip()
+            or len(filename) > 255 or not filename.isprintable()):
+        raise ValueError("Choose a JPEG with its original ShotDeck filename, such as Film_AB12CD34.jpg.")
+    entry = original_jpeg_metadata(name[1].strip(), name[2], hashlib.sha256(data).hexdigest(), fields.get("shot_size"))
     with catalog._lock, ExitStack() as rollback:
         with catalog._db() as db:
             db.execute("BEGIN IMMEDIATE")
