@@ -63,6 +63,48 @@ class StudioTests(unittest.TestCase):
         self.board = self.studio.handle("PUT", "/api/studio/boards/" + self.board["id"], {"board": self.board})["board"]
         return self.board
 
+    @unittest.skipUnless(ffmpeg_path(), "Requires FFmpeg")
+    def test_fit_preserves_edges_of_portrait_video_and_landscape_still_through_final_frame(self):
+        # A square cut between opposite aspect ratios. Distinct color strips
+        # mark all four original edges that a center crop would remove.
+        video = self.root / "tall.mp4"
+        image = self.root / "wide.png"
+        for path, size, width, height in [(video, "90x180", "iw", "16"), (image, "180x90", "16", "ih")]:
+            ends = f"drawbox=w={width}:h={height}:color=red:t=fill,drawbox=x=iw-{width}:y=ih-{height}:w={width}:h={height}:color=blue:t=fill"
+            subprocess.run([ffmpeg_path(), "-v", "error", "-f", "lavfi", "-i",
+                            f"color=white:s={size}:d=1:r=12,{ends}", "-threads", "1",
+                            *(["-frames:v", "1"] if path == image else ["-c:v", "libx264"]), str(path)], check=True)
+        self.catalog.source = image
+        self.studio.clip_path = lambda sid: video if sid == "clip" else None
+        self.save([{"id": "a", "shot_id": "clip", "duration": 2},
+                   {"id": "b", "shot_id": "known-shot", "duration": 2}])
+        options = self.studio._render_options(self.board, {"width": 180, "height": 180, "fps": 12,
+                                                          "framing": "fit", "include_clip_audio": True})
+        result = self.studio._render(self.board, options, {"id": "9"*32})
+        manifest = json.loads(self.studio.file(result["manifest_url"]).read_bytes())
+        self.assertEqual(manifest["framing"], "fit")
+        self.assertEqual(result["framing"], "fit")
+        raw = subprocess.check_output([ffmpeg_path(), "-v", "error", "-i", str(self.studio.file(result["url"])),
+                                       "-pix_fmt", "rgb24", "-f", "rawvideo", "-threads", "1", "-"])
+        self.assertEqual(len(raw), 48*180*180*3)
+
+        def rgb(frame, x, y):
+            n = ((frame*180+y)*180+x)*3
+            return raw[n:n+3]
+
+        for frame in (0, 23, 24, 47):
+            a, b, bar = ((90, 3), (90, 176), (10, 90)) if frame < 24 else ((3, 90), (176, 90), (90, 10))
+            self.assertGreater(rgb(frame, *a)[0], 200)
+            self.assertLess(rgb(frame, *a)[2], 45)
+            self.assertGreater(rgb(frame, *b)[2], 200)
+            self.assertLess(rgb(frame, *b)[0], 45)
+            self.assertLess(max(rgb(frame, *bar)), 20)
+            self.assertGreater(min(rgb(frame, 90, 90)), 205)
+        self.assertEqual(self.studio._render_options(self.board, {})["framing"], "fill")
+        for invalid in ["zoom", None, [], 1]:
+            with self.assertRaisesRegex(StudioError, "Fit entire shot"):
+                self.studio._render_options(self.board, {"framing": invalid})
+
     def test_order_layout_timing_and_notes_survive_reload_and_import(self):
         self.save([{"id": "a", "shot_id": "known-shot", "x": -25, "y": 132, "duration": 2.5, "notes": "hold the look"}, {"id": "b", "type": "note", "notes": "sound bridge", "x": 400, "y": -10}])
         other = Studio(self.root, self.catalog)
