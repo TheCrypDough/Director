@@ -855,6 +855,12 @@ dialog.with-canvas > .drawer.right {
   font: normal 29px var(--serif);
   margin: 0;
 }
+dialog .drawer [data-open-shot-links] { display: none; }
+.attach-shot-link { margin-block: 12px; }
+.attach-shot-link summary { cursor: pointer; font-weight: 600; }
+.attach-shot-link form { margin-top: 10px; }
+.attach-shot-link input[type="url"] { width: 100%; }
+.attach-shot-link [role="status"]:empty { display: none; }
 .drawer-title {
   font-size: 16px;
 }

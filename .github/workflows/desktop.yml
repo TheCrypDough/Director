@@ -70,12 +70,13 @@ jobs:
         if: runner.os == 'Linux' && matrix.python == '3.11'
         shell: bash
         run: |
-          node --test tests/higgsfield_video_form.test.mjs tests/knowledge_links.test.mjs tests/performer_credits.test.mjs
+          node --test tests/higgsfield_video_form.test.mjs tests/knowledge_links.test.mjs tests/performer_credits.test.mjs tests/shot_link_input.test.mjs
           npm install --prefix "$RUNNER_TEMP/director-tests" --no-audit --no-fund --ignore-scripts playwright-core@1.65.1
           export PLAYWRIGHT_MODULE="$RUNNER_TEMP/director-tests/node_modules/playwright-core"
           export BROWSER_EXECUTABLE="$(command -v google-chrome)"
           node --test tests/live_peer.test.mjs
           node tests/live_review_browser.cjs
+          node tests/shotdeck_links_browser.cjs
           node tests/browser_smoke.cjs
       - name: Install the build dependency
         if: matrix.python == '3.11'

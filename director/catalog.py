@@ -725,6 +725,45 @@ class Catalog:
             db.execute("BEGIN")
             return shot_lifecycle.page(db, params, visible_shot)
 
+    def attach_shot_link(self, params):
+        """Bind an individually reviewed deck still to a shot address, once."""
+        sid = params.get("id")
+        if (params.keys() != {"id", "original_sha256", "source_url", "confirmed"}
+                or params["confirmed"] is not True or not isinstance(sid, str)):
+            raise ValueError("Confirm that the link shows this exact still.")
+        with self._lock, self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT payload,digest,media FROM active_catalog_shots WHERE id=?", (sid,)).fetchone()
+            if not row:
+                raise ValueError("Choose a ShotDeck still in the active library.")
+            raw, digest, name = row
+            shot = json.loads(raw)
+            if (shot.get("provenance_kind") != "shotdeck_reference" or shot.get("original_sha256") != digest
+                    or name != sid + ".jpg" or Path(name).name != name):
+                raise ValueError("Only an original ShotDeck JPEG can receive a shot link.")
+            source = exact_source(params, digest)
+            if not source:
+                raise ValueError("Enter a link to an individual shot.")
+            duplicate = db.execute("""SELECT id FROM shots WHERE id<>?
+                AND json_extract(payload, '$.provenance_kind')='shotdeck_reference'
+                AND json_extract(payload, '$.shotdeck_id')=? LIMIT 1""", (sid, source["shotdeck_id"])).fetchone()
+            if duplicate:
+                raise ValueError("This link already belongs to another still. Check the library, Archive and Trash.")
+            path = self.media_dir / name
+            try:
+                info = path.lstat()
+                if is_link(self.media_dir.lstat()) or is_link(info) or not stat.S_ISREG(info.st_mode):
+                    raise ValueError("The original JPEG must be a regular file in this workspace.")
+                with path.open("rb") as stream:
+                    data = stream.read(MAX_IMAGE + 1)
+            except OSError as exc:
+                raise ValueError("Restore the original JPEG before attaching a link.") from exc
+            if len(data) > MAX_IMAGE or hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError("The local JPEG no longer matches the imported original.")
+            check_jpeg(data)
+            self._enrich_shotdeck(db, shot, source)
+            return visible_shot(shot)
+
     def update_shot(self, sid, payload):
         """Edit local descriptive metadata without rewriting provider provenance/media."""
         if not isinstance(payload, dict):

@@ -12,6 +12,7 @@ import {
   formValues,
   slug,
 } from "./ui.js";
+import { offerShotLink } from "./attach-shot-link.js";
 import { dragShot } from "./canvas-dock.js";
 import {openVisualSearch} from "./visual-search.js";
 import {mountShotPalette} from "./shot-palette.js";
@@ -505,7 +506,7 @@ async function mountMatchedClips(shelf, shot, ctx, showStill, showClip, signal) 
   }
 }
 
-function renderShotDetail(shot, ctx, box, signal) {
+function renderShotDetail(shot, ctx, box, signal, onAttached) {
   const clip = shot.motion_clip_url || ctx.state.desk.clips[shot.id];
   const active = !shot.lifecycle_state || shot.lifecycle_state === "active";
   const canSaveFrame = active && /^\/clips\/[0-9a-f]{32}\.mp4$/.test(clip);
@@ -592,6 +593,8 @@ function renderShotDetail(shot, ctx, box, signal) {
     media.after(shelf);
     mountMatchedClips(shelf, shot, ctx, showStill, showClip, signal);
   }
+  if (active && !clip && shot.provenance_kind === "shotdeck_reference" && !shot.shotdeck_id && shot.original_sha256)
+    offerShotLink(info, shot, ctx, signal, onAttached);
   mountShotPalette($(".specs", info), shot, ctx.api);
   const edit = document.createElement("button");
   edit.textContent = "Edit shot metadata";
@@ -681,7 +684,7 @@ function detail(shot, ctx, sequence = [], index = -1) {
   const inspect = match => {
     inspection?.abort();
     inspection = new AbortController();
-    renderShotDetail(match, ctx, box, inspection.signal);
+    renderShotDetail(match, ctx, box, inspection.signal, inspect);
   };
   let position = index;
   function render(source) {
@@ -839,6 +842,7 @@ async function mountLibrary(el, ctx) {
     <div class="reference-scopes" role="group" aria-label="Reference collection"><button type="button" data-reference-scope="${originalsCollection}">Director originals</button><button type="button" data-reference-scope="shotdeck">ShotDeck</button><button type="button" data-reference-scope="all">All references</button></div>
     <div class="row" id="shotdeck-actions" ${isShotDeck() ? "" : "hidden"}>
       <a href="${shotDeckNewReleases}" target="_blank" rel="noopener noreferrer">New on ShotDeck</a>
+      <button type="button" data-open-shot-links>ShotDeck links</button>
       <button type="button" id="import-deck" hidden>${icon("plus")} Import from ShotDeck</button>
     </div>
   </div>`}
