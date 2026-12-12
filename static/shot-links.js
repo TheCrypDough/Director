@@ -149,6 +149,14 @@ export function openShotLinks(ctx, initialText = "") {
     const focus = focusedRow();
     list.innerHTML = Array.from(items.values(), item => row(item, selected.has(item.source_url))).join("");
     for (const image of $$("img", list)) {
+      const key = image.closest("[data-saved-shot]").dataset.linkKey;
+      image.draggable = true;
+      image.ondragstart = event => {
+        if (reading || writing || !ctx.state.board) return event.preventDefault();
+        event.dataTransfer.clearData();
+        event.dataTransfer.setData(savedDrag, items.get(key).shot.id);
+        event.dataTransfer.effectAllowed = "copy";
+      };
       const showFallback = () => {
         image.onerror = null;
         image.hidden = true;
@@ -282,6 +290,28 @@ export function openShotLinks(ctx, initialText = "") {
       return false;
     });
   }
+
+  // Only handle drags from this dialog. Reuse the same duplicate-safe operation
+  // as the Pin button, including when the drawer starts closed.
+  const savedDrag = "application/x-director-saved-shot";
+  const dialog = box.closest("dialog");
+  const target = event => event.dataTransfer.types.includes(savedDrag) &&
+    event.target.closest("[data-canvas-toggle], #right-panel");
+  dialog.addEventListener("dragover", event => {
+    if (!target(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }, { signal });
+  dialog.addEventListener("drop", event => {
+    if (!target(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const id = event.dataTransfer.getData(savedDrag);
+    const item = [...items.values()].find(row => row.status === "ready" && row.shot?.id === id);
+    if (!item || reading || writing || !ctx.state.board) return;
+    pin([item.source_url]);
+    ctx.openCanvas();
+  }, { signal, capture: true });
 
   input.value = initialText;
   input.oninput = () => {

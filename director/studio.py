@@ -634,6 +634,8 @@ class Studio:
             shot = self.catalog.get(shot_id)
             if not shot:
                 raise StudioError("A selected shot could not be found. Refresh the library and try again.", 404)
+            if shot.get("lifecycle_state", "active") != "active":
+                raise StudioError("Restore this shot from Archive & Trash before pinning it.", 409)
             title, framing = shot["title"], shot.get("shot_size", "")
             normalized_title, normalized_framing = title.lower(), framing.lower()
             if framing and normalized_title != normalized_framing and not normalized_title.startswith(normalized_framing + " · "):

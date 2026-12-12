@@ -1,3 +1,5 @@
+.shot-links-reference img[draggable=true] { cursor: grab; }
+
 .shot-links {
   min-width: 0;
 }

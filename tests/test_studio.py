@@ -105,6 +105,16 @@ class StudioTests(unittest.TestCase):
             with self.assertRaisesRegex(StudioError, "Fit entire shot"):
                 self.studio._render_options(self.board, {"framing": invalid})
 
+    def test_stale_link_cannot_add_an_archived_shot(self):
+        catalog = Catalog(self.root)
+        self.studio.catalog = catalog
+        sid = import_deck(catalog, deck(("Film.jpg", JPEG)))["ids"][0]
+        catalog.set_shot_lifecycle(dict(action="archive", ids=[sid]))
+        with self.assertRaisesRegex(StudioError, "Restore this shot"):
+            self.studio.handle("POST", "/api/studio/boards/pin",
+                               dict(project_ids=[self.board["id"]], shot_ids=[sid]))
+        self.assertEqual(self.studio.handle("GET", "/api/studio/boards")["boards"][0]["frames"], [])
+
     def test_order_layout_timing_and_notes_survive_reload_and_import(self):
         self.save([{"id": "a", "shot_id": "known-shot", "x": -25, "y": 132, "duration": 2.5, "notes": "hold the look"}, {"id": "b", "type": "note", "notes": "sound bridge", "x": 400, "y": -10}])
         other = Studio(self.root, self.catalog)

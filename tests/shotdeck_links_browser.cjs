@@ -190,10 +190,18 @@ let browser;
   await filter('Ready');
   await status(firstCode, 'Ready').waitFor();
   const pinRequest = '/api/studio/boards/pin';
+  const image = row(firstCode).locator('img');
+  const [dragPin] = await Promise.all([response(pinRequest), image.dragTo(dialog.locator('[data-canvas-toggle]'))]);
+  assert(dragPin.ok(), await dragPin.text());
+  await drawer.waitFor();
+  assert.deepEqual(await readPins(), [ids[0]]);
+  const [repeatDrag] = await Promise.all([response(pinRequest), image.dragTo(drawer.locator('[data-drop]'))]);
+  assert.equal((await repeatDrag.json()).added, 0);
+  await drawer.getByRole('button', {name: 'Close canvas', exact: true}).click();
   const [singlePin] = await Promise.all([response(pinRequest), button(row(firstCode), 'Pin').click()]);
   assert(singlePin.ok(), await singlePin.text());
   assert.deepEqual(await readPins(), [ids[0]]);
-  await page.getByText('Added 1 pin to ' + boardTitle, {exact: true}).waitFor();
+  assert.equal((await singlePin.json()).added, 0);
   for (const code of [firstCode, secondCode]) {
     await row(code).getByRole('checkbox', {name: /^Select /}).check();
   }
