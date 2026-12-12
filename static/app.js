@@ -91,6 +91,11 @@ async function refreshDesk() {
   state.shotLayout ??= state.desk.shot_layout;
   productionPage?.refreshClips();
 }
+async function resolveGuideMedia(shots, clips) {
+  const matches = await api("/api/desk/guide-media", { shots, clips });
+  for (const [url, id] of Object.entries(matches.clips)) state.desk.clips[id] = url;
+  return matches;
+}
 async function refreshProductionClip(board) {
   const previousRevision = state.board?.revision;
   if (state.activeBoardIds.has(board.id)) rememberBoard(board);
@@ -128,11 +133,14 @@ async function selectBoard(id) {
   if (["film", "canvas"].includes(state.page)) await route();
   return true;
 }
-async function shotPins(ids, start = 0, position) {
+async function shotPins(ids, start = 0, position, requireActive = false) {
   const shots = await Promise.all(
     ids.map((id) => api("/api/shots/" + encodeURIComponent(id))),
   );
   return shots.map((shot, i) => {
+    if (requireActive && shot.lifecycle_state && shot.lifecycle_state !== "active") {
+      throw Error("Restore this reference from Archive & Trash before pinning it.");
+    }
     const n = start + i;
     const type = shot.shot_size || "";
     const normalizedTitle = shot.title.toLowerCase();
@@ -188,8 +196,9 @@ async function pin(ids, position, destination = state.board?.id) {
   }
   if (!destination) throw Error("Create or restore a project before pinning shots.");
   const path = "/api/studio/boards/" + destination;
+  const requireActive = state.page === "book";
   const { board } = await api(path);
-  board.frames.push(...await shotPins(ids, board.frames.length, position));
+  board.frames.push(...await shotPins(ids, board.frames.length, position, requireActive));
   const result = await api(path, board, "PUT");
   await finishPin(result.board, ids.length);
 }
@@ -306,7 +315,9 @@ async function route() {
       if (state.board) productionPage = mountProduction(mount, state.board, ctx);
       else mount.innerHTML = '<header class="page-head"><h1>Production</h1></header><p>Create or restore a project from Projects to open production.</p>';
     }
-    if (state.page === "book") await mountKnowledge(mount, api, shot => inspectShot(shot, ctx));
+    if (state.page === "book") {
+      await mountKnowledge(mount, api, shot => inspectShot(shot, ctx), {pin, open: openCanvas, resolve: resolveGuideMedia});
+    }
     if (state.page === "feeds") {
       sourcesPage = new AbortController();
       await mountSources(mount, ctx, sourcesPage.signal);

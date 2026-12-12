@@ -1,7 +1,16 @@
-import {guard, modal, toast} from './ui.js';
+import {closeModal, guard, modal, modalSignal, toast} from './ui.js';
+import {dragShot} from './canvas-dock.js';
+import {mountClipPreview} from './clip-preview.js';
 
 const TEXT_PAGE_SIZE = 80_000;
 const DOCUMENT_LINKS = /(?<![!\\])\[([^\[\]\r\n]+)\]\((<[^<>\r\n]+>|[^()<>\r\n]+)\)/g;
+
+function validatedMediaFragment(timing) {
+  if (!timing) return '';
+  const [start, end] = timing.slice(2).split(',').map(Number);
+  if (!Number.isFinite(start) || (end !== undefined && (!Number.isFinite(end) || end <= start))) return '';
+  return `#${timing}`;
+}
 
 export function textPageOffsets(text, markdown = false) {
   const offsets = [0];
@@ -71,7 +80,7 @@ export function referenceTarget(target, fromPath) {
   return path === fromPath ? null : {kind: 'document', path};
 }
 
-export async function mountKnowledge(container, api, inspectShot) {
+export async function mountKnowledge(container, api, inspectShot, canvas) {
   container.innerHTML = `<style>
     .knowledge{color:var(--ink);max-width:1440px;margin:auto;font:14px/1.55 var(--body)}
     .knowledge h1{font:normal 3.65rem/.98 var(--serif);letter-spacing:-.025em;margin:0 0 5px}.knowledge h2{font-size:20px;margin:0 0 12px}
@@ -85,6 +94,7 @@ export async function mountKnowledge(container, api, inspectShot) {
     .knowledge-content{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font:14px/1.7 ui-monospace,monospace;max-height:65vh;overflow:auto;padding:18px;background:var(--shade);border-radius:5px;margin-top:18px}
     .knowledge-detail img{display:block;width:100%;height:auto;margin-top:20px;max-height:80vh;object-fit:contain}.knowledge-detail a{color:var(--accent)}
     .knowledge-content button.knowledge-reference-link{display:inline;border:0;padding:0;background:transparent;color:var(--accent);text-decoration:underline;overflow-wrap:anywhere}
+    .knowledge-content a[draggable=true]{cursor:grab}.knowledge-content a[draggable=true]:active{cursor:grabbing}
     .knowledge-back{display:block;margin-bottom:12px}
     .knowledge-meta{font-size:12px;color:var(--muted);overflow-wrap:anywhere}.knowledge-tabs{display:flex;gap:8px}.knowledge-tabs [aria-pressed=true],.knowledge .knowledge-use{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
     .knowledge-error{color:var(--issue)}.knowledge-pagination{display:flex;align-items:center;gap:12px;margin:16px 0}.knowledge-empty{padding:32px;text-align:center;color:var(--muted)}
@@ -172,25 +182,59 @@ export async function mountKnowledge(container, api, inspectShot) {
     }
     return {navigation, renderPage, jumpToOffset, currentPage: () => page};
   }
-  function openClip(reference, title) {
-    const body = modal(title, '<div class="detail-view"></div>', true);
+  function openClip(reference, title, shotId) {
+    const body = modal(title, '<div class="detail-view stack"></div>', true);
+    const signal = modalSignal(body);
+    const view = body.firstElementChild;
+    const [source, timing] = reference.href.split('#');
+    window.addEventListener('hashchange', closeModal, {signal});
+    window.addEventListener('pagehide', closeModal, {signal, once: true});
     const media = document.createElement(reference.video ? 'video' : 'img');
+    media.draggable = false;
     if (reference.video) {
       media.controls = true;
       media.preload = 'metadata';
       media.playsInline = true;
-      body.closest('dialog').addEventListener('close', () => media.pause(), {once: true});
     } else {
       media.className = 'detail-image';
       media.alt = title;
     }
-    media.onerror = () => toast('This clip could not be opened in the current workspace.');
-    media.src = reference.href;
-    body.firstElementChild.append(media);
+    view.append(media);
+    const actions = textElement('div', '', 'row');
     const download = textElement('a', 'Download clip');
-    download.href = reference.href.split('#', 1)[0];
+    download.href = source;
     download.download = '';
-    body.append(download);
+    actions.append(download);
+    view.append(actions);
+    if (shotId) {
+      const pin = textElement('button', 'Pin to canvas', 'primary');
+      pin.type = 'button';
+      pin.setAttribute('aria-label', 'Pin to canvas');
+      pin.title = 'Drag to Canvas or click to pin';
+      dragShot(pin, shotId);
+      pin.onclick = guard(async () => {
+        pin.disabled = true;
+        try {
+          await canvas.pin([shotId]);
+          if (!signal.aborted) closeModal();
+          canvas.open();
+        } finally {
+          pin.disabled = false;
+        }
+      });
+      actions.prepend(pin);
+      if (timing) {
+        view.append(textElement('p', 'Pinning adds the full original clip to the canvas.', 'muted'));
+      }
+      const preview = textElement('div', '');
+      view.append(preview);
+      mountClipPreview(preview, {
+        id: shotId, video: media, manual: true, signal, mediaFragment: validatedMediaFragment(timing),
+      });
+    } else {
+      media.onerror = () => toast('This clip could not be opened in the current workspace.');
+    }
+    media.src = reference.href;
   }
   async function findLinkedDocument(doc, path, isCurrent) {
     const params = new URLSearchParams({q: path, collection: doc.collection, page_size: 100});
@@ -206,6 +250,10 @@ export async function mountKnowledge(container, api, inspectShot) {
   function renderDocumentText(content, doc, trail, start = 0, end = doc.text.length, page = 0) {
     // Keep imported markup as text. Construct controls only for recognized local references.
     const fragment = document.createDocumentFragment();
+    const request = detailGeneration;
+    const stillLinks = [];
+    const clipLinks = [];
+    let mediaLookup;
     const sections = doc.sections.filter(section => section.offset >= start && section.offset < end);
     let sectionIndex = 0;
     function appendText(from, to) {
@@ -235,17 +283,23 @@ export async function mountKnowledge(container, api, inspectShot) {
       } else {
         control.href = reference.href;
       }
+      const clipPath = reference.kind === 'clip' ? reference.href.split('#', 1)[0] : '';
+      if (reference.kind === 'shot' || reference.kind === 'clip') {
+        control.draggable = false;
+        if (reference.kind === 'shot') stillLinks.push({control, id: reference.id});
+        else if (reference.video) clipLinks.push({control, path: clipPath});
+      }
       if (reference.kind !== 'library') {
         control.onclick = guard(async event => {
           if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
           event.preventDefault();
-          const request = detailGeneration;
           const isCurrent = () => request === detailGeneration && control.isConnected;
           if (reference.kind === 'shot') {
             const shot = await api(`/api/shots/${encodeURIComponent(reference.id)}`);
             if (isCurrent()) inspectShot(shot);
           } else if (reference.kind === 'clip') {
-            openClip(reference, label);
+            const matches = await mediaLookup;
+            if (isCurrent()) openClip(reference, label, matches?.clips[clipPath]);
           } else {
             const linked = await findLinkedDocument(doc, reference.path, isCurrent);
             if (linked && isCurrent()) {
@@ -260,6 +314,25 @@ export async function mountKnowledge(container, api, inspectShot) {
     }
     appendText(offset, end);
     content.replaceChildren(fragment);
+    if (!canvas || (!stillLinks.length && !clipLinks.length)) return;
+    const shots = [...new Set(stillLinks.map(({id}) => id))];
+    const clips = [...new Set(clipLinks.map(({path}) => path))];
+    mediaLookup = canvas.resolve(shots, clips).then(matches => {
+      if (request !== detailGeneration) return null;
+      const activeShots = new Set(matches.shots);
+      for (const {control, id} of stillLinks) {
+        if (!control.isConnected || !activeShots.has(id)) continue;
+        control.title = 'Drag to Canvas';
+        dragShot(control, id);
+      }
+      for (const {control, path} of clipLinks) {
+        const id = matches.clips[path];
+        if (!control.isConnected || !id) continue;
+        control.title = 'Drag the full clip to Canvas';
+        dragShot(control, id);
+      }
+      return matches;
+    }).catch(() => null);
   }
   async function openDocument(id, trail = [], position = {}, moveFocus = false) {
     const request = ++detailGeneration;

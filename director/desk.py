@@ -40,6 +40,7 @@ class Desk:
                 CREATE TABLE IF NOT EXISTS favorites (shot TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS searches (query TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS clips (shot TEXT PRIMARY KEY, asset TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS clip_asset ON clips(asset);
                 CREATE TABLE IF NOT EXISTS clip_identities (shot TEXT PRIMARY KEY, digest TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS clip_identity_digest ON clip_identities(digest);
                 CREATE TABLE IF NOT EXISTS preferences (name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -116,7 +117,44 @@ class Desk:
         revision = hashlib.sha256(json.dumps(members, sort_keys=True).encode()).hexdigest()
         return set(members), urls, revision
 
+    def guide_media(self, payload):
+        """Resolve only the local media referenced on one page of a guide."""
+        shots, clips = payload.get("shots", []), payload.get("clips", [])
+        if (not isinstance(shots, list) or not isinstance(clips, list)
+                or len(shots) + len(clips) > 5000
+                or any(not isinstance(value, str) or len(value) > 100 for value in shots + clips)):
+            raise ValueError("Provide the shot IDs and clip paths for one guide page.")
+        ids = sorted({sid for sid in shots if re.fullmatch(r"[a-zA-Z0-9_-]+", sid)})
+        assets = sorted({path[7:] for path in clips if re.fullmatch(r"/clips/[0-9a-f]{32}\.mp4", path)})
+        result = {"shots": [], "clips": {}}
+        if not ids and not assets:
+            return result
+        with self.catalog._db() as db:
+            db.execute("ATTACH DATABASE ? AS desk", (str(self.db),))
+            db.execute("BEGIN")
+            for sid, media in db.execute("""SELECT s.id, s.media FROM json_each(?) AS requested
+                    CROSS JOIN active_catalog_shots AS s ON s.id=requested.value""", (json.dumps(ids),)):
+                if Path(media).name != media or media.startswith("seed:"):
+                    continue
+                try:
+                    info = (self.catalog.media_dir / media).lstat()
+                except OSError:
+                    continue
+                if stat.S_ISREG(info.st_mode) and not is_link(info) and info.st_size:
+                    result["shots"].append(sid)
+            # A path shared by two active records has no unambiguous pin target.
+            rows = db.execute("""SELECT c.asset, MIN(s.id) FROM json_each(?) AS requested
+                CROSS JOIN desk.clips AS c ON c.asset=requested.value
+                CROSS JOIN active_catalog_shots AS s ON s.id=c.shot
+                GROUP BY c.asset HAVING COUNT(*)=1""", (json.dumps(assets),))
+            for asset, sid in rows:
+                if available := self._available_mp4(asset):
+                    result["clips"][available[0]] = sid
+        return result
+
     def handle(self, method, path, payload):
+        if method == "POST" and path == "/api/desk/guide-media":
+            return self.guide_media(payload)
         if method == "GET" and path == "/api/desk/matched-clips":
             return {"clips": self.matched_clips(payload.get("id"))}
         if method == "POST" and path == "/api/desk/matched-frame":

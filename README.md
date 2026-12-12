@@ -50,7 +50,9 @@ Use **Projects → New folder** to organize projects and sub-decks. From a still
 
 Your workspace has a private feed of imported ShotDeck references. It lists the original images and their saved framing labels, and updates when another export arrives. [Private feed and pagination](docs/sources.md#private-shotdeck-feed)
 
-For credited open-film stills and documentary references, add the **Community Reference Feed** in Sources. Director checks for new releases on its regular refresh schedule, verifies each new image against the publisher’s SHA-256 checksum and files it under **All references**. [Setup and collection filter](docs/sources.md#community-reference-feed)
+For credited open-film stills, documentary references and Director camera studies, add the **Community Reference Feed** in Sources. Director checks for new releases on its regular refresh schedule, verifies each new image against the publisher’s SHA-256 checksum and files it under **All references**. [Setup and collection filter](docs/sources.md#community-reference-feed)
+
+In the Field guide, drag a linked still or clip straight to the Canvas button or the open drawer. You can also open a clip and choose **Pin to canvas**. Timed excerpts work with playable previews. Pins keep the original media. [Using local references](docs/knowledge.md#organization-and-skills)
 
 **ShotDeck Tuesday Drops** in **Shot sources** lists recent public announcement titles, dates and links from the publisher’s editorial feed. The links open the full announcements on ShotDeck. Director checks on opening the page and every six hours while it stays visible. If a refresh fails, it shows the last saved list and retries after five minutes. Licensed reference media still comes from your ShotDeck exports. [ShotDeck Tuesday Drops archive](https://community.shotdeck.com/tuesday-drops/)
 

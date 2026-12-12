@@ -484,6 +484,13 @@ class Catalog:
                 payload["metadata_origin"] = "Shot type from an explicit filename or embedded JPEG metadata label in the imported deck."
         media_type = media_type_metadata(payload.get("media_type"), strict=source is None)
         timecode = source_timecode_metadata(payload) if user_import else {}
+        if source and source["kind"] == "json":
+            # A publisher may use unsupported timecode notation. Keep the frame
+            # without inventing a playback position or blocking the next shot.
+            try:
+                timecode = source_timecode_metadata(payload)
+            except ValueError:
+                timecode = {}
         origin = None if shotdeck else (str(payload.get("origin") or payload.get("image_url") or "")[:2000] or None)
         with self._lock, self._media_transaction(transaction, rollback) as (db, rollback):
             # Serialize lookup + insert across Catalog instances/processes too.

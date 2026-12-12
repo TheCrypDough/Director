@@ -1,6 +1,6 @@
 import { $, clipPreview } from "./ui.js";
 
-function mountClipPreview(controls, { id, video, manual = false, onError, onPreview, signal }) {
+function mountClipPreview(controls, { id, video, mediaFragment = "", manual = false, onError, onPreview, signal }) {
   controls.innerHTML = `<div class="row">
     <button type="button" data-make-clip-preview ${manual ? "" : "hidden"}>Make playable preview</button>
     <span class="muted" role="status" aria-atomic="true" data-preview-status></span>
@@ -58,7 +58,8 @@ function mountClipPreview(controls, { id, video, manual = false, onError, onPrev
       const previousUrl = previewUrl;
       previewUrl = URL.createObjectURL(blob);
       video.pause();
-      video.src = previewUrl;
+      // Keep the Field guide's excerpt on the player. Revoke only the bare blob URL.
+      video.src = previewUrl + mediaFragment;
       if (previousUrl) URL.revokeObjectURL(previousUrl);
       status.textContent = "Loading temporary preview…";
     } catch (error) {
