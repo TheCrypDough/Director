@@ -22,6 +22,19 @@ To save exports directly to a different folder, create a folder dedicated to Sho
 
 For a headless workspace, use the desktop command listed below with `--set-shotdeck-inbox` followed by the absolute folder path, and `--data-dir` followed by the workspace path. For example, on Windows run `Director-MCP.exe --set-shotdeck-inbox "C:\ShotDeck exports" --data-dir "C:\Director workspace"`. In a source checkout, use `python desktop_launcher.py` with those arguments. Use `--reset-shotdeck-inbox` with the same data directory to restore the workspace inbox. The choice persists across restarts and applies to `--sync`, **Refresh now**, and scheduled refreshes.
 
+### Follow selected ShotDeck links
+
+Open **ShotDeck links** in the ShotDeck library or the right Canvas drawer. **Open ShotDeck** opens the live catalog in a separate browser tab. Sign in there if needed. Open an individual shot and copy the address. Paste up to 200 shot addresses, one per line, then choose **Save links**. You can also drag a browser link onto the **Canvas** button, the open drawer or the full canvas. Review the draft before saving. Save or close any open edit dialog first.
+
+Director keeps the shot ID and strips the movie filter, search terms and other browser state. The saved list belongs to this workspace and persists across restarts. Director never requests the linked page to fill the list. A saved link uses no image storage and adds nothing to a project's production inputs.
+
+- **Waiting** means Director needs a matching original. Export the JPEG with its original filename from ShotDeck. Import it in the library or save it in the dedicated inbox with [filename import enabled](#import-by-filename). An inbox deck with an exact metadata entry works too. Return to the tab or reopen the list to check matches. The list also refreshes when Director announces new arrivals.
+- **Ready** means one active local ShotDeck still with the same case-sensitive ID and exact source address has an available file. Select one or more and choose **Pin selected**. The project name appears beside the button. Repeat pins leave the existing project frames in place.
+- **Needs review** appears under **Waiting** when multiple active originals carry the same ID. Compare the images before moving any duplicates to Archive. A matching video alone cannot stand in for a still.
+- **Forget link** removes the bookmark from this workspace. It leaves the JPEG, source credit, matching clips and project pins in place.
+
+Some deck ZIPs have names like `01 - Film.jpg` without an ID. Open the imported still in Director and expand **Attach ShotDeck link** below the credit. Paste the shot address, open the comparison link and check the exact frame. Confirm only when the image matches. Director checks the local JPEG against its original SHA-256 before recording the source. A confirmed source is permanent, and a link already used by another still cannot be attached here. The user verifies the match visually.
+
 ### Add exact links and framing to an inbox deck
 
 For a deck named `my-deck.zip`, put optional `my-deck.zip.metadata.json` beside it in the inbox. Use the SHA-256 of each original JPEG inside the ZIP as the key. The sidecar supplies exact shot links you already verified and optional labels. It can cover any subset of the JPEGs in the deck.

@@ -151,7 +151,7 @@ function mountCanvasDrawer(el, ctx) {
   el.classList.remove("drop-active");
   const b = ctx.state.board;
   if (!b) {
-    el.innerHTML = `<header class="panel-head"><h2>Canvas</h2><button class="icon-btn" data-close aria-label="Close canvas">${icon("close")}</button></header><p>Create a project or restore one from Archive or Trash.</p><button type="button" class="primary" data-new-project>New project</button>`;
+    el.innerHTML = `<header class="panel-head"><h2>Canvas</h2><button type="button" data-open-shot-links>ShotDeck links</button><button class="icon-btn" data-close aria-label="Close canvas">${icon("close")}</button></header><p>Create a project or restore one from Archive or Trash.</p><button type="button" class="primary" data-new-project>New project</button>`;
     $("[data-close]", el).onclick = () => {
       ctx.state.canvasOpen = false;
       ctx.sidebars();
@@ -159,7 +159,7 @@ function mountCanvasDrawer(el, ctx) {
     $("[data-new-project]", el).onclick = () => newProject(ctx);
     return;
   }
-  el.innerHTML = `<header class="panel-head"><h2>Canvas</h2><button class="icon-btn" data-close aria-label="Close canvas">${icon("close")}</button></header><h3 class="drawer-title">${h(b.title)}</h3><p class="muted">${b.frames.length} pinned / ${b.frames
+  el.innerHTML = `<header class="panel-head"><h2>Canvas</h2><button type="button" data-open-shot-links>ShotDeck links</button><button class="icon-btn" data-close aria-label="Close canvas">${icon("close")}</button></header><h3 class="drawer-title">${h(b.title)}</h3><p class="muted">${b.frames.length} pinned / ${b.frames
     .filter((f) => f.type !== "note")
     .reduce((n, f) => n + Number(f.duration), 0)
     .toFixed(

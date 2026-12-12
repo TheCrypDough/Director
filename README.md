@@ -4,6 +4,8 @@ A local filmmaking workspace for Windows, macOS and Linux. Search a library of f
 
 **Start in the shot library.** Choose original ShotDeck JPEGs and deck ZIPs together, then set the framing beneath each image. Keep the original JPEG filenames so Director can identify each shot. Projects, reference pixels and captions stay in your local workspace.
 
+**Save shot links.** Drop an individual ShotDeck link onto Canvas or paste a list in **ShotDeck links**. Director matches links with original JPEGs as they arrive. Pin the ready shots together or review a title-only export in the inspector. [Saved links and exact matches](docs/sources.md#follow-selected-shotdeck-links)
+
 **Review arrivals.** Open **Arrivals** to see new ShotDeck stills grouped by import date. Filter to unread frames, inspect a still or drag it directly onto Canvas. If a new frame arrives during review, **Mark all as read** leaves it unread until you refresh. [Arrivals and individual JPEGs](docs/sources.md#review-arrivals)
 
 **Find a filter by name or value.** Open **Filters** and type a term such as `Anamorphic` or `people`. Select a value to narrow the contact sheet. The **Titles** browser also uses lens size, film format and optical format when choosing its covers and frames. [Camera and people filters](docs/sources.md#camera-and-people-filters)

@@ -1,5 +1,8 @@
 import { $, $$, guard, toast } from "./ui.js";
 
+import { openShotLinks } from "./shot-links.js";
+import { droppedShotLinks } from "./shot-link-input.js";
+
 export const shotDrag = "application/x-director-shot";
 export const pinDrag = "application/x-director-pin";
 export const transferPinDrag = "application/x-director-transfer-pin";
@@ -57,6 +60,28 @@ export function installCanvasDock(ctx) {
       toggle.setAttribute("aria-expanded", String(ctx.state.canvasOpen));
     }
   }
+  // External links are drafts. Never let a browser drag navigate away from Director
+  // or silently replace an inspector, edit form or unsaved project.
+  const acceptsLinks = event => {
+    const types = event.dataTransfer.types;
+    return event.target.closest("[data-canvas-toggle], #right-panel, .stage-view, [data-open-shot-links]") &&
+      !types.includes(shotDrag) && !types.includes(pinDrag) && !types.includes("Files") &&
+      (types.includes("text/uri-list") || types.includes("text/plain"));
+  };
+  document.addEventListener("dragover", event => {
+    if (!acceptsLinks(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = dialog.open ? "none" : "copy";
+  });
+  document.addEventListener("drop", guard(async event => {
+    if (!acceptsLinks(event)) return;
+    event.preventDefault();
+    if (dialog.open) return;
+    openShotLinks(ctx, droppedShotLinks(event.dataTransfer).join("\n"));
+  }));
+  document.addEventListener("click", guard(async event => {
+    if (event.target.closest("[data-open-shot-links]") && !dialog.open) openShotLinks(ctx);
+  }));
   window.addEventListener("director:dialog", update);
   dialog.addEventListener("close", update);
   document.addEventListener("click", guard(async event => {

@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from . import __version__
-from . import arrivals
+from . import arrivals, shot_links
 from .runtime import WorkspaceInUse, WorkspaceLock, default_data_dir
 from .catalog import (COLLECTION_PROVENANCE, FACET_FIELDS, TITLE_FILTER_FIELDS, UNCLASSIFIED_MEDIA,
                       Catalog, media_type_metadata)
@@ -37,6 +37,16 @@ from .visual_search import VisualSearch
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_BODY = 48 * 1024 * 1024
+SHOT_LINK_POST_LIMITS = {"/api/shotdeck/links": shot_links.MAX_BODY,
+                         "/api/shotdeck/links/remove": shot_links.MAX_BODY,
+                         "/api/shotdeck/links/attach": 4096}
+
+
+def unique_json_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Supply each JSON field once.")
+    return fields
 
 
 class LocalServer(ThreadingHTTPServer):
@@ -54,6 +64,7 @@ class LocalServer(ThreadingHTTPServer):
             self.catalog = Catalog(data_dir)
             initialize_private_feed(self.catalog)
             arrivals.initialize(self.catalog)
+            shot_links.initialize(self.catalog)
             self.shotdeck_notices = TuesdayDrops(data_dir, refresh_enabled=schedule)
             self.title_details = TitleDetails(self.catalog)
             self.studio = Studio(data_dir, self.catalog)
@@ -220,13 +231,20 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json":
                 return self.reply({"error": "Expected JSON."}, 415)
             size = int(self.headers.get("Content-Length", "0"))
-            limit = 4096 if clip_action else {"/api/shotdeck/inbox/options": 4096,
+            limit = 4096 if clip_action else {"/api/shotdeck/inbox/options": 4096, **SHOT_LINK_POST_LIMITS,
                      "/api/desk/clip-preview": 4096, "/api/desk/guide-media": 256 * 1024,
                      "/api/live/board": 4096, "/api/live/image": 4096, "/api/live/edit": 128 * 1024,
                      "/api/live/matches": 32 * 1024}.get(path, MAX_BODY)
             if not 0 <= size <= limit:
                 return self.reply({"error": "File exceeds the request limit."}, 413)
-            params = json.loads(self.rfile.read(size) or b"{}")
+            body = self.rfile.read(size) or b"{}"
+            if path in SHOT_LINK_POST_LIMITS:
+                try:
+                    params = json.loads(body, object_pairs_hook=unique_json_fields)
+                except RecursionError as error:
+                    raise ValueError("The JSON request is nested too deeply.") from error
+            else:
+                params = json.loads(body)
             if not isinstance(params, dict):
                 raise ValueError("Expected an object.")
         if path == "/api/session" and method == "GET":
@@ -277,6 +295,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(arrivals.page(server.catalog, params))
         if path == "/api/shotdeck/arrivals" and method == "POST":
             return self.reply(arrivals.set_read(server.catalog, params))
+        if path == "/api/shotdeck/links" and method == "GET":
+            if len(params) != len(query_pairs):
+                raise ValueError("Supply each saved ShotDeck links query parameter once.")
+            return self.reply(shot_links.page(server.catalog, server.desk.db, params))
+        if path == "/api/shotdeck/links" and method == "POST":
+            return self.reply(shot_links.save(server.catalog, params))
+        if path == "/api/shotdeck/links/remove" and method == "POST":
+            return self.reply(shot_links.remove(server.catalog, params))
+        if path == "/api/shotdeck/links/attach" and method == "POST":
+            if self.headers.get("Origin") != server.origin:
+                return self.reply({"error": "Match the shot from the local Director workspace."}, 403)
+            return self.reply(server.catalog.attach_shot_link(params))
         if path == "/api/titles" and method == "GET":
             if params.keys() - {"collection", "facets", *TITLE_FILTER_FIELDS}:
                 raise ValueError("Use supported title filters.")
