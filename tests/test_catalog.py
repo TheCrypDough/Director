@@ -649,6 +649,41 @@ with closing(sqlite3.connect(path)) as db, db:
             self.catalog.sync()
             fetch.assert_not_called()
 
+    def test_feed_checksum_mismatch_can_retry_with_original_bytes(self):
+        self.only_feed()
+        row = dict(self.remote_row(), sha256=hashlib.sha256(self.image).hexdigest().upper())
+        with patch.object(self.catalog, "_json", return_value={"shots": [row]}), patch.object(
+            self.catalog, "_fetch", side_effect=[(self.image + b"different", {}), (self.image, {})]
+        ):
+            first = self.catalog.sync()
+            self.assertEqual((first["status"], first["imported"]), ("partial", 0))
+            self.assertIn("SHA-256", first["sources"][0]["error"])
+            self.assertEqual(self.catalog.count(), 0)
+            self.assertEqual(list(self.catalog.media_dir.iterdir()), [])
+            self.assertEqual(self.feed()["imported"], 0)
+            with patch("director.catalog.time.time", return_value=self.feed()["next_run"] + 1):
+                second = self.catalog.sync(due_only=True)
+
+        self.assertEqual((second["status"], second["imported"]), ("complete", 1))
+        self.assertEqual(self.feed()["imported"], 1)
+        shot = self.catalog.search({})["shots"][0]
+        self.assertEqual(self.catalog.media_path(shot["id"]).read_bytes(), self.image)
+
+    def test_feed_rejects_malformed_declared_checksums_before_fetching_images(self):
+        self.only_feed()
+        for digest in (None, "", "0" * 63, "g" * 64):
+            with self.subTest(digest=digest):
+                page = {"shots": [dict(self.remote_row(), sha256=digest)]}
+                with (
+                    patch.object(self.catalog, "_json", return_value=page),
+                    patch.object(self.catalog, "_fetch") as fetch,
+                    patch("director.catalog.time.time", return_value=self.feed()["next_run"] + 1),
+                ):
+                    result = self.catalog.sync()
+                fetch.assert_not_called()
+                self.assertEqual((result["status"], result["imported"]), ("partial", 0))
+                self.assertIn("SHA-256", result["sources"][0]["error"])
+
     def test_commons_requires_reusable_license_and_image_mime(self):
         source = {"id":"my-archive", "kind":"commons", "category":"Film screenshots"}
         metadata = {"LicenseShortName": {"value": "All rights reserved"}}
