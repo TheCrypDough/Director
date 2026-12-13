@@ -2133,9 +2133,10 @@ function deckWatchDetails(watch) {
   if (!watch?.enabled) {
     return `<details><summary>Import deck ZIPs from your downloads folder</summary>
       <p>In the Director desktop window, choose <strong>Watch ZIP folder…</strong> and select the folder where your browser saves exports.</p>
-      <p>The watcher looks for ShotDeck’s structured ZIP names. Import plain-named deck ZIPs in the ShotDeck library or save them to the dedicated inbox.</p>
+      <p>Director recognizes ShotDeck ZIPs with a numeric prefix. If the ZIP starts with a deck title, choose <strong>Manage followed ZIPs…</strong> in the desktop window and select that file.</p>
     </details>`;
   }
+  const followed = watch.followed || [];
   const checked = watch.last_checked
     ? "Last checked " + new Date(watch.last_checked * 1000).toLocaleString()
     : "Ready for the first check";
@@ -2144,9 +2145,12 @@ function deckWatchDetails(watch) {
   if (watch.failed) totals.push(`${watch.failed} awaiting retry`);
   return `<div class="deck-watch" role="group" aria-label="Downloaded deck ZIPs">
     <strong>Downloaded deck ZIPs</strong>
-    <p>Watching <code>${h(watch.folder_name)}</code> for ShotDeck’s structured ZIP names. Import plain-named deck ZIPs in the ShotDeck library or save them to the dedicated inbox.</p>
-    <p>Choose <strong>Stop watching</strong> in the desktop window to turn this off.</p>
+    <p>Watching <code>${h(watch.folder_name)}</code> for ShotDeck ZIPs with a numeric prefix.</p>
     <p>${h(totals.join(" · "))} · ${h(checked)}</p>
+    ${followed.length ? `<strong>Also following</strong>
+      <ul aria-label="Followed ZIPs">${followed.map(name => `<li>${h(name)}</li>`).join("")}</ul>
+      <p>New exports with these names or browser numbers like <code>(1)</code> are checked for new shots.</p>` : ""}
+    <p>Use <strong>Manage followed ZIPs…</strong> in the desktop window to follow a ZIP by name or remove it. <strong>Stop watching</strong> turns off this folder and clears the list.</p>
     ${watch.last_error ? `<p class="error">${h(watch.last_error)}</p>` : ""}
   </div>`;
 }

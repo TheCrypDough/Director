@@ -460,6 +460,7 @@ def desktop():
             watch_label.set(str(watched) if watched else "Off")
             watch_button.configure(text="Change ZIP folder…" if watched else "Watch ZIP folder…")
             stop_watch_button.state(["!disabled" if watched else "disabled"])
+            manage_followed_button.state(["!disabled" if watched else "disabled"])
             fit_window()
 
         def set_zip_watch(folder):
@@ -481,6 +482,77 @@ def desktop():
                 default=messagebox.NO, parent=window,
             ):
                 set_zip_watch(Path(selected))
+
+        def manage_followed_zips():
+            catalog = workspace.server.catalog
+            watched = deck_watch.folder(catalog)
+            if watched is None:
+                refresh_zip_watch()
+                return
+
+            dialog = tk.Toplevel(window)
+            dialog.title("Followed ShotDeck ZIPs")
+            dialog.transient(window)
+            dialog.geometry("530x265")
+            dialog.minsize(400, 245)
+            body = ttk.Frame(dialog, padding=16)
+            body.pack(fill="both", expand=True)
+            ttk.Label(body, text="Director follows replacements and numbered copies such as My Deck (1).zip.",
+                      wraplength=365).pack(anchor="w", pady=(0, 8))
+
+            files = ttk.Frame(body)
+            files.pack(fill="both", expand=True)
+            files.rowconfigure(0, weight=1)
+            files.columnconfigure(0, weight=1)
+            names = tk.Listbox(files, selectmode="browse", exportselection=False, height=6)
+            names.grid(row=0, column=0, sticky="nsew")
+            vertical = ttk.Scrollbar(files, orient="vertical", command=names.yview)
+            vertical.grid(row=0, column=1, sticky="ns")
+            horizontal = ttk.Scrollbar(files, orient="horizontal", command=names.xview)
+            horizontal.grid(row=1, column=0, sticky="ew")
+            names.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+
+            def update_stop_button(_event=None):
+                stop_following.state(["!disabled" if names.curselection() else "disabled"])
+
+            def show_names(status):
+                names.delete(0, tk.END)
+                for name in status.get("followed", []):
+                    names.insert(tk.END, name)
+                update_stop_button()
+
+            def follow_zip():
+                selected = filedialog.askopenfilename(parent=dialog, title="Choose a ShotDeck ZIP to follow",
+                    initialdir=str(watched), filetypes=[("ZIP archives", ("*.zip", "*.ZIP")), ("All files", "*")])
+                if selected:
+                    try:
+                        show_names(deck_watch.follow(catalog, Path(selected)))
+                    except (OSError, ValueError) as error:
+                        messagebox.showerror("Could not follow the ShotDeck ZIP", str(error), parent=dialog)
+
+            def forget_zip():
+                selection = names.curselection()
+                if not selection:
+                    return
+                try:
+                    if deck_watch.folder(catalog) != watched:
+                        raise ValueError("The watched folder changed. Reopen the followed ZIPs list.")
+                    show_names(deck_watch.forget(catalog, names.get(selection[0])))
+                except (OSError, ValueError) as error:
+                    messagebox.showerror("Could not stop following the ShotDeck ZIP", str(error), parent=dialog)
+
+            actions = ttk.Frame(body)
+            actions.pack(fill="x", pady=(10, 0))
+            ttk.Button(actions, text="Follow ZIP…", command=follow_zip).pack(side="left")
+            stop_following = ttk.Button(actions, text="Stop following", command=forget_zip)
+            stop_following.pack(side="left", padx=8)
+            ttk.Button(actions, text="Done", command=dialog.destroy).pack(side="right")
+            names.bind("<<ListboxSelect>>", update_stop_button)
+            dialog.bind("<Escape>", lambda _event: dialog.destroy())
+            show_names(deck_watch.status(catalog))
+            dialog.wait_visibility()
+            dialog.grab_set()
+            names.focus_set()
 
         def finish_import():
             nonlocal pending_import
@@ -566,6 +638,8 @@ def desktop():
         watch_button.pack(side="left")
         stop_watch_button = ttk.Button(watch_controls, text="Stop watching", command=lambda: set_zip_watch(None))
         stop_watch_button.pack(side="left", padx=(8, 0))
+        manage_followed_button = ttk.Button(watch_controls, text="Manage followed ZIPs…", command=manage_followed_zips)
+        manage_followed_button.pack(side="left", padx=(8, 0))
         ttk.Button(panel, text="Stop Director", command=close).pack(fill="x", pady=3)
         refresh_zip_watch()
         window.protocol("WM_DELETE_WINDOW", close)
@@ -589,6 +663,10 @@ def main():
     mode.add_argument("--watch-shotdeck-zips", type=Path, metavar="FOLDER",
                       help="Import existing and future ShotDeck ZIP exports from an additional folder")
     mode.add_argument("--stop-watching-shotdeck-zips", action="store_true", help="Stop watching the additional ZIP folder")
+    mode.add_argument("--follow-shotdeck-zip", type=Path, metavar="FILE",
+                      help="Follow an exact ZIP filename using its absolute path in the watched folder")
+    mode.add_argument("--forget-shotdeck-zip", metavar="NAME",
+                      help="Stop following a ZIP by its filename including .zip")
     mode.add_argument("--mcp", action="store_true", help="Serve a workspace over read-only MCP stdio")
     parser.add_argument("--due-only", action="store_true", help="With --sync, refresh remote feeds only when due")
     parser.add_argument("--data-dir", type=Path, help="Workspace for a headless command (required for --mcp)")
@@ -610,9 +688,10 @@ def main():
         return 0
     configure_inbox = options.set_shotdeck_inbox is not None or options.reset_shotdeck_inbox
     configure_watch = options.watch_shotdeck_zips is not None or options.stop_watching_shotdeck_zips
-    headless = options.sync or configure_inbox or configure_watch
+    configure_followed = options.follow_shotdeck_zip is not None or options.forget_shotdeck_zip is not None
+    headless = options.sync or configure_inbox or configure_watch or configure_followed
     if options.data_dir is not None and not headless:
-        parser.error("Use --data-dir with --sync, --mcp, or a ShotDeck folder command.")
+        parser.error("Use --data-dir with --sync, --mcp, or a ShotDeck settings command.")
     try:
         configure_frozen_certificates()
         if headless:
@@ -625,10 +704,18 @@ def main():
                 if sys.stdout is not None:
                     print(json.dumps(catalog.source_status()["shotdeck_inbox"], indent=2))
                 return 0
-            if configure_watch:
-                status = deck_watch.configure(catalog, options.watch_shotdeck_zips)
+            if configure_watch or configure_followed:
+                if options.follow_shotdeck_zip is not None:
+                    status = deck_watch.follow(catalog, options.follow_shotdeck_zip)
+                elif options.forget_shotdeck_zip is not None:
+                    status = deck_watch.forget(catalog, options.forget_shotdeck_zip)
+                else:
+                    status = deck_watch.configure(catalog, options.watch_shotdeck_zips)
                 if sys.stdout is not None:
-                    print(json.dumps({"enabled": status["enabled"], "folder_name": status["folder_name"] or None}, indent=2))
+                    output = {"enabled": status["enabled"], "folder_name": status["folder_name"] or None}
+                    if configure_followed:
+                        output["followed"] = status.get("followed", [])
+                    print(json.dumps(output, indent=2))
                 return 0
             result = sync_once(catalog, options.due_only, options.tuesday_drops, options.index_search)
             if sys.stdout is not None:
@@ -646,6 +733,8 @@ def main():
                     action = "inbox setup"
                 elif configure_watch:
                     action = "ZIP watch setup"
+                elif configure_followed:
+                    action = "followed ZIP setup"
                 print(f"Director {action} failed: {error}", file=sys.stderr)
             return 1
         if options.self_test_output:
