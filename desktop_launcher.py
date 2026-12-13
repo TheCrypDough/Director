@@ -17,7 +17,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 
-from director import __version__
+from director import __version__, deck_watch
 from director.runtime import WorkspaceInUse, configure_frozen_certificates, default_data_dir, is_newer_version
 from director.server import LocalServer, ROOT
 from director.drop_library import sync_once
@@ -393,19 +393,24 @@ def desktop():
                 window.destroy()
                 return
 
-        panel = ttk.Frame(window, padding=24)
+        panel = ttk.Frame(window, padding=(24, 18))
         panel.pack(fill="both", expand=True)
         ttk.Label(panel, text="Director", font=("TkDefaultFont", 24, "bold")).pack(anchor="w")
-        ttk.Label(panel, text="Keep this window open while you work.").pack(anchor="w", pady=(8, 12))
+        ttk.Label(panel, text="Keep this window open while you work.").pack(anchor="w", pady=(4, 8))
         ttk.Label(panel, text="Current workspace").pack(anchor="w")
         workspace_label = tk.StringVar(value=str(workspace.path))
         ttk.Label(panel, textvariable=workspace_label, wraplength=450).pack(anchor="w", pady=(1, 0))
         address = tk.StringVar(value=workspace.server.origin)
         ttk.Label(panel, textvariable=address).pack(anchor="w", pady=(1, 12))
         inbox_label = tk.StringVar(value=str(workspace.server.catalog.shotdeck_inbox_path()))
+        watch_label = tk.StringVar()
 
         def open_director():
             webbrowser.open(workspace.server.origin)
+
+        def fit_window():
+            window.update_idletasks()
+            window.minsize(500, max(520, panel.winfo_reqheight()))
 
         def choose_workspace():
             folder = filedialog.askdirectory(parent=window, title="Open an existing Director workspace",
@@ -425,6 +430,7 @@ def desktop():
             address.set(workspace.server.origin)
             inbox_label.set(str(workspace.server.catalog.shotdeck_inbox_path()))
             import_status.set("")
+            refresh_zip_watch()
             try:
                 remember_workspace(default, selected)
             except OSError as error:
@@ -440,6 +446,7 @@ def desktop():
                 messagebox.showerror("Could not set the ShotDeck inbox", str(error), parent=window)
                 return
             inbox_label.set(str(catalog.shotdeck_inbox_path()))
+            fit_window()
 
         def choose_inbox():
             current = workspace.server.catalog.shotdeck_inbox_path()
@@ -447,6 +454,33 @@ def desktop():
                 initialdir=str(current if current.is_dir() else workspace.path), mustexist=True)
             if selection:
                 set_inbox(selection)
+
+        def refresh_zip_watch():
+            watched = deck_watch.folder(workspace.server.catalog)
+            watch_label.set(str(watched) if watched else "Off")
+            watch_button.configure(text="Change ZIP folder…" if watched else "Watch ZIP folder…")
+            stop_watch_button.state(["!disabled" if watched else "disabled"])
+            fit_window()
+
+        def set_zip_watch(folder):
+            try:
+                deck_watch.configure(workspace.server.catalog, folder)
+            except (OSError, ValueError) as error:
+                messagebox.showerror("Could not update the ShotDeck ZIP watch", str(error), parent=window)
+            refresh_zip_watch()
+
+        def choose_zip_watch():
+            watched = deck_watch.folder(workspace.server.catalog)
+            initial = watched if watched and watched.is_dir() else workspace.path
+            selected = filedialog.askdirectory(parent=window, title="Choose a folder to watch for ShotDeck ZIPs",
+                initialdir=str(initial), mustexist=True)
+            if selected and messagebox.askyesno(
+                "Watch this folder for ShotDeck ZIPs?",
+                f"{selected}\n\nDirector will import matching ShotDeck deck ZIPs already in this folder and future "
+                "exports into this workspace. JPEGs, MP4s, and other files are ignored. All originals stay in place.",
+                default=messagebox.NO, parent=window,
+            ):
+                set_zip_watch(Path(selected))
 
         def finish_import():
             nonlocal pending_import
@@ -505,12 +539,17 @@ def desktop():
                 return
             window.destroy()
 
-        ttk.Button(panel, text="Open Director", command=open_director).pack(fill="x", pady=3)
-        ttk.Button(panel, text="Open my data folder", command=lambda: open_folder(workspace.path)).pack(fill="x", pady=3)
-        choose_button = ttk.Button(panel, text="Open existing workspace…", command=choose_workspace)
-        choose_button.pack(fill="x", pady=3)
-        import_button = ttk.Button(panel, text="Import reference folders…", command=import_references)
-        import_button.pack(fill="x", pady=3)
+        workspace_controls = ttk.Frame(panel)
+        workspace_controls.pack(fill="x")
+        workspace_controls.columnconfigure((0, 1), weight=1, uniform="workspace")
+        ttk.Button(workspace_controls, text="Open Director", command=open_director).grid(
+            row=0, column=0, sticky="ew", padx=(0, 4), pady=3)
+        ttk.Button(workspace_controls, text="Open my data folder", command=lambda: open_folder(workspace.path)).grid(
+            row=0, column=1, sticky="ew", padx=(4, 0), pady=3)
+        choose_button = ttk.Button(workspace_controls, text="Open existing workspace…", command=choose_workspace)
+        choose_button.grid(row=1, column=0, sticky="ew", padx=(0, 4), pady=3)
+        import_button = ttk.Button(workspace_controls, text="Import reference folders…", command=import_references)
+        import_button.grid(row=1, column=1, sticky="ew", padx=(4, 0), pady=3)
         import_status = tk.StringVar()
         ttk.Label(panel, textvariable=import_status, wraplength=450).pack(anchor="w", pady=(6, 6))
         ttk.Label(panel, text="ShotDeck inbox").pack(anchor="w")
@@ -519,7 +558,16 @@ def desktop():
         inbox_controls.pack(fill="x", pady=(0, 8))
         ttk.Button(inbox_controls, text="Choose inbox folder…", command=choose_inbox).pack(side="left")
         ttk.Button(inbox_controls, text="Use workspace inbox", command=lambda: set_inbox(None)).pack(side="left", padx=(8, 0))
+        ttk.Label(panel, text="Automatic ShotDeck ZIP imports").pack(anchor="w")
+        ttk.Label(panel, textvariable=watch_label, wraplength=450).pack(anchor="w", pady=(1, 4))
+        watch_controls = ttk.Frame(panel)
+        watch_controls.pack(fill="x", pady=(0, 8))
+        watch_button = ttk.Button(watch_controls, command=choose_zip_watch)
+        watch_button.pack(side="left")
+        stop_watch_button = ttk.Button(watch_controls, text="Stop watching", command=lambda: set_zip_watch(None))
+        stop_watch_button.pack(side="left", padx=(8, 0))
         ttk.Button(panel, text="Stop Director", command=close).pack(fill="x", pady=3)
+        refresh_zip_watch()
         window.protocol("WM_DELETE_WINDOW", close)
         window.after(250, open_director)
         window.mainloop()
@@ -538,6 +586,9 @@ def main():
     parser.add_argument("--tuesday-drops", action="store_true", help="With --sync, also check ShotDeck's public release notices when due")
     mode.add_argument("--set-shotdeck-inbox", type=Path, metavar="FOLDER", help="Watch an existing folder for ShotDeck deck ZIPs")
     mode.add_argument("--reset-shotdeck-inbox", action="store_true", help="Watch the workspace's default ShotDeck inbox")
+    mode.add_argument("--watch-shotdeck-zips", type=Path, metavar="FOLDER",
+                      help="Import existing and future ShotDeck ZIP exports from an additional folder")
+    mode.add_argument("--stop-watching-shotdeck-zips", action="store_true", help="Stop watching the additional ZIP folder")
     mode.add_argument("--mcp", action="store_true", help="Serve a workspace over read-only MCP stdio")
     parser.add_argument("--due-only", action="store_true", help="With --sync, refresh remote feeds only when due")
     parser.add_argument("--data-dir", type=Path, help="Workspace for a headless command (required for --mcp)")
@@ -558,11 +609,13 @@ def main():
         serve(options.data_dir.resolve(), sys.stdin.buffer, sys.stdout.buffer)
         return 0
     configure_inbox = options.set_shotdeck_inbox is not None or options.reset_shotdeck_inbox
-    if options.data_dir is not None and not (options.sync or configure_inbox):
-        parser.error("Use --data-dir with --sync, --mcp, or a ShotDeck inbox command.")
+    configure_watch = options.watch_shotdeck_zips is not None or options.stop_watching_shotdeck_zips
+    headless = options.sync or configure_inbox or configure_watch
+    if options.data_dir is not None and not headless:
+        parser.error("Use --data-dir with --sync, --mcp, or a ShotDeck folder command.")
     try:
         configure_frozen_certificates()
-        if options.sync or configure_inbox:
+        if headless:
             from director.catalog import Catalog
 
             workspace = (options.data_dir or remembered_workspace(default_data_dir(ROOT).resolve())).resolve()
@@ -571,6 +624,11 @@ def main():
                 catalog.set_shotdeck_inbox(options.set_shotdeck_inbox)
                 if sys.stdout is not None:
                     print(json.dumps(catalog.source_status()["shotdeck_inbox"], indent=2))
+                return 0
+            if configure_watch:
+                status = deck_watch.configure(catalog, options.watch_shotdeck_zips)
+                if sys.stdout is not None:
+                    print(json.dumps({"enabled": status["enabled"], "folder_name": status["folder_name"] or None}, indent=2))
                 return 0
             result = sync_once(catalog, options.due_only, options.tuesday_drops, options.index_search)
             if sys.stdout is not None:
@@ -581,9 +639,13 @@ def main():
         else:
             desktop()
     except Exception as error:
-        if options.sync or configure_inbox:
+        if headless:
             if sys.stderr is not None:
-                action = "inbox setup" if configure_inbox else "source refresh"
+                action = "source refresh"
+                if configure_inbox:
+                    action = "inbox setup"
+                elif configure_watch:
+                    action = "ZIP watch setup"
                 print(f"Director {action} failed: {error}", file=sys.stderr)
             return 1
         if options.self_test_output:

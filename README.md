@@ -4,6 +4,8 @@ A local filmmaking workspace for Windows, macOS and Linux. Search a library of f
 
 **Start in the shot library.** Choose original ShotDeck JPEGs and deck ZIPs together, then set the framing beneath each image. Keep the original JPEG filenames so Director can identify each shot. Projects, reference pixels and captions stay in your local workspace.
 
+**Pick up downloaded decks automatically.** In the desktop window, select **Watch ZIP folder…** and choose where your browser saves ShotDeck exports. Director checks existing and future deck ZIPs alongside the regular inbox. Open **Shot sources** to check progress and **Arrivals** to see new stills. [Setup and filename requirements](docs/sources.md#watch-downloaded-deck-zips)
+
 **Label a batch of stills.** Choose **All shot types → Needs shot type** to find frames with blank captions. Click **Set shot type** under a still, then **Suggest shot type**. Review the full frame beside three local suggestions. Pick one or type your own and save. The labeled frame leaves the filtered list. [How framing suggestions work](docs/sources.md#review-missing-shot-types)
 
 **Save shot links.** Drop an individual ShotDeck link onto Canvas or paste a list in **ShotDeck links**. Director matches links with original JPEGs as they arrive. Pin the ready shots together or review a title-only export in the inspector. [Saved links and exact matches](docs/sources.md#follow-selected-shotdeck-links)

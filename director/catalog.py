@@ -23,7 +23,7 @@ import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from . import browse_index, inbox_options, search_index, shot_lifecycle
+from . import browse_index, deck_watch, inbox_options, search_index, shot_lifecycle
 from .camera_fields import CAMERA_FIELDS, TITLE_CAMERA_FIELDS, missing_camera_fields, normalize_camera_field
 from .reference_privacy import (PRIVATE_SHOTDECK_FIELD, exact_motion_source_id,
                                 is_private_shotdeck_reference, retained_shotdeck_source)
@@ -367,6 +367,7 @@ class Catalog:
             """)
             db.execute("BEGIN IMMEDIATE")
             inbox_options.initialize(db)
+            deck_watch.initialize(db)
             shot_lifecycle.initialize(db)
             inbox, custom = inbox_location(self, db)
             if not custom:
@@ -1082,6 +1083,7 @@ class Catalog:
         syncing = self._sync_lock.locked() or not probe.acquire()
         probe.release()
         return {"sources": self._sources(), "shotdeck_inbox": inbox_status(self),
+                "deck_watch": deck_watch.status(self),
                 "scheduler_running": bool(self._thread and self._thread.is_alive()),
                 "syncing": syncing, "privacy": "Only public source requests leave this computer. Personal stills stay local."}
 
@@ -1304,6 +1306,12 @@ class Catalog:
                 result["shotdeck_inbox"] = inbox
                 result["imported"] += inbox["imported"]
                 if inbox["last_error"]:
+                    result["status"] = "partial"
+            watched = deck_watch.refresh(self, manual=inbox_only)
+            if watched["enabled"]:
+                result["deck_watch"] = watched
+                result["imported"] += watched["imported"]
+                if watched["last_error"] or watched["failed"]:
                     result["status"] = "partial"
             if inbox_only:
                 return result

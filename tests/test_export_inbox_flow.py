@@ -14,6 +14,7 @@ from unittest.mock import patch
 import urllib.request
 
 from desktop_launcher import main as desktop_main
+from director import deck_watch
 from director.catalog import Catalog
 from director.server import LocalServer, main as source_main
 from media_fixtures import JPEG, PATTERN_JPEG, deck
@@ -52,6 +53,42 @@ def request_json(origin, route, payload=None, method="GET"):
 
 
 class ExportInboxFlowTests(unittest.TestCase):
+    def test_download_watch_and_regular_inbox_converge_on_one_private_feed(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            workspace = root / "workspace"
+            downloads = root / "Downloads"
+            downloads.mkdir()
+            catalog = Catalog(workspace)
+            incoming = downloads / "1234567~1700000000_abcdef12_Test_Deck.zip"
+            incoming.write_bytes(deck(("01 - Overlap.jpg", JPEG), ("02 - New.jpg", PATTERN_JPEG)).getvalue())
+            with running_workspace(workspace) as origin:
+                def process():
+                    return request_json(origin, "/api/shotdeck/inbox/process", {}, "POST")
+
+                self.assertEqual(process()["imported"], 0)
+                deck_watch.configure(catalog, downloads)
+                (catalog.shotdeck_inbox_path() / "First.zip").write_bytes(deck(("First.jpg", JPEG)).getvalue())
+                with patch.object(Catalog, "_json", side_effect=AssertionError("local files only")):
+                    result = process()
+                self.assertEqual(result["status"], "complete")
+                self.assertEqual(result["imported"], 2)
+                self.assertEqual(result["shotdeck_inbox"]["imported"], 1)
+                self.assertEqual(result["deck_watch"]["imported"], 1)
+                status = request_json(origin, "/api/sources")["deck_watch"]
+                self.assertEqual(status["folder_name"], downloads.name)
+                self.assertEqual(status["processed"], 1)
+                self.assertNotIn(str(root), str(status))
+                shots = request_json(origin, "/api/shotdeck/feed")["shots"]
+                self.assertEqual(len(shots), 2)
+                self.assertEqual({catalog.media_path(row["id"]).read_bytes() for row in shots}, {JPEG, PATTERN_JPEG})
+                self.assertEqual(process()["deck_watch"]["attempted"], 0)
+                incoming.write_bytes(b"short download")
+                self.assertEqual(process()["status"], "partial")
+                deck_watch.configure(catalog, None)
+                self.assertNotIn("deck_watch", process())
+                self.assertEqual(len(request_json(origin, "/api/shotdeck/feed")["shots"]), 2)
+
     def test_scheduled_cli_imports_inbox_independently_of_feed_interval(self):
         feed_url = "https://example.invalid/feed.json"
         for launch in (desktop_main, source_main):

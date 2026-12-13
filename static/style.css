@@ -1618,6 +1618,16 @@ dialog.wide {
   width: 60px;
   padding: 5px;
 }
+.deck-watch {
+  border-top: 1px solid var(--edge);
+  padding-block: 0.9rem 0.35rem;
+  max-width: 36rem;
+  font-size: 13px;
+}
+.deck-watch p {
+  margin: 0.4rem 0 0.65rem;
+  line-height: 1.45;
+}
 .inbox-filename-option {
   max-width: 36rem;
   margin: 0.65rem 0 0.9rem;

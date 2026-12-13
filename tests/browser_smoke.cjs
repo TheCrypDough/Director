@@ -4150,6 +4150,45 @@ function writeDeck(file, images, stem) {
   assert.deepEqual(fs.readFileSync(originalFilenamePath), originalFilenameJpeg);
   check('changing the desktop inbox resets filename import, displays the current folder after a stale change, and preserves the original JPEG');
 
+  const downloadFolder = path.join(fixture, 'Downloads & exports');
+  fs.mkdirSync(downloadFolder);
+  await inboxStatus.getByText('Import deck ZIPs from your downloads folder').waitFor();
+  const configureDownloads = async (...args) => {
+    const deadline = Date.now() + 20000;
+    for (;;) {
+      try {
+        execFileSync(python, ['desktop_launcher.py', ...args, '--data-dir', workspace], {cwd: root, stdio: 'pipe'});
+        return;
+      } catch (error) {
+        if (Date.now() >= deadline || !String(error.stderr).includes('refresh to finish')) throw error;
+        await delay(250);
+      }
+    }
+  };
+  await configureDownloads('--watch-shotdeck-zips', downloadFolder);
+  await page.reload();
+  const downloaded = inboxStatus.getByRole('group', {name: 'Downloaded deck ZIPs'});
+  await downloaded.getByText('Downloads & exports', {exact: true}).waitFor();
+  assert(!(await downloaded.textContent()).includes(fixture));
+  const zipName = '1234567~1700000000_abcdef12_Test_Deck.zip';
+  fs.writeFileSync(path.join(downloadFolder, 'unrelated.zip'), 'leave this alone');
+  execFileSync(python, ['-c', [
+    'import base64, sys, zipfile',
+    'with zipfile.ZipFile(sys.argv[1], "w") as deck:',
+    '    deck.writestr("01 - Film.jpg",base64.b64decode(sys.stdin.read()))'
+  ].join('\n'), path.join(downloadFolder, zipName)], {input: fixtureImages[0]});
+  const beforeWatch = (await api('/api/shotdeck/status')).total;
+  await processInbox.click();
+  await downloaded.getByText(/1 ZIP processed/).waitFor();
+  assert(!/awaiting retry/.test(await downloaded.innerText()));
+  assert.equal((await api('/api/shotdeck/status')).total, beforeWatch);
+  await configureDownloads('--stop-watching-shotdeck-zips');
+  await page.reload();
+  await inboxStatus.getByText('Import deck ZIPs from your downloads folder').waitFor();
+  assert.equal(await downloaded.count(), 0);
+  assert(fs.existsSync(path.join(downloadFolder, zipName)));
+  check('desktop ZIP watch coexists with the inbox, deduplicates downloads, and stops without moving files');
+
   await testClipContentSearch();
   await testTuesdayDropsTitles();
   await finish();
