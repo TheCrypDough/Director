@@ -482,11 +482,13 @@ dialog.with-canvas > .drawer.right {
   align-items: center;
   gap: 6px;
 }
-.image-search-status {
+.image-search-status,
+.clip-search-hint {
   align-items: center;
   margin: 8px 0;
 }
-.image-search-status p {
+.image-search-status p,
+.clip-search-hint p {
   margin: 0;
 }
 .filter-drawer {

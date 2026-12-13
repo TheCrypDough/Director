@@ -11,6 +11,21 @@ from director.runtime import WorkspaceInUse, WorkspaceLock, default_data_dir
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_opt_in_local_search_refresh_uses_installed_model_only(self):
+        import desktop_launcher
+        import io
+        from director import server
+
+        with tempfile.TemporaryDirectory() as folder, patch("director.semantic_model._open_download") as fetch:
+            for main in (desktop_launcher.main, server.main):
+                args = ["Director", "--data-dir", folder, "--sync", "--due-only", "--index-search"]
+                with patch.object(sys, "argv", args), patch.object(sys, "stdout", io.StringIO()) as out:
+                    main()
+                    result = json.loads(out.getvalue())
+                    self.assertEqual(result["imported"], 0)
+                    self.assertIn(result["search_index"]["model_state"], ("missing", "unavailable"))
+                    fetch.assert_not_called()
+
     def test_scheduled_notices_are_opt_in_and_separate_from_imports(self):
         import desktop_launcher
         import io

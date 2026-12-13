@@ -52,6 +52,8 @@ Open **Discover** to browse releases and search for directors, cinematographers 
 
 Choose **Image content** in the library to search for what’s visible in your stills. Use **Download search model** for the one-time 155 MB download. Director then indexes and searches your stills on this computer, inside the current collection and filters. Use **Metadata** to search for a film, lens, camera or recorded shot type. [Local image search](docs/sources.md#image-content-search)
 
+Choose **All references** and **Clip content** to find a moment inside a local MP4. Describe a visible subject such as a bird spreading its wings. Open a result to pause on its best sampled frame or preview it in the grid. You can pin the clip or save that moment as a still. Clip search uses the same model and needs FFmpeg and FFprobe. [Search inside clips](docs/sources.md#search-inside-clips)
+
 Use **Motion availability** in the library filters to find **Local clips** or **Stills with matching clips**. Combine it with the collection, text search, and craft filters. Open a matching still to switch to its clip. You can pin either reference to Canvas and keep its original media type. Drag **Pin clip to canvas** to place the selected clip from the inspector.
 
 To see what happens immediately before or after a still, choose **Find frame in clip** in the inspector. Director compares the image with frames in the selected local MP4, pauses on the closest verified match and shows the frame number and time within the clip. [Finding a still in a clip](docs/sources.md#find-a-still-in-a-clip)

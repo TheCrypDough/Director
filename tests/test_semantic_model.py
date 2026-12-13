@@ -165,6 +165,25 @@ class ModelPreprocessingTests(unittest.TestCase):
         self.assertEqual(animated.shape, (1, 3, 224, 224))
         self.assertEqual(animated.dtype, np.float32)
 
+    def test_jpeg_native_reduction_respects_decoded_budget(self):
+        import numpy as np
+        from PIL import Image, ImageOps
+
+        config = {"size": {"shortest_edge": 224}, "crop_size": {"width": 224, "height": 224},
+                  "resample": 3, "rescale_factor": 1 / 255, "image_mean": [0, 0, 0], "image_std": [1, 1, 1]}
+        with patch.object(semantic_model, "_MAX_PIXELS", 500_000):
+            still = Image.new("RGB", (1600, 1200), "blue")
+            buf = io.BytesIO()
+            still.save(buf, format="JPEG")
+            px = semantic_model._image_input(buf.getvalue(), config, np, Image, ImageOps)
+            self.assertEqual(px.shape, (1, 3, 224, 224))
+            self.assertGreater(px[0, 2].min(), 0.9)
+            png = io.BytesIO()
+            still.save(png, format="PNG")
+            with self.assertRaises(SemanticModelError) as err:
+                semantic_model._image_input(png.getvalue(), config, np, Image, ImageOps)
+            self.assertEqual(err.exception.status, 413)
+
     def test_bad_image_and_over_limit_are_distinct_input_errors(self):
         import numpy as np
         from PIL import Image, ImageOps

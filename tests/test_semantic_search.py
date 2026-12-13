@@ -135,6 +135,17 @@ class SemanticSearchTests(unittest.TestCase):
             self.assertEqual(self.search()["shots"][0]["id"], shot)
         self.assertEqual(self.model.images, [45])
 
+    def test_upgrade_retries_legacy_skips_without_rebuilding_valid_vectors(self):
+        target = self.add(62)
+        self.add(24)
+        self.assertEqual(self.search()["total"], 2)
+        with self.catalog._db() as db:
+            db.execute("UPDATE semantic_image_index SET vector=X'' WHERE id=?", (target,))
+        self.model.images.clear()
+        self.assertEqual(self.search()["total"], 2)
+        self.assertEqual(self.model.images, [62])
+        self.assertEqual(self.semantic.prepare()["indexed"], 2)
+
     def test_unavailable_and_invalid_media_skip_then_recover_when_replaced(self):
         missing = self.add(75)
         self.add(70)
