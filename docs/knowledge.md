@@ -2,6 +2,15 @@
 
 Knowledge lives under `knowledge/` inside the current Director workspace. In the source checkout this defaults to `userdata/knowledge/`, which is private and ignored by Git. Public code and the general skill under `skills/director-reference-workflow/` contain no imported source excerpts.
 
+## Find guidance for a shot
+
+Open a still or clip, or select a pin in the canvas direction editor. Expand **Field guide for this shot**. For instance, try a wide master followed by a close reaction. The guide looks at the selected shot's framing, movement, lighting, description and other local labels. On the canvas, it also considers the title and direction you are editing. Reopen the guide after changing the shot to refresh the suggestions.
+
+- A direct evidence link takes priority over shared words. A related study can help explain the technique even when its cast or lens differs. Check the source passage before treating a suggestion as an exact match.
+- Open a citation to read the lines around it in a separate tab. Use **Read full document** to continue on the same page. In Markdown you can open linked local clips and frames.
+- Choose **Draft in AI chat** to prepare a question in the current project. You can edit it before sending. The draft uses the title and a short list of shot attributes. It omits the source passage and your direction notes. Including private skill instructions still requires your permission.
+- The first lookup builds a local index. Importing changed files refreshes it. A warning about an unreadable register means some rows are unavailable for suggestions. Other notes and the full document remain available.
+
 ## Import and verify
 
 In the desktop window, use **Open existing workspace…** to see already imported references and private skills. To import into the active workspace, choose **Import reference folders…** and select `13_Cinematography_and_Production`. Choose **Yes** to also select `14_AI_Meta_Tokens_and_Resources`, then choose **No** to import both. Director reports the result and opens Knowledge.

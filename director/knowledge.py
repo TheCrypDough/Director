@@ -13,6 +13,7 @@ import threading
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from .knowledge_relevance import ShotRelevance, shot_inputs
 from .topic_skill_guides import TOPIC_SKILL_GUIDES, TOPIC_SKILL_METADATA
 
 TOPICS = {
@@ -41,6 +42,7 @@ TOPICS = {
 }
 TEXT_SUFFIXES = {'.md', '.txt', '.json', '.yaml', '.yml', '.csv', '.rst'}
 IMAGE_SUFFIXES = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'}
+RELEVANCE_PATH = '/api/knowledge/relevance'
 PRIVATE_SOURCE_REFERENCES = '\n## Private source references\n'
 # Exact generated 1.0.0 bodies, excluding each workspace's source references.
 # Match these before refreshing older installed skills in the read-only view.
@@ -203,7 +205,9 @@ def _write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(path.suffix + '.tmp')
     temp.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
+    info = temp.stat()
     os.replace(temp, path)
+    return info
 
 
 def _hash(path):
@@ -220,20 +224,38 @@ class Knowledge:
         self.root.mkdir(parents=True, exist_ok=True)
         self.index_path = self.root / 'index.json'
         self.lock = threading.RLock()
-        self._index = self._load()
-        self._index_mtime = self.index_path.stat().st_mtime_ns if self.index_path.exists() else None
+        self._relevance_lock = threading.Lock()
+        self._set_index(*self._load())
+
+    @staticmethod
+    def _index_stamp(info):
+        return info.st_mtime_ns, info.st_size, info.st_ino
+
+    def _set_index(self, index, stamp):
+        self._index = index
+        self._loaded_stamp = stamp
+        self._document_ids = {doc['id']: doc for doc in index['documents']}
+        self._search_text = {}
+        self._line_offsets = {}
+        self._skill_catalog = None
+        self._relevance_cache = (None, None)
 
     def _refresh(self):
         """Notice a local CLI import without requiring an application restart."""
-        modified = self.index_path.stat().st_mtime_ns if self.index_path.exists() else None
-        if modified != self._index_mtime:
-            self._index = self._load()
-            self._index_mtime = modified
+        try:
+            stamp = self._index_stamp(self.index_path.stat())
+        except FileNotFoundError:
+            stamp = None
+        if stamp != self._loaded_stamp:
+            self._set_index(*self._load())
 
     def _load(self):
-        if not self.index_path.exists():
-            return {'version': 1, 'documents': [], 'skills': [], 'imported_at': None, 'sources': []}
-        return json.loads(self.index_path.read_text(encoding='utf-8'))
+        try:
+            with self.index_path.open(encoding='utf-8') as stream:
+                index = json.load(stream)
+                return index, self._index_stamp(os.fstat(stream.fileno()))
+        except FileNotFoundError:
+            return {'version': 1, 'documents': [], 'skills': [], 'imported_at': None, 'sources': []}, None
 
     def import_sources(self, sources):
         """Copy every regular file; never modify sources or silently follow symlinks."""
@@ -296,9 +318,8 @@ class Knowledge:
             index = {'version': 1, 'documents': documents, 'skills': [], 'imported_at': _now(),
                      'sources': sorted({doc['source_root'] for doc in documents}), 'import_errors': errors}
             index['skills'] = self._generate_skills(documents)
-            _write_json(self.index_path, index)
-            self._index = index
-            self._index_mtime = self.index_path.stat().st_mtime_ns
+            info = _write_json(self.index_path, index)
+            self._set_index(index, self._index_stamp(info))
             self._write_readme()
             return self.verify()
 
@@ -401,6 +422,11 @@ class Knowledge:
 
     def _all_skills(self):
         """Bundled skills work on a fresh install; private topic guides add context."""
+        if self._skill_catalog is None:
+            self._skill_catalog = self._make_skill_catalog()
+        return self._skill_catalog
+
+    def _make_skill_catalog(self):
         catalog_root = Path(__file__).resolve().parents[1] / 'skills'
         manifest = catalog_root / 'manifest.json'
         specs = json.loads(manifest.read_text(encoding='utf-8')) if manifest.is_file() else []
@@ -415,12 +441,15 @@ class Knowledge:
             refs = [doc for doc in self._index['documents'] if spec['topic'] in doc['topics']]
             skills.append({'id': spec['id'], 'name': spec['name'], 'canonical_name': spec['name'],
                            'title': spec['title'], 'description': spec['description'],
+                           'deliverable': spec.get('deliverable', ''),
                            'topic': spec['topic'], 'kind': 'task-skill', 'scope': 'public',
                            'document_ids': [doc['id'] for doc in refs],
                            'references': [{'id': doc['id'], 'filename': doc['filename'], 'title': doc['title']} for doc in refs],
                            'path': 'skills/' + spec['name'] + '/SKILL.md',
                            'text': path.read_text(encoding='utf-8')})
-        return skills + self._private_skills()
+        deliverables = {skill['name']: skill['deliverable'] for skill in skills}
+        return skills + [dict(skill, deliverable=deliverables.get(skill['name'], ''))
+                         for skill in self._private_skills()]
 
     def _private_skills(self):
         entries = []
@@ -439,20 +468,23 @@ class Knowledge:
                 entry['description'] = _skill_description(entry['text']) or skill['description']
                 if skill.get('kind') == 'topic-guide':
                     entry['title'] = TOPIC_SKILL_METADATA[skill['id']][0]
+            reference_ids = set(skill['document_ids'])
             entry['references'] = [{'id': doc['id'], 'filename': doc['filename'], 'title': doc['title']}
-                                   for doc in self._index['documents'] if doc['id'] in skill['document_ids']]
+                                   for doc in self._index['documents'] if doc['id'] in reference_ids]
             entries.append(entry)
         return entries
 
     def private_chat_skills(self):
         with self.lock:
             self._refresh()
-            return [{'id': skill['id'], 'title': skill['title']} for skill in self._private_skills()]
+            return [{'id': skill['id'], 'title': skill['title']} for skill in self._all_skills()
+                    if skill['scope'] == 'private']
 
     def private_skill_guidance(self, identity):
         with self.lock:
             self._refresh()
-            skill = next((entry for entry in self._private_skills() if entry['id'] == identity), None)
+            skill = next((entry for entry in self._all_skills()
+                          if entry['scope'] == 'private' and entry['id'] == identity), None)
             if skill is None:
                 raise ValueError('Choose an available production skill.')
             guidance, heading, _ = skill['text'].partition(PRIVATE_SOURCE_REFERENCES)
@@ -483,11 +515,65 @@ class Knowledge:
             result['working_edition'] = doc.get('working_edition')
         return result
 
+    def _document_window(self, doc, raw_line):
+        try:
+            line = int(raw_line)
+        except (TypeError, ValueError):
+            raise ValueError('Source line must be an integer.') from None
+        result = self._public_doc(doc)
+        identity, text = doc['id'], doc['text']
+        if identity not in self._line_offsets:
+            self._line_offsets[identity] = [0] + [match.end() for match in re.finditer(r'\n(?!\Z)', text)]
+        offsets = self._line_offsets[identity]
+        line = min(len(offsets), max(1, line))
+        first = max(0, line - 21)
+        last = min(len(offsets), line + 20)
+        target_end = offsets[line] if line < len(offsets) else len(text)
+        end = offsets[last] if last < len(offsets) else len(text)
+        while first < line - 1 and end - offsets[first] > 64_000:
+            first += 1
+        while last > line and end - offsets[first] > 64_000:
+            last -= 1
+            end = offsets[last]
+        end = min(end, offsets[first] + 64_000)
+        section = text[offsets[first]:end]
+        return dict(result, text=section, text_line=line, text_start_line=first + 1, text_end_line=last,
+                    line_count=len(offsets), text_truncated=target_end > end)
+
+    def _matches(self, doc, terms):
+        identity = doc['id']
+        if identity not in self._search_text:
+            notes = ' '.join(str(value) for value in (doc.get('visual_notes') or {}).values())
+            self._search_text[identity] = f"{doc['title']} {doc['relative_path']} {doc['text']} {notes}".casefold()
+        searchable = self._search_text[identity]
+        return all(term in searchable for term in terms)
+
+    def relevance(self, payload):
+        weighted, links, topic = shot_inputs(payload)
+        if topic and topic not in TOPICS:
+            raise ValueError('Choose a production topic.')
+        if not (weighted or links or topic):
+            return {'references': [], 'skills': []}
+        with self._relevance_lock:
+            with self.lock:
+                self._refresh()
+                index = self._index
+                cached_index, matcher = self._relevance_cache
+                skills = self._all_skills() if cached_index is not index else None
+            if skills is not None:
+                matcher = ShotRelevance(index['documents'], skills)
+                with self.lock:
+                    if self._index is index:
+                        self._relevance_cache = (index, matcher)
+        return matcher.find(weighted, links, topic)
+
     def handle(self, method: str, path: str, payload: dict | None = None):
         parsed = urlsplit(path)
         endpoint = parsed.path.rstrip('/')
         params = {k: v[-1] for k, v in parse_qs(parsed.query).items()}
         params.update(payload or {})
+        if method.upper() == 'POST' and endpoint == RELEVANCE_PATH:
+            return self.relevance(params)
         with self.lock:
             self._refresh()
             if method.upper() != 'GET':
@@ -507,27 +593,37 @@ class Knowledge:
                                     'count': sum(key in doc['topics'] for doc in self._index['documents'])}
                                    for key, (title, _, guidance) in TOPICS.items()]}
             if endpoint == '/api/knowledge/skills':
-                return {'skills': [{k: v for k, v in skill.items() if k != 'text'} for skill in self._all_skills()],
+                compact = params.get('compact') == '1'
+                exclude = {'text', 'references', 'document_ids', 'path'} if compact else {'text'}
+                skills = [{k: v for k, v in skill.items() if k not in exclude} for skill in self._all_skills()]
+                if compact:
+                    for summary, skill in zip(skills, self._all_skills()):
+                        summary['reference_count'] = len(skill['document_ids'])
+                return {'skills': skills,
                         'topics': [{'id': key, 'title': value[0]} for key, value in TOPICS.items()]}
             if endpoint.startswith('/api/knowledge/skills/'):
                 identity = unquote(endpoint.rsplit('/', 1)[-1])
                 return next((dict(skill) for skill in self._all_skills() if skill['id'] == identity or skill['name'] == identity), None)
             if endpoint.startswith('/api/knowledge/documents/'):
                 identity = unquote(endpoint.rsplit('/', 1)[-1])
-                return next((self._public_doc(doc, True) for doc in self._index['documents'] if doc['id'] == identity), None)
+                doc = self._document_ids.get(identity)
+                if doc is None:
+                    return None
+                if params.get('line') is not None and doc['type'] == 'text':
+                    return self._document_window(doc, params['line'])
+                return self._public_doc(doc, True)
             if endpoint != '/api/knowledge':
                 return None
             docs = self._index['documents']
             matches = docs
-            terms = str(params.get('q', '')).casefold().split()
-            if terms:
-                matches = [doc for doc in matches if all(term in (doc['title'] + ' ' + doc['relative_path'] + ' ' + doc['text'] + ' ' +
-                           ' '.join(str(value) for value in (doc.get('visual_notes') or {}).values())).casefold() for term in terms)]
             for key in ('collection', 'category', 'type'):
                 if params.get(key):
                     matches = [doc for doc in matches if doc[key] == params[key]]
             if params.get('topic'):
                 matches = [doc for doc in matches if params['topic'] in doc['topics']]
+            terms = str(params.get('q', '')).casefold().split()
+            if terms:
+                matches = [doc for doc in matches if self._matches(doc, terms)]
             try:
                 page = max(1, int(params.get('page', 1)))
                 page_size = min(100, max(1, int(params.get('page_size', 50))))
@@ -544,7 +640,7 @@ class Knowledge:
         identity = unquote(urlsplit(path).path).removeprefix('/knowledge-files/')
         with self.lock:
             self._refresh()
-            doc = next((doc for doc in self._index['documents'] if doc['id'] == identity), None)
+            doc = self._document_ids.get(identity)
             if not doc:
                 return None
             target = (self.root / doc['stored_file']).resolve()

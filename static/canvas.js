@@ -6,12 +6,14 @@ import { dragPin, movePin, pinDrag, shotDrag, transferPinDrag } from "./canvas-d
 import { changeProjectLifecycle, projectOptions } from "./project-folders.js";
 import { mountContactSheet } from "./contact-sheet.js";
 import { downloadPresentation } from "./presentation-export.js";
+import { mountShotGuide } from "./shot-guide.js";
 import {
   $,
   $$,
   h,
   icon,
   modal,
+  modalSignal,
   closeModal,
   guard,
   toast,
@@ -93,7 +95,19 @@ function frameEditor(ctx, id) {
   } else if (f.production_take) {
     $(".edit-still", box)?.after("Linked take unavailable. Open Production to unlink it.");
   }
-  $("form", box).onsubmit = guard(async (e) => {
+  const form = $("form", box);
+  if (f.type !== "note" && f.shot_id) {
+    const signal = modalSignal(box);
+    const initial = JSON.stringify(formValues(form));
+    const readEdits = () => ({title: form.elements.title.value.trim() || f.title, notes: form.elements.notes.value});
+    const guide = mountShotGuide(form, ctx, async () => {
+      const shot = await ctx.api(`/api/shots/${encodeURIComponent(f.shot_id)}`, undefined, "GET", {signal})
+        .catch(error => { if (error.status !== 404) throw error; return {}; });
+      return {...shot, id: f.shot_id, clip_url: linkedClip || shot.motion_clip_url};
+    }, signal, {keepEditor: () => JSON.stringify(formValues(form)) !== initial, readEdits});
+    $(".shot-timing", form).before(guide);
+  }
+  form.onsubmit = guard(async (e) => {
     e.preventDefault();
     const v = formValues(e.target);
     f.title = v.title;

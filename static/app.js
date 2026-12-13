@@ -1,7 +1,7 @@
 import { $, $$, h, icon, api, toast, guard, closeModal } from "./ui.js";
 import { mountLibrary, mountSources, importShot, originalsCollection, libraryFilterParams, readLibraryFilters, detail as inspectShot } from "./library.js";
 import { mountCanvas, mountCanvasDrawer, newProject } from "./canvas.js";
-import { mountChat } from "./chat.js";
+import { mountChat, prepareSkillDraft } from "./chat.js";
 import { addToProject, mountProjectSidebar } from "./project-folders.js";
 import { installCanvasDock } from "./canvas-dock.js";
 import { mountDiscover } from "./discover.js";
@@ -65,6 +65,7 @@ const ctx = {
   addToProject: (ids, onAdded) => addToProject(ctx, ids, onAdded),
   createBoardWithShots,
   openCanvas,
+  openSkillDraft,
   renderLeftSidebar,
   sidebars,
   route,
@@ -408,12 +409,24 @@ $("#float-chat").onclick = guard(async () => {
   if (state.left === "chat") state.left = "";
   await sidebars();
 });
-window.addEventListener("director:use-skill", (event) => {
-  state.activeSkill = event.detail?.name;
+async function openSkillDraft(boardId, {name, message, keepEditor = false}) {
+  if (!boardId || state.board?.id !== boardId) throw Error("Open the active project before drafting in AI chat.");
+  prepareSkillDraft(boardId, name, message);
+  if (!keepEditor && $("#dialog")?.open) closeModal();
   state.chatFloat = false;
   state.left = "chat";
-  sidebars();
-});
+  await sidebars();
+  if (!keepEditor) $("#left-panel [name=message]")?.focus();
+}
+window.addEventListener("director:use-skill", guard(async (event) => {
+  if (!state.board) {
+    state.chatFloat = false;
+    state.left = "chat";
+    await sidebars();
+    return;
+  }
+  await openSkillDraft(state.board.id, event.detail);
+}));
 async function route() {
   if ($("#dialog[open] .title-release-details")) closeModal();
   productionPage?.dispose();
@@ -450,7 +463,10 @@ async function route() {
       else mount.innerHTML = '<header class="page-head"><h1>Production</h1></header><p>Create or restore a project from Projects to open production.</p>';
     }
     if (state.page === "book") {
-      await mountKnowledge(mount, api, shot => inspectShot(shot, ctx), {pin, open: openCanvas, resolve: resolveGuideMedia});
+      await mountKnowledge(mount, api, shot => inspectShot(shot, ctx), {pin, open: openCanvas, resolve: resolveGuideMedia}, {
+        documentId: params.get("document"),
+        line: Number(params.get("line")),
+      });
     }
     if (state.page === "arrivals") {
       sourcesPage = new AbortController();

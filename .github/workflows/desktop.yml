@@ -78,6 +78,7 @@ jobs:
           node tests/live_review_browser.cjs
           node tests/shotdeck_links_browser.cjs
           node tests/color_search_browser.cjs
+          node tests/shot_guide_browser.cjs
           node tests/browser_smoke.cjs
       - name: Install the build dependency
         if: matrix.python == '3.11'

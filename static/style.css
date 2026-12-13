@@ -1491,6 +1491,99 @@ dialog.wide {
 .detail-info h3 {
   margin: 0;
 }
+.shot-guide {
+  min-width: 0;
+  margin-block: 14px;
+  border-block: 1px solid var(--edge);
+}
+.shot-guide summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 8px 2px;
+  font-weight: 650;
+  cursor: pointer;
+  list-style: none;
+}
+.shot-guide summary::-webkit-details-marker {
+  display: none;
+}
+.shot-guide summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-inline: auto 8px;
+  border-inline-end: 1px solid currentColor;
+  border-block-end: 1px solid currentColor;
+  transform: rotate(45deg);
+}
+.shot-guide[open] summary::after {
+  transform: rotate(225deg);
+}
+.shot-guide summary:hover {
+  color: var(--accent);
+}
+.shot-guide-body {
+  padding: 2px 2px 14px;
+}
+.shot-guide-status:empty {
+  display: none;
+}
+.shot-guide-status {
+  margin: 0 0 10px;
+}
+.shot-guide-notice {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+.shot-guide-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 248px), 1fr));
+  gap: 16px 24px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.shot-guide-columns h3 {
+  margin: 0;
+  padding-bottom: 6px;
+  font-size: 14px;
+}
+.shot-guide-columns ul {
+  padding: 0;
+  margin: 0 0 8px;
+  list-style: none;
+}
+.shot-guide-columns li {
+  border-top: 1px solid var(--edge-soft);
+  padding: 9px 0;
+}
+.shot-guide-columns p {
+  margin: 4px 0;
+}
+.shot-guide-columns small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.shot-guide-sources li a {
+  font-weight: 650;
+}
+.shot-guide-skills li button {
+  margin-top: 7px;
+}
+.shot-guide-index {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 40px;
+}
+.shot-guide-index .icon,
+.shot-guide-skills button .icon {
+  width: 15px;
+  height: 15px;
+}
 .specs {
   margin: 17px 0;
   grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));

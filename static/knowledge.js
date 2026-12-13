@@ -51,6 +51,18 @@ export function documentSections(text) {
   }).filter(section => section.title);
 }
 
+function sourceLine(text, number, firstLine = 1) {
+  if (!Number.isSafeInteger(number) || number < firstLine) return null;
+  let start = 0;
+  for (let line = firstLine; line < number; line++) {
+    const newline = text.indexOf('\n', start);
+    if (newline < 0) return null;
+    start = newline + 1;
+  }
+  const newline = text.indexOf('\n', start);
+  return {number, start, end: newline < 0 ? text.length : newline};
+}
+
 // Rebase the workspace's supported routes without visiting an imported host or port.
 export function referenceTarget(target, fromPath) {
   const local = target.replace(/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d{1,5})?(?=\/)/, '');
@@ -80,7 +92,7 @@ export function referenceTarget(target, fromPath) {
   return path === fromPath ? null : {kind: 'document', path};
 }
 
-export async function mountKnowledge(container, api, inspectShot, canvas) {
+export async function mountKnowledge(container, api, inspectShot, canvas, {documentId, line} = {}) {
   container.innerHTML = `<style>
     .knowledge{color:var(--ink);max-width:1440px;margin:auto;font:14px/1.55 var(--body)}
     .knowledge h1{font:normal 3.65rem/.98 var(--serif);letter-spacing:-.025em;margin:0 0 5px}.knowledge h2{font-size:20px;margin:0 0 12px}
@@ -100,6 +112,9 @@ export async function mountKnowledge(container, api, inspectShot, canvas) {
     .knowledge-error{color:var(--issue)}.knowledge-pagination{display:flex;align-items:center;gap:12px;margin:16px 0}.knowledge-empty{padding:32px;text-align:center;color:var(--muted)}
     .knowledge-document-pages{flex-wrap:wrap}.knowledge-document-pages input{flex:none;min-width:0;width:5.5rem}.knowledge-content-paged{white-space:pre;overflow-wrap:normal;word-break:normal}
     .knowledge-outline{max-height:150px;overflow:auto;border-bottom:1px solid var(--edge);padding-bottom:12px;margin-top:14px}.knowledge-outline button{font-size:12px;padding:3px 6px;margin:2px;background:transparent;border-color:transparent;text-align:left}
+    .knowledge-passage-nav{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:14px}
+    .knowledge-content mark{color:var(--accent-ink);background:var(--accent)}
+    .knowledge-content mark :is(a,button.knowledge-reference-link){color:inherit}
     @media(max-width:800px){.knowledge-main{grid-template-columns:1fr}.knowledge-list{max-height:35vh}.knowledge-toolbar>*{width:100%}.knowledge h1{font-size:3rem}}
   </style><section class="knowledge" aria-label="Production field guide">
     <h1>Field guide</h1>
@@ -254,26 +269,42 @@ export async function mountKnowledge(container, api, inspectShot, canvas) {
     const stillLinks = [];
     const clipLinks = [];
     let mediaLookup;
-    const sections = doc.sections.filter(section => section.offset >= start && section.offset < end);
-    let sectionIndex = 0;
+    const markers = doc.sections.filter(section => section.offset >= start && section.offset < end);
+    if (doc.citation && doc.citation.start <= end && doc.citation.end >= start) {
+      markers.push({offset: Math.max(start, doc.citation.start), highlight: true},
+        {offset: Math.min(end, doc.citation.end), highlight: false});
+      markers.sort((a, b) => a.offset - b.offset);
+    }
+    let markerIndex = 0;
+    let target = fragment;
     function appendText(from, to) {
-      while (sections[sectionIndex]?.offset < to) {
-        const section = sections[sectionIndex++];
-        const marker = document.createElement('span');
-        marker.dataset.sectionOffset = String(section.offset);
-        fragment.append(doc.text.slice(from, section.offset), marker);
-        from = section.offset;
+      while (markers[markerIndex]?.offset <= to) {
+        const boundary = markers[markerIndex++];
+        target.append(doc.text.slice(from, boundary.offset));
+        if (boundary.highlight === true) {
+          const mark = document.createElement('mark');
+          mark.dataset.line = doc.citation.number;
+          fragment.append(mark);
+          target = mark;
+        } else if (boundary.highlight === false) {
+          target = fragment;
+        } else {
+          const marker = document.createElement('span');
+          marker.dataset.sectionOffset = String(boundary.offset);
+          target.append(marker);
+        }
+        from = boundary.offset;
       }
-      fragment.append(doc.text.slice(from, to));
+      target.append(doc.text.slice(from, to));
     }
     let offset = start;
-    for (const match of doc.text.matchAll(DOCUMENT_LINKS)) {
+    for (const match of doc.markdown ? doc.text.matchAll(DOCUMENT_LINKS) : []) {
       if (match.index >= end) break;
       const matchEnd = match.index + match[0].length;
       if (match.index < start || matchEnd > end) continue;
       const [, label, destination] = match;
-      const target = destination.trim().replace(/^<(.+)>$/, '$1');
-      const reference = referenceTarget(target, doc.relative_path);
+      const address = destination.trim().replace(/^<(.+)>$/, '$1');
+      const reference = referenceTarget(address, doc.relative_path);
       if (!reference) continue;
       appendText(offset, match.index);
       const control = textElement(reference.kind === 'document' ? 'button' : 'a', label);
@@ -303,13 +334,13 @@ export async function mountKnowledge(container, api, inspectShot, canvas) {
           } else {
             const linked = await findLinkedDocument(doc, reference.path, isCurrent);
             if (linked && isCurrent()) {
-              const previous = {id: doc.id, title: doc.title, position: {page, scrollTop: content.scrollTop}};
+              const previous = {id: doc.id, title: doc.title, position: {...doc.position, page, scrollTop: content.scrollTop}};
               await openDocument(linked.id, [...trail, previous], {}, true);
             }
           }
         });
       }
-      fragment.append(control);
+      target.append(control);
       offset = matchEnd;
     }
     appendText(offset, end);
@@ -334,10 +365,17 @@ export async function mountKnowledge(container, api, inspectShot, canvas) {
       return matches;
     }).catch(() => null);
   }
+  function scrollToSourceLine(content) {
+    const mark = content.querySelector('mark[data-line]');
+    if (mark) content.scrollTop = Math.max(0, mark.getBoundingClientRect().top -
+      content.getBoundingClientRect().top - content.clientHeight / 3);
+  }
   async function openDocument(id, trail = [], position = {}, moveFocus = false) {
     const request = ++detailGeneration;
+    const hasLine = Number.isSafeInteger(position.line) && position.line > 0;
+    const query = hasLine ? "?" + new URLSearchParams({line: position.line}) : "";
     try {
-      const doc = await api(`/api/knowledge/documents/${encodeURIComponent(id)}`);
+      const doc = await api(`/api/knowledge/documents/${encodeURIComponent(id)}${query}`);
       if (request !== detailGeneration || !container.isConnected) return;
       if (!doc) throw new Error('Reference not found.');
       selectedId = id;
@@ -361,6 +399,7 @@ export async function mountKnowledge(container, api, inspectShot, canvas) {
       provenance.append(textElement('summary', 'Source & integrity'));
       provenance.append(textElement('p', `Original: ${doc.original_path}\nSHA-256: ${doc.sha256}\nSize: ${doc.bytes.toLocaleString()} bytes\nSource modification: ${doc.modified_at}`, 'knowledge-meta'));
       detail.append(provenance);
+      const markdown = /\.(?:md|markdown)$/i.test(doc.filename);
       if (doc.type === 'image') {
         const image = document.createElement('img');
         image.src = `/knowledge-files/${encodeURIComponent(doc.id)}`;
@@ -377,14 +416,31 @@ export async function mountKnowledge(container, api, inspectShot, canvas) {
           companion.append(textElement('pre', doc.working_edition.text, 'knowledge-content'));
           detail.append(companion);
         }
+      } else if (doc.type === 'text' && hasLine && Number.isSafeInteger(doc.text_start_line)) {
+        const nav = textElement('div', '', 'knowledge-passage-nav');
+        const range = doc.text_start_line === doc.text_end_line ? `Line ${doc.text_start_line}` :
+          `Lines ${doc.text_start_line}–${doc.text_end_line}`;
+        const full = textElement('button', 'Read full document');
+        full.type = 'button';
+        full.onclick = () => openDocument(id, trail, {highlightLine: doc.text_line}, true);
+        const summary = 'Matched passage · ' + range + (doc.text_truncated ? ' · Preview shortened' : '');
+        nav.append(textElement('span', summary, 'knowledge-meta'), full);
+        const content = textElement('pre', '', 'knowledge-content knowledge-passage');
+        const citation = sourceLine(doc.text, doc.text_line, doc.text_start_line);
+        renderDocumentText(content, {...doc, markdown, sections: [], citation, position: {line: doc.text_line}}, trail);
+        content.tabIndex = 0;
+        content.setAttribute('aria-label', `Source text, with line ${doc.text_line} highlighted`);
+        detail.append(nav, content);
+        if (position.scrollTop != null) content.scrollTop = position.scrollTop;
+        else scrollToSourceLine(content);
       } else if (doc.type === 'text') {
         detail.append(textElement('p', 'Complete original text and an improved working companion. Historical model, pricing and token-effectiveness claims need verification before production.', 'knowledge-meta'));
         const content = textElement('pre', '', 'knowledge-content');
-        const markdown = /\.(?:md|markdown)$/i.test(doc.filename);
         const sections = markdown ? documentSections(doc.text) : [];
-        const preview = {...doc, sections};
+        const citation = sourceLine(doc.text, position.highlightLine);
+        const preview = {...doc, markdown, sections, citation, position: {highlightLine: position.highlightLine}};
         const paged = doc.text.length > TEXT_PAGE_SIZE ? paginateText(content, doc.text, markdown, (start, end, page) => {
-          if (markdown) renderDocumentText(content, preview, trail, start, end, page);
+          if (markdown || citation) renderDocumentText(content, preview, trail, start, end, page);
           else content.textContent = doc.text.slice(start, end);
         }) : null;
         const renderOriginal = (page) => {
@@ -392,8 +448,9 @@ export async function mountKnowledge(container, api, inspectShot, canvas) {
           if (paged) {
             paged.navigation.hidden = false;
             if (!markdown) content.classList.add('knowledge-content-paged');
-            paged.renderPage(page);
-          } else if (markdown) {
+            if (page == null && citation) paged.jumpToOffset(citation.start);
+            else paged.renderPage(page);
+          } else if (markdown || citation) {
             renderDocumentText(content, preview, trail);
           } else {
             content.textContent = doc.text;
@@ -451,7 +508,8 @@ export async function mountKnowledge(container, api, inspectShot, canvas) {
         }
         if (paged) detail.append(paged.navigation);
         detail.append(content);
-        content.scrollTop = position.scrollTop ?? 0;
+        if (position.scrollTop != null) content.scrollTop = position.scrollTop;
+        else if (citation) scrollToSourceLine(content);
       } else {
         detail.append(textElement('p', 'This original is preserved for download. Inline display is available for text and raster image references.'));
       }
@@ -459,7 +517,15 @@ export async function mountKnowledge(container, api, inspectShot, canvas) {
         heading.tabIndex = -1;
         heading.focus();
       }
-    } catch (error) { if (request === detailGeneration) showError(error); }
+    } catch (error) {
+      if (request === detailGeneration && container.isConnected) {
+        const retry = textElement('button', 'Try again');
+        retry.type = 'button';
+        retry.onclick = () => openDocument(id, trail, position, moveFocus);
+        detail.replaceChildren(textElement('h2', 'Unable to open reference'),
+          textElement('p', error.message || 'The reference is unavailable.', 'knowledge-error'), retry);
+      }
+    }
   }
   async function openSkill(id) {
     const request = ++detailGeneration;
@@ -500,7 +566,7 @@ export async function mountKnowledge(container, api, inspectShot, canvas) {
     try {
       status.classList.remove('knowledge-error');
       const params = new URLSearchParams({q: search.value, topic: topic.value, collection: collection.value, type: type.value, page, page_size: 30});
-      const response = await api(mode === 'skills' ? '/api/knowledge/skills' : `/api/knowledge?${params}`);
+      const response = await api(mode === 'skills' ? '/api/knowledge/skills?compact=1' : `/api/knowledge?${params}`);
       if (request !== generation || !container.isConnected) return;
       list.replaceChildren();
       if (mode === 'skills') {
@@ -512,7 +578,8 @@ export async function mountKnowledge(container, api, inspectShot, canvas) {
         for (const skill of items) {
           const card = textElement('button', '', 'knowledge-card');
           card.type = 'button';
-          card.append(textElement('strong', skill.title), textElement('span', `${skillEdition(skill)} · ${skill.document_ids.length} local references`));
+          const references = skill.reference_count ?? skill.document_ids?.length ?? 0;
+          card.append(textElement('strong', skill.title), textElement('span', `${skillEdition(skill)} · ${references} local references`));
           card.onclick = () => openSkill(skill.id);
           list.append(card);
         }
@@ -542,14 +609,19 @@ export async function mountKnowledge(container, api, inspectShot, canvas) {
   for (const select of [topic, edition, collection, type]) select.onchange = () => {page = 1; load();};
   previous.onclick = () => {page--; load();};
   next.onclick = () => {page++; load();};
-  for (const button of all('[data-mode]')) button.onclick = () => {
-    mode = button.dataset.mode;
+  function setMode(value) {
+    mode = value;
     page = 1;
-    for (const tab of all('[data-mode]')) tab.setAttribute('aria-pressed', String(tab === button));
+    for (const tab of all('[data-mode]')) tab.setAttribute('aria-pressed', String(tab.dataset.mode === mode));
     collection.hidden = type.hidden = mode === 'skills';
     edition.hidden = mode !== 'skills';
-    load();
-  };
-  await load();
+  }
+  for (const button of all('[data-mode]')) button.onclick = () => { setMode(button.dataset.mode); load(); };
+  if (documentId) {
+    setMode('documents');
+    await Promise.all([load(), openDocument(documentId, [], {line}, true)]);
+  } else {
+    await load();
+  }
   return () => { clearTimeout(timer); generation++; detailGeneration++; };
 }
