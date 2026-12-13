@@ -1074,6 +1074,25 @@ class StudioTests(unittest.TestCase):
         self.assertFalse((self.studio.exports / (job["id"] + ".mp4")).exists())
 
     @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
+    def test_short_mux_is_rejected_before_publication(self):
+        self.catalog.source = self.root / "synthetic-chart.jpg"
+        self.catalog.source.write_bytes(PATTERN_JPEG)
+        self.save([{"id": "still", "shot_id": "known-shot", "duration": 0.25}])
+        options = self.studio._render_options(self.board, {"width": 160, "height": 90, "fps": 12})
+        run = subprocess.run
+
+        def short_mux(args, **kwargs):
+            if "concat" in args:
+                args = [*args[:-1], "-frames:v", "2", args[-1]]
+            return run(args, **kwargs)
+
+        job = {"id": "6" * 32}
+        with patch("director.studio.subprocess.run", side_effect=short_mux):
+            with self.assertRaisesRegex(StudioError, "expected video frame count"):
+                self.studio._render(self.board, options, job)
+        self.assertFalse((self.studio.exports / (job["id"] + ".mp4")).exists())
+
+    @unittest.skipUnless(ffmpeg_path(), "FFmpeg is not installed")
     def test_actual_mp4_has_motion_and_expected_timing(self):
         # A staged synthetic chart is encoded and independently decoded.
         self.catalog.source = self.root / "synthetic-chart.jpg"

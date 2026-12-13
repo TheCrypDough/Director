@@ -1460,11 +1460,17 @@ class Studio:
                 else:
                     assembly.extend(["-c", "copy"])
                 staged = temporary / "finished.mp4"
-                result = subprocess.run([*assembly, "-progress", "pipe:1", "-nostats", "-movflags", "+faststart", str(staged)],
+                result = subprocess.run([*assembly, "-movflags", "+faststart", str(staged)],
                                         capture_output=True, text=True, timeout=180)
                 if result.returncode or not staged.is_file() or staged.stat().st_size < 100:
                     raise StudioError("FFmpeg assembly failed: " + result.stderr[-1500:])
-                if ffmpeg_frame_count(result.stdout) != total_frames:
+                # Stream-copy progress can report zero frames on older FFmpeg.
+                # Count actual H.264 samples in the finished MP4 without re-encoding.
+                probe = subprocess.run([*command, "-xerror", "-i", str(staged), "-map", "0:v:0",
+                                        "-c:v", "copy", "-f", "framecrc", "pipe:1"],
+                                       capture_output=True, text=True, timeout=180)
+                samples = sum(line.startswith("0,") for line in probe.stdout.splitlines())
+                if probe.returncode or samples != total_frames:
                     raise StudioError("FFmpeg did not assemble the expected video frame count.")
                 with staged.open("rb") as movie:
                     digest = hashlib.file_digest(movie, "sha256").hexdigest()
