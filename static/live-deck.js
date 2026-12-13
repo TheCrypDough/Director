@@ -1,4 +1,4 @@
-import { connectTiming, EDIT_FPS, MIN_SECONDS, formatSeconds } from "./shot-timing.js";
+import { connectTiming, EDIT_FPS, MIN_SECONDS, MAX_SECONDS, MAX_EDIT_FRAMES, formatSeconds } from "./shot-timing.js";
 
 const JPEG_DATA_URL = /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/;
 
@@ -170,11 +170,11 @@ export function mountLiveDeck(host, { onEdit }) {
     const columns = element("div", "live-deck__fields");
     let frameInput;
     if (frame.duration !== null) {
-      addField(columns, "duration", "Duration in seconds", frame.duration, { type: "number", min: String(MIN_SECONDS), max: "30", step: "any", required: true });
+      addField(columns, "duration", "Duration in seconds", frame.duration, { type: "number", min: String(MIN_SECONDS), max: String(MAX_SECONDS), step: "any", required: true });
       // The live session sends only duration in seconds, never a second timing field.
       const wrapper = element("label", "live-deck__field", `Frames at ${EDIT_FPS} fps`);
       frameInput = element("input");
-      Object.assign(frameInput, { type: "number", min: "1", max: String(30 * EDIT_FPS), step: "1", required: true });
+      Object.assign(frameInput, { type: "number", min: "1", max: String(MAX_EDIT_FRAMES), step: "1", required: true });
       wrapper.append(frameInput);
       columns.append(wrapper);
       connectTiming(fields.get("duration").control, frameInput);

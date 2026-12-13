@@ -63,6 +63,48 @@ class StudioTests(unittest.TestCase):
         self.board = self.studio.handle("PUT", "/api/studio/boards/" + self.board["id"], {"board": self.board})["board"]
         return self.board
 
+    def test_canvas_pin_duration_limit_and_total_render_budget(self):
+        self.catalog.source = self.root / "reference.jpg"
+        self.catalog.source.write_bytes(JPEG)
+        frames = [{"id": str(index), "shot_id": "known-shot", "duration": 60} for index in range(10)]
+        self.save(frames)
+        board_path = "/api/studio/boards/" + self.board["id"]
+        invalid = {**self.board, "frames": [{**frames[0], "duration": 60 + 1 / 24}]}
+        with self.assertRaisesRegex(StudioError, "duration"):
+            self.studio.handle("PUT", board_path, invalid)
+        self.assertEqual(self.studio.handle("GET", board_path)["board"]["frames"][0]["duration"], 60)
+        with patch("director.studio.ffmpeg_path", return_value="ffmpeg"):
+            self.assertEqual(len(self.studio._render_options(self.board, {})["sources"]), 10)
+            self.save([*frames, {"id": "11", "shot_id": "known-shot", "duration": 1 / 24}])
+            with self.assertRaisesRegex(StudioError, "ten minutes"):
+                self.studio._render_options(self.board, {})
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "Desk needs FFmpeg on PATH")
+    def test_long_production_clips_keep_native_pin_time_up_to_sixty_seconds(self):
+        catalog = Catalog(self.root)
+        desk = Desk(self.root, catalog)
+        self.studio.catalog = catalog
+        self.studio.clip_path = desk.clip_path
+        for color, duration, expected in (("green", 30.5, 30.5), ("blue", 40, 40), ("red", 61, 60)):
+            movie = self.root / f"{color}.mp4"
+            subprocess.run([ffmpeg_path(), "-v", "error", "-f", "lavfi", "-i",
+                            f"color={color}:s=160x90:r=24:d={duration}", "-c:v", "libx264", "-threads", "1", str(movie)],
+                           check=True, capture_output=True)
+            imported = self.studio.import_production_clip(self.board["id"], {
+                "video_base64": base64.b64encode(movie.read_bytes()).decode("ascii"),
+            }, desk)
+            self.board = imported["board"]
+            self.assertEqual(self.board["frames"][-1]["duration"], expected)
+
+        self.save([self.board["frames"][-1]])
+        options = self.studio._render_options(self.board, {"width": 160, "height": 90, "fps": 24})
+        result = self.studio._render(self.board, options, {"id": "a" * 32})
+        self.assertEqual((result["duration"], result["video_frames"]), (60, 1440))
+        movie = self.studio.file(result["url"])
+        decoded = subprocess.run([ffmpeg_path(), "-v", "error", "-i", str(movie), "-f", "framemd5", "-"],
+                                 capture_output=True, text=True, check=True)
+        self.assertEqual(sum(1 for line in decoded.stdout.splitlines() if line and not line.startswith("#")), 1440)
+
     @unittest.skipUnless(ffmpeg_path(), "Requires FFmpeg")
     def test_fit_preserves_edges_of_portrait_video_and_landscape_still_through_final_frame(self):
         # A square cut between opposite aspect ratios. Distinct color strips
