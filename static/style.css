@@ -440,6 +440,7 @@ dialog.with-canvas > .drawer.right {
   column-gap: 17px;
 }
 .quick-filters label {
+  max-width: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1629,6 +1630,17 @@ dialog.wide {
   padding-block: 0.9rem 0.35rem;
   max-width: 36rem;
   font-size: 13px;
+}
+.deck-watch ul {
+  list-style-position: inside;
+  max-height: 10rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin: 0.4rem 0;
+  padding: 0;
+}
+.deck-watch li::marker {
+  color: var(--muted);
 }
 .deck-watch p {
   margin: 0.4rem 0 0.65rem;

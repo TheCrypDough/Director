@@ -1,4 +1,5 @@
 """Watch one owner-designated folder for original ShotDeck deck downloads."""
+from contextlib import ExitStack
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -11,6 +12,8 @@ from . import shotdeck
 
 
 DECK_NAME = re.compile(r"[0-9]{1,12}~[0-9]{10}_[0-9a-fA-F]{8}_[^\s/\\:*?\"<>|][^/\\:*?\"<>|]*\.(?i:zip)")
+ZIP_NAME = re.compile(r"[^/\\:*?\"<>|]+\.(?i:zip)")
+BROWSER_COPY = re.compile(r"(.+) \([1-9][0-9]*\)(\.(?i:zip))")
 FRAME_NAME = re.compile(r"([0-9]{2,5}) - [^\s/\\:*?\"<>|][^/\\:*?\"<>|]*\.(?i:jpg|jpeg|png)")
 AUTO_BATCH = 2
 MANUAL_BATCH = 12
@@ -38,6 +41,7 @@ def initialize(db):
     db.execute("""CREATE TABLE IF NOT EXISTS shotdeck_deck_watch_receipts (
         name TEXT PRIMARY KEY, signature TEXT NOT NULL, checked REAL NOT NULL,
         failures INTEGER NOT NULL, retry_at REAL NOT NULL, error TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS shotdeck_deck_watch_followed (name TEXT PRIMARY KEY)""")
 
 
 def _selection(db):
@@ -93,6 +97,7 @@ def configure(catalog, path_or_none):
             if current and current.path == selected and (current.device, current.inode) == _directory_id(info):
                 return _status(db)
         db.execute("DELETE FROM shotdeck_deck_watch_receipts")
+        db.execute("DELETE FROM shotdeck_deck_watch_followed")
         db.execute("DELETE FROM shotdeck_deck_watch WHERE id=1")
         if selected is not None:
             db.execute("""INSERT INTO shotdeck_deck_watch (id,folder,device,inode,revision)
@@ -107,10 +112,104 @@ def folder(catalog):
     return selected.path if selected else None
 
 
+def _followed(db):
+    return [name for (name,) in db.execute("SELECT name FROM shotdeck_deck_watch_followed ORDER BY name")]
+
+
+def _zip_name(name):
+    return isinstance(name, str) and len(name) <= 255 and name.isprintable() and ZIP_NAME.fullmatch(name)
+
+
+def _candidate_name(name, followed):
+    if not _zip_name(name):
+        return False
+    if DECK_NAME.fullmatch(name) or name in followed:
+        return True
+    copy = BROWSER_COPY.fullmatch(name)
+    return bool(copy and copy[1] + copy[2] in followed)
+
+
+def _change_followed(db):
+    # Invalidate in-flight scans before they can write receipts or repopulate the queue.
+    db.execute("UPDATE shotdeck_deck_watch SET revision=lower(hex(randomblob(16))),queued=0 WHERE id=1")
+
+
+def follow(catalog, path):
+    """Approve a named ZIP by validating the selected file in the watched folder."""
+    with catalog._db() as db:
+        selected = _selection(db)
+    if selected is None:
+        raise ValueError("Choose a ShotDeck deck watch folder before following a ZIP.")
+    try:
+        path = Path(path)
+        if not path.is_absolute() or path.parent != selected.path or not _zip_name(path.name):
+            raise ValueError
+        directory = _check_selected_directory(selected)
+        with catalog._db() as db:
+            _require_selection(catalog, db, selected, directory)
+        if not os.path.samestat(directory, path.parent.lstat()):
+            raise ValueError
+        info = path.lstat()
+        if not _regular_download(info):
+            raise ValueError
+        canonical = path.resolve(strict=True)
+        if canonical != path or not _zip_name(canonical.name):
+            raise ValueError
+        path = selected.path / canonical.name
+        signature = shotdeck.file_signature(info)
+        if shotdeck.file_signature(path.lstat()) != signature:
+            raise ValueError
+    except (OSError, RuntimeError, TypeError, ValueError):
+        raise ValueError("Choose an existing regular ZIP directly in the ShotDeck deck watch folder.") from None
+    if DECK_NAME.fullmatch(path.name):
+        raise ValueError("This ShotDeck ZIP filename is already watched automatically.")
+
+    with ExitStack() as stack:
+        try:
+            _check_selected_directory(selected)
+            source, check_signature = stack.enter_context(
+                shotdeck.inbox_stream(path, signature, "ShotDeck deck"))
+        except (OSError, RuntimeError):
+            raise ValueError("The selected ShotDeck ZIP could not be opened. Choose it again.") from None
+        try:
+            _validate_deck(source, check_images=True)
+        except (OSError, RuntimeError, ValueError, *shotdeck.ZIP_READ_ERRORS):
+            raise ValueError("Choose a complete ShotDeck ZIP containing numbered JPEG or PNG frames.") from None
+        with catalog._inbox_settings() as db:
+            _require_selection(catalog, db, selected, directory)
+            try:
+                _check_selected_directory(selected)
+                if not _regular_download(path.lstat()):
+                    raise ValueError
+                check_signature()
+            except (OSError, RuntimeError, ValueError):
+                raise ValueError("The selected ShotDeck ZIP changed. Choose it again.") from None
+            inserted = db.execute("INSERT OR IGNORE INTO shotdeck_deck_watch_followed VALUES (?)", (path.name,))
+            if inserted.rowcount:
+                _change_followed(db)
+            return _status(db)
+
+
+def forget(catalog, name):
+    """Stop following an explicitly approved filename and its browser copies."""
+    if not _zip_name(name):
+        raise ValueError("Enter the followed ZIP filename, including its extension.")
+    with catalog._inbox_settings() as db:
+        deleted = db.execute("DELETE FROM shotdeck_deck_watch_followed WHERE name=?", (name,))
+        if deleted.rowcount:
+            followed = set(_followed(db))
+            receipts = db.execute("SELECT name FROM shotdeck_deck_watch_receipts").fetchall()
+            db.executemany("DELETE FROM shotdeck_deck_watch_receipts WHERE name=?",
+                           (row for row in receipts if not _candidate_name(row[0], followed)))
+            _change_followed(db)
+        return _status(db)
+
+
 def _status(db):
     row = db.execute("SELECT folder,queued,last_checked,error FROM shotdeck_deck_watch WHERE id=1").fetchone()
     if not row:
-        return dict(enabled=False, folder_name="", processed=0, failed=0, queued=0, last_error="", last_checked=0.0)
+        return dict(enabled=False, folder_name="", processed=0, failed=0, queued=0, last_error="", last_checked=0.0,
+                    followed=[])
     selected, queued, last_checked, error = row
     processed = failed = 0
     if not error:
@@ -121,7 +220,7 @@ def _status(db):
             error, = db.execute("""SELECT error FROM shotdeck_deck_watch_receipts WHERE failures>0
                                    ORDER BY checked DESC, name LIMIT 1""").fetchone()
     return dict(enabled=True, folder_name=Path(selected).name, processed=processed, failed=failed,
-                queued=queued, last_error=error, last_checked=last_checked)
+                queued=queued, last_error=error, last_checked=last_checked, followed=_followed(db))
 
 
 def status(catalog):
@@ -147,14 +246,14 @@ def _regular_download(info):
     return stat.S_ISREG(info.st_mode) and not shotdeck.is_link(info) and info.st_nlink == 1
 
 
-def _scan(selected):
+def _scan(selected, followed):
     files = {}
     with os.scandir(selected.path) as entries:
         for index, entry in enumerate(entries):
             if index >= shotdeck.INBOX_MAX_ENTRIES:
                 raise ValueError("The ShotDeck deck watch folder has too many entries. Choose a smaller folder.")
             name = entry.name
-            if len(name) > 255 or not name.isprintable() or not DECK_NAME.fullmatch(name):
+            if not _candidate_name(name, followed):
                 continue
             try:
                 # Windows directory entries can omit inode and device information.
@@ -168,7 +267,7 @@ def _scan(selected):
     return files
 
 
-def _validate_deck(stream):
+def _validate_deck(stream, *, check_images=False):
     stream.seek(0, os.SEEK_END)
     if stream.tell() > shotdeck.MAX_ARCHIVE:
         raise ValueError("The ShotDeck deck exceeds 256 MiB.")
@@ -191,6 +290,10 @@ def _validate_deck(stream):
             numbers.add(int(match[1]))
         if len(images) != len(pack.infolist()) or numbers != set(range(1, len(images) + 1)):
             raise ValueError("The ShotDeck deck must contain one numbered image per frame in sequence.")
+        if check_images:
+            for member in images:
+                extension = ".png" if member.filename.lower().endswith(".png") else ".jpg"
+                shotdeck.check_reference_image(pack.read(member), extension)
 
 
 def _write_receipt(db, name, signature, failures, error):
@@ -238,7 +341,9 @@ def refresh(catalog, *, manual=False):
     """Handle an intentionally small batch of candidate archives, without altering downloads."""
     result = dict(attempted=0, imported=0, enriched=0)
     with catalog._db() as db:
+        db.execute("BEGIN")
         selected = _selection(db)
+        followed = set(_followed(db))
     if selected is None:
         return dict(result, **status(catalog))
 
@@ -247,9 +352,11 @@ def refresh(catalog, *, manual=False):
     try:
         directory = _check_selected_directory(selected)
         with catalog._db() as db:
+            if _selection(db) != selected:
+                raise WatchChanged("The ShotDeck deck watch folder selection changed.")
             if _same_as_inbox(catalog, db, selected.path, directory):
                 raise ValueError("The deck watch folder is already handled by the ShotDeck inbox.")
-        files = _scan(selected)
+        files = _scan(selected, followed)
     except (OSError, RuntimeError, ValueError) as error:
         message = "The ShotDeck deck watch folder is unavailable. Check the selected folder."
         if isinstance(error, ValueError):

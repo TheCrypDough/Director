@@ -41,7 +41,15 @@ In the desktop window, choose **Watch ZIP folder…** and select the folder wher
 
 1. Export a deck as a ZIP and keep the filename supplied by ShotDeck. The watcher recognizes structured names like `1234567~1700000000_abcdef12_My_Deck.zip` with consecutive numbered JPEG or PNG stills at the top level, such as `01 - Film.jpg` and `02 - Film.png`. Selection is based on those archive and frame names. [Export a deck as a ZIP](https://help.shotdeck.com/decks/export-a-deck/)
 2. Let the next automatic refresh run or select **Shot sources → Process inbox**. **Downloaded deck ZIPs** shows the folder name, the latest check, and counts for processed ZIPs, remaining work and retries. These are archive counts. The same image in multiple ZIPs adds only one still.
-3. Open **Arrivals** to see the new stills. For plain-named exports like `My Deck.zip` and renamed archives, select the ZIP in the ShotDeck library or move it to the dedicated ShotDeck inbox. Use that inbox for metadata files, individual JPEGs and MP4s. To turn off the downloads watcher, select **Stop watching** in the desktop window.
+3. Open **Arrivals** to see the new stills. You can still select a ZIP in the ShotDeck library for a one-time import. Use the dedicated inbox for metadata files, individual JPEGs and MP4s.
+
+#### Follow a deck by name
+
+If the exported file is named after the deck, choose **Manage followed ZIPs… → Follow ZIP…** in the desktop window. Select the original ZIP in your watched folder, for example `City Lights.zip`. The archive must contain consecutively numbered images as described above. **Shot sources** lists the filenames you follow.
+
+Each time you export that deck again, save it to the same folder. Director checks replacements and numbered browser copies such as `City Lights (1).zip`. It skips shots already stored and keeps your captions and pins. A similar name such as `City Lights Notes.zip` stays outside this selection. Choosing a file already named `City Lights (1).zip` follows that specific name, so select the unnumbered original when possible.
+
+Use **Manage followed ZIPs…** to select a name and choose **Stop following**. Changing the watched folder or choosing **Stop watching** clears all selected names. The ZIP files and imported shots stay in place. The desktop commands `--follow-shotdeck-zip FILE` and `--forget-shotdeck-zip NAME` take an absolute path to an existing ZIP and a filename including the extension, respectively.
 
 The desktop command also accepts `--watch-shotdeck-zips FOLDER` with an absolute local folder path, or `--stop-watching-shotdeck-zips`. Specify `--data-dir WORKSPACE` with the same workspace path as your scheduled refresh. Run the configuration command separately from `--sync`. This watches files already saved to your computer. Exporting selected decks still happens in ShotDeck.
 
