@@ -94,6 +94,8 @@ Select one or more personal deck ZIPs in the import picker. Director keeps succe
 
 ## Field guide and skills
 
+Open **Field guide for this shot** in the inspector or the canvas direction editor. Director finds passages in your imported notes and suggests skills for the selected frame. Follow a citation to read its context, or choose **Draft in AI chat** to prepare an editable question. Review the draft before sending. Source excerpts stay local, and including private skill instructions requires a separate choice.
+
 The public installation includes **27 production skills** for direction, blocking, coverage, movement, continuity, lighting, sound, finishing and AI workflows. In **Field guide**, select a skill and choose **Use in AI chat** to apply it to the current project. Use the desktop launcher’s **Open existing workspace…** to reopen a populated Director data folder, or **Import reference folders…** to bring in source documents, diagrams and working editions. Field guide documents can open linked local stills, timed clips and companion files. Personal imports stay in the chosen data directory, outside Git. [Knowledge and import guide](docs/knowledge.md) · [Skill catalog](skills/manifest.json) · [NVIDIA SkillEvaluator results](docs/skill-evaluation.md)
 
 ## Data and sharing

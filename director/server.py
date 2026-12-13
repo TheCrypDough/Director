@@ -29,7 +29,7 @@ from .chat import Conversations
 from .color_search import ColorSearch
 from .desk import Desk
 from .discover import discover
-from .knowledge import Knowledge
+from .knowledge import Knowledge, RELEVANCE_PATH
 from .live_review import LiveReview
 from .clip_content import ClipContentSearch
 from .semantic_model import SemanticModel
@@ -226,6 +226,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reject_before_body("Use the local Director URL printed at launch.", 403)
         parsed = urlsplit(self.path)
         path = unquote(parsed.path)
+        if path.rstrip("/") == RELEVANCE_PATH:
+            path = RELEVANCE_PATH
         method = "GET" if self.command == "HEAD" else self.command
         clip_action = re.fullmatch(r"/api/shots/([^/]+)/(frame|cuts)", path) if method == "POST" else None
         params = {}
@@ -267,12 +269,14 @@ class Handler(BaseHTTPRequestHandler):
                      "/api/color-search": COLOR_SEARCH_POST_LIMIT,
                      FRAMING_SUGGESTIONS_PATH: 512,
                      "/api/desk/clip-preview": 4096, "/api/desk/guide-media": 256 * 1024,
+                     RELEVANCE_PATH: 16 * 1024,
                      "/api/live/board": 4096, "/api/live/image": 4096, "/api/live/edit": 128 * 1024,
                      "/api/live/matches": 32 * 1024}.get(path, MAX_BODY)
             if not 0 <= size <= limit:
                 return self.reject_before_body("File exceeds the request limit.", 413)
             body = self.rfile.read(size) or b"{}"
-            if path in SHOT_LINK_POST_LIMITS or path in ("/api/color-search", FRAMING_SUGGESTIONS_PATH):
+            if path in SHOT_LINK_POST_LIMITS or path in ("/api/color-search", FRAMING_SUGGESTIONS_PATH,
+                                                         RELEVANCE_PATH):
                 try:
                     params = json.loads(body, object_pairs_hook=unique_json_fields)
                 except RecursionError as error:

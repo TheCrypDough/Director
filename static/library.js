@@ -23,6 +23,7 @@ import {mountClipPreview} from "./clip-preview.js";
 import {frameTimeLabel, mountFrameCapture} from "./frame-capture.js";
 import {downloadPresentation} from "./presentation-export.js";
 import {readCredits, writeCredits} from "./performer-credits.js";
+import {mountShotGuide} from "./shot-guide.js";
 
 const labels = {
   film: "Film",
@@ -629,6 +630,8 @@ function renderShotDetail(shot, ctx, box, signal, onAttached) {
     (match, matches, position) => detail(match, ctx, matches, position), shot,
   );
   edit.after(similar);
+  const guide = mountShotGuide(info, ctx, () => ({...shot, clip_url: clip}), signal);
+  $(".credit", info).before(guide);
   const addElsewhere = document.createElement("button");
   addElsewhere.type = "button";
   addElsewhere.textContent = "Add to project…";

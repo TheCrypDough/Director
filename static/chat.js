@@ -3,14 +3,27 @@ import { useReplyInProduction } from "./production-reply.js";
 
 const drafts = new Map();
 const preferences = new Map();
+const selectedSkills = new Map();
 const renderSeq = new WeakMap();
+const MAX_DRAFT_LENGTH = 10000;
+
+function prepareSkillDraft(boardId, name, message) {
+  const prior = drafts.get(boardId) || "";
+  if (message && prior !== message && !prior.endsWith("\n\n" + message)) {
+    const next = prior ? prior + "\n\n" + message : message;
+    if (next.length > MAX_DRAFT_LENGTH) throw Error("Make some room in the AI chat draft before adding shot guidance.");
+    drafts.set(boardId, next);
+  }
+  selectedSkills.set(boardId, name);
+}
+
 function mountChat(el, ctx, mode) {
   const b = ctx.state.board,
     endpoint = "/api/chat/" + b.id,
     rev = (renderSeq.get(el) || 0) + 1;
   renderSeq.set(el, rev);
   const title = mode === "floating" ? "Ask Director" : "AI chat";
-  el.innerHTML = `<header class="panel-head"><h2>${title}</h2><button class="icon-btn shut" aria-label="Close chat">${icon("close")}</button></header><p class="chat-project">${h(b.title)}</p><div class="chat-history" role="log" aria-live="polite"></div><form class="chat-compose"><label class="sr" for="draft-${mode}">Message</label><textarea id="draft-${mode}" name="message" rows="3" maxlength="10000" placeholder="Ask about this sequence…">${h(drafts.get(b.id) || "")}</textarea><div class="row spread"><select name="host" aria-label="AI subscription host"><option value="codex">ChatGPT / Codex</option><option value="claude">Claude Code</option></select><button class="primary">Send</button></div><p class="hint">Send shares this conversation and canvas notes with your signed-in host.</p></form>`;
+  el.innerHTML = `<header class="panel-head"><h2>${title}</h2><button class="icon-btn shut" aria-label="Close chat">${icon("close")}</button></header><p class="chat-project">${h(b.title)}</p><div class="chat-history" role="log" aria-live="polite"></div><form class="chat-compose"><label class="sr" for="draft-${mode}">Message</label><textarea id="draft-${mode}" name="message" rows="3" maxlength="${MAX_DRAFT_LENGTH}" placeholder="Ask about this sequence…">${h(drafts.get(b.id) || "")}</textarea><div class="row spread"><select name="host" aria-label="AI subscription host"><option value="codex">ChatGPT / Codex</option><option value="claude">Claude Code</option></select><button class="primary">Send</button></div><p class="hint">Send shares this conversation and canvas notes with your signed-in host.</p></form>`;
   const history = $(".chat-history", el),
     form = $("form", el);
   form.host.value = preferences.get(b.id) || "codex";
@@ -75,14 +88,14 @@ function mountChat(el, ctx, mode) {
         }
         skill.append(privateGroup);
       }
-      skill.value = ctx.state.activeSkill || "";
+      skill.value = selectedSkills.get(b.id) || "";
       updateConsent();
     })
     .catch(() => {
       skill.hidden = true;
     });
   skill.onchange = () => {
-    ctx.state.activeSkill = skill.value;
+    selectedSkills.set(b.id, skill.value);
     updateConsent();
   };
   $(".shut", el).onclick = () => {
@@ -123,9 +136,10 @@ function mountChat(el, ctx, mode) {
   }
   form.onsubmit = guard(async (e) => {
     e.preventDefault();
-    const question = form.message.value.trim();
+    const draft = form.message.value;
+    const question = draft.trim();
     if (!question) return;
-    if (ctx.state.activeSkill && !skill.value)
+    if (selectedSkills.get(b.id) && !skill.value)
       throw Error("Wait for the selected skill to appear before sending.");
     const btn = $("button", form);
     btn.disabled = true;
@@ -137,8 +151,10 @@ function mountChat(el, ctx, mode) {
         confirm: true,
         confirm_private_skill: consent.checked,
       });
-      drafts.delete(b.id);
-      form.message.value = "";
+      if (drafts.get(b.id) === draft) {
+        drafts.delete(b.id);
+        if (current()) form.message.value = "";
+      }
       updateConsent();
       paint(r.turns);
     } catch (err) {
@@ -149,4 +165,4 @@ function mountChat(el, ctx, mode) {
   refresh();
 }
 
-export { mountChat };
+export { mountChat, prepareSkillDraft };
