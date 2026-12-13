@@ -1669,7 +1669,7 @@ function dropTitleRow(item, selectedDate, showPreviews) {
     <div class="shotdeck-drops-title-main">
       ${showPreviews && item.preview ? `<div class="shotdeck-drops-preview" data-drop-preview-kind="${kind}" data-drop-preview-id="${h(movie_id)}"></div>` : ""}
       <div class="shotdeck-drops-title-copy">
-        <a href="${h(url)}" target="_blank" rel="noopener noreferrer" title="Open on ShotDeck">${h(title)} ${icon("arrow")}</a>
+        <a href="${h(url)}" target="_blank" rel="noopener noreferrer" title="Open on ShotDeck"><span>${h(title)}</span>${icon("arrow")}</a>
         <span>${dropKinds[kind].label}</span>
       </div>
     </div>
@@ -1691,6 +1691,7 @@ function openDropPreview(trigger, dataUrl) {
   </figure>`, true);
   const dialog = body.closest("dialog");
   const lifetime = modalSignal(body);
+  lifetime.addEventListener("abort", () => body.replaceChildren(), {once: true});
   const close = $("#close-dialog", dialog);
   $("[data-canvas-toggle]", dialog)?.remove();
   close.focus();
