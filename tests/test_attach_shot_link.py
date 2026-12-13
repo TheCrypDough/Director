@@ -8,7 +8,7 @@ import unittest
 
 from director.catalog import Catalog
 from director.shotdeck import import_deck, initialize_private_feed, private_feed
-from media_fixtures import JPEG, PATTERN_JPEG, deck
+from media_fixtures import JPEG, PATTERN_JPEG, PNG, deck
 
 
 class AttachShotLink(unittest.TestCase):
@@ -60,6 +60,19 @@ class AttachShotLink(unittest.TestCase):
             shot = other.import_shot(dict(title="Personal", image_base64=base64.b64encode(JPEG).decode()))
             with self.assertRaisesRegex(ValueError, "original ShotDeck"):
                 other.attach_shot_link(dict(self.payload, id=shot["id"]))
+
+    def test_png_attachment_binds_the_exact_original_bytes(self):
+        sid, = import_deck(self.catalog, deck(("Frame.png", PNG)))["ids"]
+        payload = dict(self.payload, id=sid, original_sha256=sha256(PNG).hexdigest())
+        media = self.catalog.media_path(sid)
+        media.write_bytes(PNG[:-1])
+        with self.assertRaisesRegex(ValueError, "no longer matches"):
+            self.catalog.attach_shot_link(payload)
+        self.assertFalse(self.catalog.get(sid).get("shotdeck_id"))
+        media.write_bytes(PNG)
+        shot = self.catalog.attach_shot_link(payload)
+        self.assertEqual((shot["shotdeck_id"], shot["source_url"]), ("XY12zQ34", payload["source_url"]))
+        self.assertEqual(media.read_bytes(), PNG)
 
     def test_overlapping_attachments_to_two_stills_have_only_one_winner(self):
         second = dict(self.payload, id=self.ids[1], original_sha256=sha256(PATTERN_JPEG).hexdigest())

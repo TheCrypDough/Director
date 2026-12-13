@@ -2,15 +2,15 @@
 
 A local filmmaking workspace for Windows, macOS and Linux. Search a library of film stills, pin references to a canvas, direct a sequence with your own AI subscription, and render a film on your computer.
 
-**Start in the shot library.** Choose original ShotDeck JPEGs and deck ZIPs together, then set the framing beneath each image. Keep the original JPEG filenames so Director can identify each shot. Projects, reference pixels and captions stay in your local workspace.
+**Start in the shot library.** Use **Import shot** for individual ShotDeck JPEGs or full deck ZIPs. A deck can contain both JPEG and PNG stills. Director keeps their original bytes and filenames. Set the shot type beneath each frame. Projects, reference pixels and captions stay in your local workspace.
 
 **Cut by frame.** Open **Projects** to pick up new imports from another window. Choose a project, open **Canvas** on the right and click a shot. Enter seconds or a whole number of frames at 24 fps. The canvas shows the duration and frame count of the cut. [How timing works](docs/production.md#timing-a-cut)
 
-**Pick up downloaded decks automatically.** In the desktop window, select **Watch ZIP folder…** and choose where your browser saves ShotDeck exports. Director checks existing and future deck ZIPs alongside the regular inbox. Open **Shot sources** to check progress and **Arrivals** to see new stills. [Setup and filename requirements](docs/sources.md#watch-downloaded-deck-zips)
+**Pick up downloaded decks automatically.** In the desktop window, select **Watch ZIP folder…** and choose where your browser saves ShotDeck exports. Director watches for deck ZIPs with the numeric ShotDeck filename prefix. If the filename starts with the deck title, use **Import shot** to open the ZIP. Open **Shot sources** to check progress and **Arrivals** to see new stills. [Setup and filename requirements](docs/sources.md#watch-downloaded-deck-zips)
 
 **Label a batch of stills.** Choose **All shot types → Needs shot type** to find frames with blank captions. Click **Set shot type** under a still, then **Suggest shot type**. Review the full frame beside three local suggestions. Pick one or type your own and save. The labeled frame leaves the filtered list. [How framing suggestions work](docs/sources.md#review-missing-shot-types)
 
-**Save shot links.** Drop an individual ShotDeck link onto Canvas or paste a list in **ShotDeck links**. Director matches links with original JPEGs as they arrive. Pin the ready shots together or review a title-only export in the inspector. [Saved links and exact matches](docs/sources.md#follow-selected-shotdeck-links)
+**Save shot links.** Drop an individual ShotDeck link onto Canvas or paste a list in **ShotDeck links**. Director matches links with verified originals. Pin the ready shots together or review a title-only export in the inspector. [Saved links and exact matches](docs/sources.md#follow-selected-shotdeck-links)
 
 **Review arrivals.** Open **Arrivals** to see new ShotDeck stills grouped by import date. Filter to unread frames, inspect a still or drag it directly onto Canvas. If a new frame arrives during review, **Mark all as read** leaves it unread until you refresh. [Arrivals and individual JPEGs](docs/sources.md#review-arrivals)
 

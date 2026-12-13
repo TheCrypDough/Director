@@ -69,7 +69,7 @@ def page(catalog, desk_db, params):
     except OSError:
         local_media = False
 
-    def available_jpeg(media):
+    def available_image(media):
         if not local_media or ":" in media or PureWindowsPath(media).name != media:
             return False
         try:
@@ -83,7 +83,7 @@ def page(catalog, desk_db, params):
     # Counts and the page share one database snapshot.
     with catalog._db() as db:
         db.execute("ATTACH DATABASE ? AS desk", (str(desk_db),))
-        db.create_function("available_saved_link_jpeg", 1, available_jpeg)
+        db.create_function("available_saved_link_image", 1, available_image)
         rows = db.execute(f"""WITH candidates AS (
                 SELECT link.sequence, link.shotdeck_id, link.source_url,
                     count(shot.id) AS match_count, min(shot.id) AS matched_id, min(shot.media) AS media
@@ -94,13 +94,13 @@ def page(catalog, desk_db, params):
                     AND json_extract(shot.payload, '$.shotdeck_id') IS NOT NULL
                     AND json_extract(shot.payload, '$.original_sha256')=shot.digest
                     AND json_extract(shot.payload, '$.source_url')=link.source_url
-                    AND (lower(substr(shot.media,-4))='.jpg' OR lower(substr(shot.media,-5))='.jpeg')
+                    AND (lower(substr(shot.media,-4)) IN ('.jpg', '.png') OR lower(substr(shot.media,-5))='.jpeg')
                     AND NOT EXISTS (SELECT 1 FROM desk.clips AS clip WHERE clip.shot=shot.id)
                 GROUP BY link.sequence
             ), matches AS MATERIALIZED (
                 SELECT sequence, shotdeck_id, source_url, matched_id, CASE
                     WHEN match_count>1 THEN 'ambiguous'
-                    WHEN match_count=1 AND available_saved_link_jpeg(media) THEN 'ready'
+                    WHEN match_count=1 AND available_saved_link_image(media) THEN 'ready'
                     ELSE 'waiting' END AS status
                 FROM candidates
             ), totals AS (

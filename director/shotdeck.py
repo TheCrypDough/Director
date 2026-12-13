@@ -39,6 +39,8 @@ MANUAL_INBOX_SECONDS = 30
 INBOX_MAX_ENTRIES = 4096
 SIDECAR_SUFFIX = ".metadata.json"
 JPEG_SUFFIXES = (".jpg", ".jpeg")
+DECK_IMAGE_SUFFIXES = (*JPEG_SUFFIXES, ".png")
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MAX_SIDECAR = 4 * 1024 * 1024
 SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 REFERENCE_TEXT = ("film", "year", "media_type", "time_period", "camera", "lens", "aspect_ratio",
@@ -219,21 +221,21 @@ def inbox_reference_metadata(row, digest, *, kind="JPEG"):
 def read_inbox_metadata(stream):
     document = read_sidecar(stream)
     if not isinstance(document, dict) or len(document) > MAX_ENTRIES:
-        raise ValueError("The ShotDeck metadata sidecar must map up to 10,000 JPEG SHA-256 keys to metadata.")
+        raise ValueError("The ShotDeck metadata sidecar must map up to 10,000 image SHA-256 keys to metadata.")
     metadata = {}
     for key, row in document.items():
         if not SHA256.fullmatch(key):
-            raise ValueError("ShotDeck metadata keys must be 64-character JPEG SHA-256 hashes.")
+            raise ValueError("ShotDeck metadata keys must be 64-character image SHA-256 hashes.")
         digest = key.lower()
         if digest in metadata:
-            raise ValueError("The ShotDeck metadata sidecar contains a duplicate JPEG SHA-256.")
+            raise ValueError("The ShotDeck metadata sidecar contains a duplicate image SHA-256.")
         if not isinstance(row, dict) or row.keys() - (REFERENCE_FIELDS | {"title"}):
             raise ValueError("ShotDeck metadata entries accept only title, " + ", ".join(sorted(REFERENCE_FIELDS)) + ".")
-        item = inbox_reference_metadata(dict(row, original_sha256=digest), digest)
+        item = inbox_reference_metadata(dict(row, original_sha256=digest), digest, kind="image")
         if "title" in row:
             title = row["title"]
             if not isinstance(title, str) or not 1 <= len(title) <= 300 or not title.isprintable() or not title.strip():
-                raise ValueError("ShotDeck JPEG metadata title must contain 1–300 printable characters.")
+                raise ValueError("ShotDeck image metadata title must contain 1–300 printable characters.")
             item["title"] = title.strip()
         metadata[digest] = dict(item, original_sha256=digest)
     return metadata
@@ -303,6 +305,43 @@ def _inspect_jpeg(data, framing_filename):
     raise ValueError("The JPEG lacks a valid frame and image scan.")
 
 
+def check_reference_image(data, extension, framing_filename=None):
+    if extension == ".jpg":
+        return check_jpeg(data, framing_filename)
+    if extension != ".png":
+        raise ValueError("Choose an original ShotDeck JPEG or PNG still.")
+    # Check the PNG header, chunk boundaries, and CRCs without decoding or rewriting pixels.
+    invalid = "The PNG is invalid or incomplete."
+    if len(data) < 57 or not data.startswith(PNG_SIGNATURE + b"\x00\x00\x00\x0dIHDR"):
+        raise ValueError(invalid)
+    width = int.from_bytes(data[16:20], "big")
+    height = int.from_bytes(data[20:24], "big")
+    depth, color, compression, filtering, interlace = data[24:29]
+    depths_by_color = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
+    if (not 0 < width * height <= 100_000_000 or depth not in depths_by_color.get(color, ())
+            or compression != 0 or filtering != 0 or interlace not in (0, 1)):
+        raise ValueError(invalid)
+    view = memoryview(data)
+    offset = len(PNG_SIGNATURE)
+    image_bytes = 0
+    while offset + 12 <= len(data):
+        length = int.from_bytes(view[offset:offset + 4], "big")
+        kind = data[offset + 4:offset + 8]
+        end = offset + 8 + length
+        if end + 4 > len(data) or zlib.crc32(view[offset + 4:end]) != int.from_bytes(view[end:end + 4], "big"):
+            break
+        if kind == b"IDAT":
+            image_bytes += length
+        elif kind == b"IEND":
+            if length == 0 and end + 4 == len(data) and image_bytes:
+                return resolve_labels(framing_filename, ()) if framing_filename else ""
+            break
+        elif kind == b"IHDR" and offset != len(PNG_SIGNATURE):
+            break
+        offset = end + 4
+    raise ValueError(invalid)
+
+
 def image_members(pack):
     from .catalog import MAX_IMAGE
     members = pack.infolist()
@@ -319,18 +358,23 @@ def image_members(pack):
             raise ValueError("The deck contains an invalid member name or link.")
         if member.is_dir():
             continue
-        if file.suffix.lower() not in JPEG_SUFFIXES or not 0 < member.file_size <= MAX_IMAGE:
-            raise ValueError("Choose a JPEG-only ShotDeck ZIP with images up to 16 MiB each.")
+        if file.suffix.lower() not in DECK_IMAGE_SUFFIXES or not 0 < member.file_size <= MAX_IMAGE:
+            raise ValueError("Choose a ShotDeck ZIP containing JPEG or PNG images up to 16 MiB each.")
         if member.flag_bits & 1 or name in names:
             raise ValueError("The deck contains a password-protected image or duplicate filename.")
         names.add(name)
         images.append(member)
     if not images:
-        raise ValueError("The deck contains no JPEG images.")
+        raise ValueError("The deck contains no JPEG or PNG images.")
     return images
 
 
-def store_reference_jpeg(catalog, db, rollback, name, data, defaults, entry):
+def store_reference_image(catalog, db, rollback, name, data, defaults, entry):
+    from .catalog import image_extension
+
+    expected = ".png" if name.lower().endswith(".png") else ".jpg"
+    if image_extension(data) != expected:
+        raise ValueError("The ShotDeck image bytes must match the filename's JPEG or PNG extension.")
     labels = {key: entry[key] for key in REFERENCE_LABELS if entry and key in entry}
     row = {**labels, **defaults, "title": entry.get("title", name) if entry else name, "original_filename": name}
     shot, added = catalog._store(row, data, shotdeck=True, transaction=db, rollback=rollback)
@@ -359,7 +403,7 @@ def import_deck(catalog, archive, defaults=None, *, complete=None, deck_metadata
             raise ValueError("Choose a ZIP up to 256 MiB.")
         end = zipfile._EndRecData(archive)
         if end is None:
-            raise ValueError("Choose a complete ShotDeck JPEG ZIP.")
+            raise ValueError("Choose a complete ShotDeck ZIP.")
         if end[zipfile._ECD_ENTRIES_TOTAL] > MAX_ENTRIES or end[zipfile._ECD_SIZE] > 8 * 1024 * 1024:
             raise ValueError("The deck exceeds the ZIP directory limit.")
         with zipfile.ZipFile(archive) as pack:
@@ -375,17 +419,17 @@ def import_deck(catalog, archive, defaults=None, *, complete=None, deck_metadata
                         data = pack.read(member)
                         name = PurePosixPath(member.filename).name
                         entry = pending_metadata.pop(hashlib.sha256(data).hexdigest(), None) if pending_metadata else None
-                        sid, added, changed = store_reference_jpeg(catalog, db, rollback, name, data, metadata, entry)
+                        sid, added, changed = store_reference_image(catalog, db, rollback, name, data, metadata, entry)
                         ids[sid] = None
                         imported += added
                         enriched += changed
                     if pending_metadata:
-                        raise ValueError("The ShotDeck metadata sidecar lists JPEG hashes that do not match any image in this ZIP.")
+                        raise ValueError("The ShotDeck metadata sidecar lists hashes that do not match any image in this ZIP.")
                     if complete:
                         complete(db)
                 rollback.pop_all()
     except ZIP_READ_ERRORS as error:
-        raise ValueError("The file is not a complete, supported ShotDeck JPEG ZIP.") from error
+        raise ValueError("The file is not a complete, supported ShotDeck ZIP.") from error
     result = {"imported": imported, "total": len(images), "ids": list(ids)}
     if deck_metadata is not None:
         result["enriched"] = enriched
@@ -415,7 +459,7 @@ def receive_reference_jpeg(catalog, stream, size, params):
     with catalog._lock, ExitStack() as rollback:
         with catalog._db() as db:
             db.execute("BEGIN IMMEDIATE")
-            sid, added, changed = store_reference_jpeg(catalog, db, rollback, filename, data, {}, entry)
+            sid, added, changed = store_reference_image(catalog, db, rollback, filename, data, {}, entry)
         rollback.pop_all()
     return {"ids": [sid], "imported": int(added), "enriched": int(changed)}
 
@@ -724,7 +768,7 @@ def import_inbox_jpeg(catalog, folder, name, signatures, checked, check_folder):
                       AND json_extract(payload, '$.shotdeck_id')=? AND digest IS NOT ?""",
                     (signatures.code, digest)).fetchone():
                     raise ValueError("A different JPEG already uses this ShotDeck shot ID.")
-                _, added, enriched = store_reference_jpeg(catalog, db, rollback, name, data, {}, entry)
+                _, added, enriched = store_reference_image(catalog, db, rollback, name, data, {}, entry)
                 check_folder()
                 check_image()
                 if original:

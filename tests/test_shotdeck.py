@@ -1,4 +1,4 @@
-"""ShotDeck reference behavior using locally generated JPEG fixtures."""
+"""ShotDeck reference behavior using locally generated image fixtures."""
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -17,10 +17,11 @@ import zipfile
 
 from director.catalog import Catalog
 from director.desk import Desk
+from director.reference_privacy import is_private_shotdeck_reference
 from director.server import LocalServer
 from director.shotdeck import (MAX_ARCHIVE, REFERENCE_RIGHTS, SOURCE_HOME, import_deck,
                                initialize_private_feed, private_feed, receive_deck)
-from media_fixtures import JPEG, PATTERN_JPEG, deck
+from media_fixtures import JPEG, PATTERN_JPEG, PNG, deck
 
 
 class ShotDeckImportTests(unittest.TestCase):
@@ -155,6 +156,30 @@ class ShotDeckImportTests(unittest.TestCase):
         self.assertEqual((restored["source_name"], restored["license"], restored["title"]), ("ShotDeck", REFERENCE_RIGHTS, shot["title"]))
         self.assertEqual(restored["original_sha256"], shot["original_sha256"])
 
+    def test_mixed_deck_preserves_png_original_and_deduplicates_by_bytes(self):
+        initialize_private_feed(self.catalog)
+        png_name = "02 - An Annex [Full shot].PNG"
+        data = deck(("01 - An Annex.jpg", JPEG), ("Nested/" + png_name, PNG), ("duplicate.png", PNG))
+        archive = self.root / "Owner-chosen deck.zip"
+        archive.write_bytes(data.getvalue())
+
+        result = import_deck(self.catalog, archive)
+        self.assertEqual((result["imported"], result["total"]), (2, 3))
+        jpeg_id, png_id = result["ids"]
+        shot = self.catalog.get(png_id)
+        self.assertEqual((shot["original_filename"], shot["subject_title"], shot["film"]), (png_name, png_name, ""))
+        self.assertEqual(shot["shot_size"], "Full shot")
+        self.assertTrue(is_private_shotdeck_reference(shot))
+        self.assertEqual((shot["source_url"], shot["license"]), (SOURCE_HOME, REFERENCE_RIGHTS))
+        self.assertEqual(shot["original_sha256"], hashlib.sha256(PNG).hexdigest())
+        self.assertEqual(self.catalog.media_path(png_id).suffix, ".png")
+        self.assertEqual(self.catalog.media_path(png_id).read_bytes(), PNG)
+        self.assertEqual(self.catalog.media_path(jpeg_id).read_bytes(), JPEG)
+        self.assertEqual(archive.read_bytes(), data.getvalue())
+        self.assertEqual({row["id"] for row in private_feed(self.catalog, {})["shots"]}, {jpeg_id, png_id})
+        self.assertEqual(import_deck(self.catalog, deck(("renamed.png", PNG))),
+                         {"imported": 0, "total": 1, "ids": [png_id]})
+
     def test_same_bytes_upgrade_original_identity_and_keep_existing_edits(self):
         spoof = self.catalog.import_shot(dict(image_base64=base64.b64encode(JPEG).decode(), title="My note",
                                               source_name="ShotDeck", license="My previous credit"))
@@ -215,7 +240,11 @@ class ShotDeckImportTests(unittest.TestCase):
         self.assertEqual(list(self.catalog.media_dir.iterdir()), [])
 
     def test_all_or_nothing_and_contained_media(self):
-        for filename, junk in (("bad.jpg", b"invalid"), ("../escape.jpg", JPEG), ("manifest.json", b"{}")):
+        bad_png_crc = PNG[:-1] + bytes([PNG[-1] ^ 1])
+        for filename, junk in (("bad.jpg", b"invalid"), ("truncated.png", PNG[:-1]),
+                               ("bad-crc.png", bad_png_crc),
+                               ("jpeg-with-png-name.png", JPEG), ("png-with-jpeg-name.jpg", PNG),
+                               ("../escape.jpg", JPEG), ("manifest.json", b"{}")):
             with self.subTest(filename=filename), self.assertRaises(ValueError):
                 import_deck(self.catalog, deck(("first.jpg", JPEG), (filename, junk)))
             self.assertEqual(self.catalog.search({"collection":"shotdeck"})["total"],0)
@@ -242,7 +271,7 @@ class ShotDeckImportTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever,daemon=True)
             thread.start()
             try:
-                data = deck(("test.jpg",JPEG)).getvalue()
+                data = deck(("test.jpg", JPEG), ("test.png", PNG)).getvalue()
                 base = {"Origin":server.origin, "X-Director-Token":server.token, "Content-Type":"application/zip"}
                 loopback = urllib.request.build_opener(urllib.request.ProxyHandler({}))
                 def post(headers, body=b""):
@@ -253,20 +282,27 @@ class ShotDeckImportTests(unittest.TestCase):
                                          ({"Content-Type":"application/json"},415)):
                     with self.assertRaises(urllib.error.HTTPError) as raised:
                         post(dict(base,**override))
-                    self.assertEqual(raised.exception.code,status)
+                    with raised.exception as error:
+                        self.assertEqual(error.code, status)
                 with post(base, data) as res:
                     self.assertEqual(res.status,201)
-                    sid, = json.load(res)["ids"]
+                    sid, png_id = json.load(res)["ids"]
                 with loopback.open(server.origin + "/api/shotdeck/feed", timeout=5) as response:
                     self.assertEqual(response.headers["Cache-Control"], "no-store")
                     page = json.load(response)
-                shot, = page["shots"]
+                shots = {shot["id"]: shot for shot in page["shots"]}
+                self.assertEqual(set(shots), {sid, png_id})
+                shot = shots[sid]
                 self.assertIsNone(page["next"])
                 self.assertEqual(set(shot), {"id", "title", "shot_size", "film", "year", "added_at", "image_url"})
                 self.assertEqual((shot["id"], shot["title"], shot["shot_size"], shot["image_url"]),
                                  (sid, "Wide shot · test.jpg", "Wide shot", "/media/" + sid))
                 with loopback.open(server.origin + shot["image_url"], timeout=5) as response:
                     self.assertEqual(response.read(),JPEG)
+                with loopback.open(server.origin + shots[png_id]["image_url"], timeout=5) as response:
+                    self.assertEqual(response.headers.get_content_type(), "image/png")
+                    self.assertEqual(response.headers["Cache-Control"], "no-store")
+                    self.assertEqual(response.read(), PNG)
                 provider_url = "https://shotdeck.com/shots?shotId=AbCd1234"
                 exact = {"provenance_kind": "shotdeck_reference", "source_url": provider_url,
                          "original_sha256": hashlib.sha256(JPEG).hexdigest(),
@@ -279,13 +315,14 @@ class ShotDeckImportTests(unittest.TestCase):
                 self.assertEqual((linked["id"], linked["source_url"], linked["shotdeck_id"]),
                                  (sid, provider_url, "AbCd1234"))
                 with loopback.open(server.origin + "/api/shotdeck/feed", timeout=5) as response:
-                    linked, = json.load(response)["shots"]
+                    linked = next(shot for shot in json.load(response)["shots"] if shot["id"] == sid)
                 self.assertEqual((linked["id"], linked["source_url"], linked["shotdeck_id"]),
                                  (sid, provider_url, "AbCd1234"))
                 for query in ("limit=0", "limit=101", "cursor=-1", "cursor=1.5", "cursor=9223372036854775808"):
                     with self.assertRaises(urllib.error.HTTPError) as invalid:
                         loopback.open(server.origin + "/api/shotdeck/feed?" + query, timeout=5)
-                    self.assertEqual(invalid.exception.code, 400)
+                    with invalid.exception as error:
+                        self.assertEqual(error.code, 400)
             finally:
                 server.shutdown()
                 thread.join(5)
@@ -369,16 +406,16 @@ class ShotDeckImportTests(unittest.TestCase):
         self.assertEqual(self.catalog.search({"collection":"shotdeck"})["total"], 0)
         self.assertEqual(refresh_inbox(self.catalog)["imported"], 1)
 
-    def test_inbox_metadata_links_exact_jpeg_and_applies_explicit_framing(self):
+    def test_mixed_inbox_deck_links_exact_png_and_applies_explicit_labels(self):
         initialize_private_feed(self.catalog)
         folder = self.root / "shotdeck-inbox"
         archive = folder / "deck.ZIP"
-        original = deck(("Frame [Full shot].jpg", JPEG), ("duplicate.jpg", JPEG), ("other.jpg", PATTERN_JPEG)).getvalue()
+        original = deck(("Frame [Full shot].png", PNG), ("duplicate.png", PNG), ("other.jpg", JPEG)).getvalue()
         archive.write_bytes(original)
         source = "https://shotdeck.com/shots?shotId=AbCd1234"
         sidecar = folder / "deck.ZIP.metadata.json"
-        sidecar.write_text(json.dumps({hashlib.sha256(JPEG).hexdigest().upper(): {
-            "source_url": source, "shotdeck_id": "AbCd1234", "shot_size": "MCU",
+        sidecar.write_text(json.dumps({hashlib.sha256(PNG).hexdigest().upper(): {
+            "source_url": source, "shotdeck_id": "AbCd1234", "shot_size": "MCU", "film": "The Annex",
             "shot_type": ["Establishing shot", "Establishing shot"],
         }}), encoding="utf-8-sig")
         original_metadata = sidecar.read_bytes()
@@ -387,11 +424,11 @@ class ShotDeckImportTests(unittest.TestCase):
         self.assertEqual((result["imported"], result["enriched"], result["retrying"]), (2, 0, 0))
         entries = {shot["shot_size"]: shot for shot in private_feed(self.catalog, {})["shots"]}
         linked = entries["Medium close-up"]
-        self.assertEqual((linked["source_url"], linked["shotdeck_id"]), (source, "AbCd1234"))
+        self.assertEqual((linked["source_url"], linked["shotdeck_id"], linked["film"]), (source, "AbCd1234", "The Annex"))
         shot = self.catalog.get(linked["id"])
         self.assertEqual((shot["shot_type"], shot["license"]), (["Establishing shot"], REFERENCE_RIGHTS))
         self.assertEqual(shot["original_provenance"]["source_url"], source)
-        self.assertEqual(self.catalog.media_path(shot["id"]).read_bytes(), JPEG)
+        self.assertEqual(self.catalog.media_path(shot["id"]).read_bytes(), PNG)
         other = self.catalog.get(entries[""]["id"])
         self.assertEqual((other["source_url"], other["shot_type"]), (SOURCE_HOME, []))
         self.assertNotIn("shotdeck_id", other)
@@ -487,7 +524,7 @@ class ShotDeckImportTests(unittest.TestCase):
         problems = (
             ("valid UTF-8 JSON", "{"),
             ("duplicate key", f'{{"{digest}":{json.dumps(entry)},"{digest}":{json.dumps(entry)}}}'),
-            ("duplicate JPEG SHA-256", json.dumps({digest: entry, digest.upper(): entry})),
+            ("duplicate image SHA-256", json.dumps({digest: entry, digest.upper(): entry})),
             ("do not match", json.dumps({digest: entry, "0"*64: entry})),
             ("accept only", json.dumps({digest: dict(entry, license="Public domain")})),
             ("recognized framing label", json.dumps({digest: dict(entry, shot_size="Maybe quite wide")})),

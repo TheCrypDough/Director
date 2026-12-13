@@ -8,7 +8,7 @@ const countFormat = new Intl.NumberFormat();
 const labels = { ready: "Ready", waiting: "Waiting", ambiguous: "Needs review" };
 const emptyMessage = {
   all: "Your saved links will appear here.",
-  ready: "No saved links have a matching original JPEG yet.",
+  ready: "No saved links have a matching original still yet.",
   waiting: "No links are waiting for an original or review.",
 };
 
@@ -29,7 +29,7 @@ function row(item, selected) {
       <p class="shot-links-badge" data-link-status>${h(labels[status])}</p>
       <h3 id="shot-link-title-${h(id)}">${h(title)}</h3>
       ${film ? `<p>${h(film)}${shot.year ? ` · ${h(shot.year)}` : ""}</p>` : ""}
-      ${status === "waiting" ? "<p>Import the matching original JPEG.</p>" : ""}
+      ${status === "waiting" ? "<p>Import the original JPEG or attach this link to a matching still from a deck ZIP.</p>" : ""}
       ${status === "ambiguous" ? "<p>Multiple active originals match this link. Review them in your library.</p>" : ""}
     </div>
     <div class="shot-links-actions" role="group" aria-labelledby="shot-link-title-${h(id)}">

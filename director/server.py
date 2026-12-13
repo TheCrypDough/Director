@@ -230,7 +230,7 @@ class Handler(BaseHTTPRequestHandler):
                 if self.headers.get("Origin") != server.origin:
                     return self.reply({"error": "Import the deck from the local Director workspace."}, 403)
                 if self.headers.get_content_type() != "application/zip":
-                    return self.reply({"error": "Choose a ShotDeck JPEG ZIP."}, 415)
+                    return self.reply({"error": "Choose a ShotDeck ZIP."}, 415)
                 size = int(self.headers.get("Content-Length", "0"))
                 if size > MAX_ARCHIVE:
                     return self.reply({"error": "ShotDeck ZIPs can be up to 256 MiB."}, 413)

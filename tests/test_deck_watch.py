@@ -9,13 +9,13 @@ import zipfile
 
 from director import deck_watch, shotdeck
 from director.catalog import Catalog
-from media_fixtures import JPEG, PATTERN_JPEG, deck
+from media_fixtures import JPEG, PATTERN_JPEG, PNG, deck
 
 
 DECK = "1234567~1700000000_abcdef12_Test_Deck.zip"
 BROWSER_COPY = DECK.removesuffix(".zip") + " (1).zip"
 FRAME = "01 - Fixture Film.jpg"
-TWO_FRAMES = ((FRAME, JPEG), ("02 - Fixture Film.jpg", PATTERN_JPEG))
+TWO_FRAMES = ((FRAME, JPEG), ("02 - Fixture Film.PNG", PNG))
 
 
 class DeckWatchTests(unittest.TestCase):
@@ -52,6 +52,9 @@ class DeckWatchTests(unittest.TestCase):
         self.assertEqual({call.args[0] for call in open_archive.call_args_list}, {first, second})
         self.assertEqual((result["attempted"], result["processed"], result["imported"], result["queued"]), (2, 2, 2, 0))
         self.assertEqual(self.catalog.shotdeck_count(), 2)
+        png, = [shot for shot in self.catalog.search({"collection": "shotdeck"})["shots"]
+                if shot["original_filename"] == TWO_FRAMES[1][0]]
+        self.assertEqual(self.catalog.media_path(png["id"]).read_bytes(), PNG)
         self.assertEqual(deck_watch.refresh(self.catalog)["attempted"], 0)
         self.assertEqual({path.name: (path.read_bytes(), shotdeck.file_signature(path.stat()))
                           for path in self.downloads.iterdir()}, originals)
@@ -96,8 +99,9 @@ class DeckWatchTests(unittest.TestCase):
     def test_rejects_non_export_layout_and_malformed_archives_before_import(self):
         cases = (
             (("Arbitrary photo.jpg", JPEG),),
+            (("Arbitrary photo.png", PNG),),
             (("folder/" + FRAME, JPEG),),
-            (("01 - First.jpg", JPEG), ("01 - Different.jpg", PATTERN_JPEG)),
+            (("01 - First.jpg", JPEG), ("01 - Different.png", PNG)),
             (("02 - First.jpg", JPEG),),
             ((FRAME, JPEG), ("extra.txt", b"non-JPEG")),
             ((FRAME, JPEG), ("folder/", b"")),

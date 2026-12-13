@@ -28,8 +28,8 @@ from .camera_fields import CAMERA_FIELDS, TITLE_CAMERA_FIELDS, missing_camera_fi
 from .reference_privacy import (PRIVATE_SHOTDECK_FIELD, exact_motion_source_id,
                                 is_private_shotdeck_reference, retained_shotdeck_source)
 from .search import CatalogQuery, annotation_words
-from .shotdeck import (INBOX_NAME, RIGHTS_FIELDS, SOURCE_HOME,
-                       check_jpeg, custom_inbox_path, exact_source, inbox_location, inbox_status,
+from .shotdeck import (INBOX_NAME, PNG_SIGNATURE, RIGHTS_FIELDS, SOURCE_HOME,
+                       check_reference_image, custom_inbox_path, exact_source, inbox_location, inbox_status,
                        is_link, reference_metadata, refresh_inbox)
 
 SEED_DIR = Path(__file__).parent / "seeds"
@@ -213,7 +213,7 @@ def search_scope(params):
 
 
 def image_extension(data):
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+    if data.startswith(PNG_SIGNATURE):
         return ".png"
     if data.startswith(b"\xff\xd8\xff"):
         return ".jpg"
@@ -480,7 +480,7 @@ class Catalog:
     def _enrich_shotdeck(self, db, shot, source, labels=None):
         if (shot.get("source_url") not in (None, "", SOURCE_HOME, source["source_url"])
                 or shot.get("shotdeck_id") not in (None, "", source["shotdeck_id"])):
-            raise ValueError("This JPEG already has a different ShotDeck source.")
+            raise ValueError("This still already has a different ShotDeck source.")
         updates = {key: value for key, value in source.items() if shot.get(key) != value}
         if updates:
             provenance = shot.get("original_provenance")
@@ -504,7 +504,7 @@ class Catalog:
 
     def _enrich_inbox_shot(self, db, sid, metadata, labels):
         raw, digest = db.execute("SELECT payload,digest FROM shots WHERE id=?", (sid,)).fetchone()
-        return self._enrich_shotdeck(db, json.loads(raw), exact_source(metadata, digest), labels)
+        return self._enrich_shotdeck(db, json.loads(raw), exact_source(metadata, digest, kind="image"), labels)
 
     @staticmethod
     def _restrict_clip_frames(db, clip_id):
@@ -531,14 +531,17 @@ class Catalog:
             payload = dict(payload, source_name=ORIGINALS_SOURCE, metadata_origin=ORIGINALS_METADATA)
         shotdeck_source = {}
         if shotdeck:
-            shotdeck_source = exact_source(payload, digest)
+            shotdeck_source = exact_source(payload, digest, kind="PNG" if extension == ".png" else "JPEG")
             payload = reference_metadata(payload)
             payload.update(shotdeck_source)
             inspect_framing = not user_import and not clean(payload.get("shot_size"), 300)
-            detected = check_jpeg(data, payload["original_filename"] if inspect_framing else None)
+            detected = check_reference_image(data, extension, payload["original_filename"] if inspect_framing else None)
             if detected:
                 payload["shot_size"] = detected
-                payload["metadata_origin"] = "Shot type from an explicit filename or embedded JPEG metadata label in the imported deck."
+                payload["metadata_origin"] = (
+                    "Shot type from an explicit filename or embedded JPEG metadata label in the imported deck."
+                    if extension == ".jpg" else "Shot type from an explicit filename label in the imported deck."
+                )
         media_type = media_type_metadata(payload.get("media_type"), strict=source is None)
         camera = {name: normalize_camera_field(name, payload.get(name), strict=source is None)
                   for name in CAMERA_FIELDS}
@@ -753,9 +756,9 @@ class Catalog:
             raw, digest, name = row
             shot = json.loads(raw)
             if (shot.get("provenance_kind") != "shotdeck_reference" or shot.get("original_sha256") != digest
-                    or name != sid + ".jpg" or Path(name).name != name):
-                raise ValueError("Only an original ShotDeck JPEG can receive a shot link.")
-            source = exact_source(params, digest)
+                    or name not in (sid + ".jpg", sid + ".png") or Path(name).name != name):
+                raise ValueError("Only an original ShotDeck still can receive a shot link.")
+            source = exact_source(params, digest, kind="image")
             if not source:
                 raise ValueError("Enter a link to an individual shot.")
             duplicate = db.execute("""SELECT id FROM shots WHERE id<>?
@@ -767,14 +770,14 @@ class Catalog:
             try:
                 info = path.lstat()
                 if is_link(self.media_dir.lstat()) or is_link(info) or not stat.S_ISREG(info.st_mode):
-                    raise ValueError("The original JPEG must be a regular file in this workspace.")
+                    raise ValueError("The original image must be a regular file in this workspace.")
                 with path.open("rb") as stream:
                     data = stream.read(MAX_IMAGE + 1)
             except OSError as exc:
-                raise ValueError("Restore the original JPEG before attaching a link.") from exc
+                raise ValueError("Restore the original image before attaching a link.") from exc
             if len(data) > MAX_IMAGE or hashlib.sha256(data).hexdigest() != digest:
-                raise ValueError("The local JPEG no longer matches the imported original.")
-            check_jpeg(data)
+                raise ValueError("The local image no longer matches the imported original.")
+            check_reference_image(data, path.suffix)
             self._enrich_shotdeck(db, shot, source)
             return visible_shot(shot)
 
