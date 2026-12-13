@@ -1,3 +1,5 @@
+import { EDIT_FPS, shotFrames } from "./shot-timing.js";
+
 const width = 1920;
 const height = 1080;
 const margin = 76;
@@ -177,8 +179,8 @@ function layoutFrames(ctx, board, lookup, includeNotes) {
       layout.film = caption(ctx, film || "Unspecified", regular(29), 590, 2);
       layout.source = [timecode, rate && timecode ? `${rate} fps` : ""].filter(Boolean).join(" · ");
       if (Number.isFinite(frame.duration) && frame.duration > 0) {
-        layout.sequence = sequenceTime(running);
-        running += frame.duration;
+        layout.sequence = sequenceTime(running / EDIT_FPS);
+        running += shotFrames(frame.duration);
       }
       layout.credit = caption(ctx, [inline(shot.attribution), inline(shot.license)].filter(Boolean).join("  ·  "), regular(19), 1335);
       if (layout.framing.overflow) details.push(["Shot type", framing]);

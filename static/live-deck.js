@@ -1,3 +1,5 @@
+import { connectTiming, EDIT_FPS, MIN_SECONDS, formatSeconds } from "./shot-timing.js";
+
 const JPEG_DATA_URL = /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/;
 
 function element(tag, className, text) {
@@ -18,7 +20,7 @@ function caption(frame) {
 }
 
 function frameMetadata(frame) {
-  return frame.duration === null ? "Note" : [frame.shot_size, `${frame.duration} s`].filter(Boolean).join(" · ");
+  return frame.duration === null ? "Note" : [frame.shot_size, `${formatSeconds(frame.duration)} s`].filter(Boolean).join(" · ");
 }
 
 export function mountLiveDeck(host, { onEdit }) {
@@ -166,8 +168,16 @@ export function mountLiveDeck(host, { onEdit }) {
     if (Object.hasOwn(frame, "notes")) addField(form, "notes", "Notes", frame.notes ?? "", { maxLength: 8000, rows: 3 });
 
     const columns = element("div", "live-deck__fields");
+    let frameInput;
     if (frame.duration !== null) {
-      addField(columns, "duration", "Duration in seconds", frame.duration, { type: "number", min: ".1", max: "30", step: "any", required: true });
+      addField(columns, "duration", "Duration in seconds", frame.duration, { type: "number", min: String(MIN_SECONDS), max: "30", step: "any", required: true });
+      // The live session sends only duration in seconds, never a second timing field.
+      const wrapper = element("label", "live-deck__field", `Frames at ${EDIT_FPS} fps`);
+      frameInput = element("input");
+      Object.assign(frameInput, { type: "number", min: "1", max: String(30 * EDIT_FPS), step: "1", required: true });
+      wrapper.append(frameInput);
+      columns.append(wrapper);
+      connectTiming(fields.get("duration").control, frameInput);
     }
     addField(columns, "position", "Sequence position", index + 1, { type: "number", min: "1", max: String(board.frames.length), step: "1", required: true });
     form.append(columns);
@@ -187,6 +197,7 @@ export function mountLiveDeck(host, { onEdit }) {
       reload.textContent = local.stale ? "Discard draft and reload" : "Discard draft";
       save.textContent = local.saving ? "Saving changes…" : "Save changes";
       for (const { control } of fields.values()) control.readOnly = local.saving;
+      if (frameInput) frameInput.readOnly = local.saving;
     }
 
     local.conflict = () => {

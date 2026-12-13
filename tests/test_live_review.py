@@ -198,11 +198,18 @@ class LiveReviewTests(unittest.TestCase):
         self.assertEqual(["card", "one", "deck", "legacy-card", "license", "credit"], [frame["id"] for frame in updated["frames"]])
         self.assertEqual("Revised note", updated["frames"][0]["notes"])
 
+    def test_review_round_trips_a_single_frame_duration(self):
+        updated = self.edit({"duration": 1 / 24})
+        self.assertEqual(updated["frames"][0]["duration"], 1 / 24)
+        self.assertEqual(self.project()["frames"][0]["duration"], 1 / 24)
+        saved = json.loads(self.studio.path.read_text(encoding="utf-8"))
+        self.assertIn(updated, saved["boards"])
+
     def test_invalid_edits_are_atomic(self):
         for changes in ({}, {"x": 3}, {"prompt": "Injected"}, {"title": 5}, {"title": "x" * 301}, {"title": ""}, {"title": " \t"},
                         {"notes": "x" * 8001}, {"notes": "\ud800"},
                         {"duration": True}, {"duration": "2"}, {"duration": float("nan")}, {"duration": float("inf")},
-                        {"duration": 0}, {"duration": 31}, {"position": 1.0}, {"position": True}, {"position": 0}, {"position": 7}):
+                        {"duration": 0}, {"duration": 1 / 48}, {"duration": 31}, {"position": 1.0}, {"position": True}, {"position": 0}, {"position": 7}):
             with self.subTest(changes=str(changes)[:80]):
                 self.error_status(400, self.edit, changes, include_notes=True)
         self.error_status(400, self.edit, {"title": "Changed"}, revision=True)

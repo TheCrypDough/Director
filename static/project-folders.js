@@ -2,6 +2,7 @@ import { $, $$, closeModal, formValues, guard, h, icon, modal, toast } from "./u
 
 const projectDrag = "application/x-director-project";
 const projectViews = { active: "Active", archived: "Archive", trashed: "Trash" };
+const renderedProjectSidebars = new WeakMap();
 
 function projectTree(state) {
   const children = new Map();
@@ -77,6 +78,30 @@ function folderSettings(ctx, folder = null) {
   });
 }
 
+function replaceProjectSidebar(el, markup, view) {
+  const rendered = renderedProjectSidebars.get(el);
+  if (rendered?.markup === markup && rendered.header === el.firstElementChild) return false;
+  const focused = document.activeElement;
+  const hadFocus = el.contains(focused);
+  let focusSelector;
+  if (hadFocus) {
+    const key = ["data-project", "data-project-options", "data-restore-project", "data-project-view", "data-new-folder"]
+      .find(attribute => focused.hasAttribute(attribute));
+    if (key) focusSelector = `[${key}="${CSS.escape(focused.getAttribute(key))}"]`;
+    else if (focused.id === "new-project") focusSelector = "#new-project";
+    else if (focused.classList.contains("shut")) focusSelector = ".shut";
+  }
+  const scrollTop = el.scrollTop;
+  el.innerHTML = markup;
+  renderedProjectSidebars.set(el, { markup, header: el.firstElementChild });
+  el.scrollTop = scrollTop;
+  if (hadFocus) {
+    const next = (focusSelector && $(focusSelector, el)) || $(`[data-project-view="${view}"]`, el);
+    next?.focus({ preventScroll: true });
+  }
+  return true;
+}
+
 function mountProjectSidebar(el, ctx, newProject) {
   const { children, projects } = projectTree(ctx.state);
   const view = ctx.state.projectView;
@@ -108,7 +133,7 @@ function mountProjectSidebar(el, ctx, newProject) {
   }
   const hasActive = ctx.state.activeBoardIds.size > 0;
   const projectRows = view === "active" ? rows(null) : inactiveRows();
-  el.innerHTML = `<header class="panel-head"><h2>Projects</h2><button class="icon-btn shut" aria-label="Close projects">${icon("close")}</button></header>
+  const markup = `<header class="panel-head"><h2>Projects</h2><button class="icon-btn shut" aria-label="Close projects">${icon("close")}</button></header>
     <div class="project-views" role="group" aria-label="Project views">${Object.entries(projectViews).map(([key, label]) =>
       `<button type="button" data-project-view="${key}" aria-pressed="${key === view}">${label}</button>`).join("")}</div>
     ${view === "active" ? `<div class="project-actions row"><button type="button" id="new-project">${icon("plus")} New project</button><button type="button" data-new-folder>New folder</button></div>
@@ -116,21 +141,25 @@ function mountProjectSidebar(el, ctx, newProject) {
       ${projectRows ? `<div class="project-location-root" data-project-item="">Top level</div><ul class="project-list">${projectRows}</ul>` : ""}</div>` :
     `<div class="project-tree">${projectRows ? `<ul class="project-list">${projectRows}</ul>` :
       `<p class="muted">${view === "archived" ? "No archived projects." : "No projects in Trash."}</p>`}</div>`}`;
+  if (!replaceProjectSidebar(el, markup, view)) return;
   for (const button of $$("[data-project-view]", el)) {
-    button.onclick = guard(async () => {
+    button.onclick = () => {
       if (view === button.dataset.projectView) return;
       ctx.state.projectView = button.dataset.projectView;
-      await ctx.sidebars();
-      $(`[data-project-view="${ctx.state.projectView}"]`, el)?.focus();
-    });
+      ctx.renderLeftSidebar();
+    };
   }
   if (view !== "active") {
     for (const button of $$("[data-restore-project]", el)) {
       button.onclick = guard(async () => {
         button.disabled = true;
         try {
-          await changeProjectLifecycle(ctx, projects.get(button.dataset.restoreProject), "active");
-          $(`[data-project-view="${view}"]`, el)?.focus();
+          const board = ctx.state.boards.find(item => item.id === button.dataset.restoreProject);
+          if (board) await changeProjectLifecycle(ctx, board, "active");
+          const focused = document.activeElement;
+          if (ctx.state.projectView === view && (focused === document.body || el.contains(focused))) {
+            $(`[data-project-view="${view}"]`, el)?.focus({ preventScroll: true });
+          }
         } finally {
           button.disabled = false;
         }
@@ -142,7 +171,7 @@ function mountProjectSidebar(el, ctx, newProject) {
   $("[data-new-folder]", el).onclick = () => folderSettings(ctx);
   for (const button of $$("[data-project]", el)) {
     button.onclick = guard(async () => {
-      if (await ctx.selectBoard(button.dataset.project)) return;
+      if (await ctx.selectBoard(button.dataset.project, { refreshMedia: true })) return;
       await refreshProjects(ctx);
       toast("Restore the project from Archive or Trash before opening it.");
     });

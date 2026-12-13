@@ -1112,6 +1112,12 @@ dialog.wide {
 .stack output {
   color: var(--muted);
 }
+.shot-timing {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+}
+.shot-timing > label:first-child {
+  grid-column: 1 / -1;
+}
 .form-grid input {
   width: 100%;
 }

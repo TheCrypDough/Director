@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from .catalog import MAX_IMAGE
 from .reference_privacy import is_private_shotdeck_reference
 from .sharing import SharingError, public_base, public_image, safe_link
-from .studio import StudioError, bounded_number
+from .studio import DEFAULT_FPS, MAX_FRAME_DURATION, MIN_FRAME_DURATION, StudioError, bounded_number
 
 
 TITLE_LIMIT = 300
@@ -212,9 +212,10 @@ class LiveReview:
                 raise StudioError("Choose a position within the visible frames.")
             if "duration" in changes:
                 duration = changes["duration"]
-                if not shot_frame(frame) or type(duration) not in (int, float) or not 0.1 <= duration <= 30:
-                    raise StudioError("A visible shot's duration must be between 0.1 and 30 seconds.")
-                frame["duration"] = bounded_number(duration, 0.1, 30, "Duration")
+                if (not shot_frame(frame) or type(duration) not in (int, float)
+                        or not MIN_FRAME_DURATION <= duration <= MAX_FRAME_DURATION):
+                    raise StudioError(f"A visible shot's duration must be between one frame at {DEFAULT_FPS} fps and {MAX_FRAME_DURATION} seconds.")
+                frame["duration"] = bounded_number(duration, MIN_FRAME_DURATION, MAX_FRAME_DURATION, "Duration")
             for key in ("title", "notes"):
                 if key in changes:
                     frame[key] = changes[key]

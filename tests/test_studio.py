@@ -1093,6 +1093,57 @@ class StudioTests(unittest.TestCase):
         manifest = json.loads(self.studio.file(result["manifest_url"]).read_text())
         self.assertEqual(manifest["board"]["frames"][0]["id"], "a")
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "Desk needs FFmpeg on PATH")
+    def test_render_keeps_one_frame_import_and_rounds_each_shot_in_sequence(self):
+        catalog = Catalog(self.root)
+        desk = Desk(self.root, catalog)
+        self.studio.catalog = catalog
+        self.studio.clip_path = desk.clip_path
+        movie = self.root / "short.mp4"
+        subprocess.run([ffmpeg_path(), "-v", "error", "-f", "lavfi", "-i", "color=green:s=160x90:r=60",
+                        "-frames:v", "1", "-c:v", "libx264", str(movie)], check=True, capture_output=True)
+        imported = self.studio.import_production_clip(self.board["id"], {
+            "video_base64": base64.b64encode(movie.read_bytes()).decode("ascii"),
+        }, desk)
+        self.board = imported["board"]
+        clip = self.board["frames"][0]
+        self.assertEqual(clip["duration"], 1 / 24)
+
+        stills = {}
+        for name, rgb in {"red": (255, 0, 0), "blue": (0, 0, 255), "white": (255, 255, 255)}.items():
+            still = self.root / f"{name}.ppm"
+            still.write_bytes(b"P6\n160 90\n255\n" + bytes(rgb) * (160 * 90))
+            stills[name] = still
+        self.studio.catalog = CatalogFixture()
+        self.studio.catalog.media_path = stills.get
+        self.save([
+            {"id": "red", "shot_id": "red", "duration": 0.1875},
+            {"id": "note", "type": "note", "duration": 30},
+            clip,
+            {"id": "blue", "shot_id": "blue", "duration": 0.3125},
+            {"id": "white", "shot_id": "white", "duration": 0.1},
+        ])
+        restored = Studio(self.root, self.studio.catalog).handle("GET", "/api/studio/boards/" + self.board["id"])["board"]
+        self.assertEqual([frame["duration"] for frame in restored["frames"]], [0.1875, 30, 1 / 24, 0.3125, 0.1])
+        for include_audio in (False, True):
+            with self.subTest(include_audio=include_audio):
+                options = self.studio._render_options(restored, {"width": 160, "height": 90, "framing": "fit",
+                                                                "include_clip_audio": include_audio})
+                result = self.studio._render(restored, options, {"id": ("a" if include_audio else "b") * 32})
+                self.assertEqual((result["frames"], result["video_frames"], result["fps"], result["duration"]), (4, 15, 24, 15 / 24))
+                manifest = json.loads(self.studio.file(result["manifest_url"]).read_text(encoding="utf-8"))
+                self.assertEqual({key: manifest[key] for key in ("video_frames", "fps", "duration")},
+                                 {key: result[key] for key in ("video_frames", "fps", "duration")})
+                self.assertEqual([credit["frame_id"] for credit in result["credits"]], ["red", clip["id"], "blue", "white"])
+                decoded = subprocess.run([ffmpeg_path(), "-v", "error", "-i", str(self.studio.file(result["url"])),
+                                          "-map", "0:v:0", "-fps_mode", "passthrough", "-threads", "1",
+                                          "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], check=True, capture_output=True).stdout
+                stride = 160 * 90 * 3
+                self.assertEqual(len(decoded), result["video_frames"] * stride)
+                colors = [tuple(channel > 100 for channel in decoded[i:i + 3]) for i in range(0, len(decoded), stride)]
+                self.assertEqual(colors, [(True, False, False)] * 4 + [(False, True, False)] +
+                                 [(False, False, True)] * 8 + [(True, True, True)] * 2)
+
 
 if __name__ == "__main__":
     unittest.main()

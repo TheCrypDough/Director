@@ -8,6 +8,14 @@ The local data directory holds the current `studio.json`. Atomic saves and revis
 
 `GET /api/studio/boards`, `POST /api/studio/boards`, `GET|PUT|DELETE /api/studio/boards/{id}`, `GET /api/studio/boards/{id}/export`, and `POST /api/studio/import` implement this contract. GET/PUT/POST return `{board: ...}` except the list route, which returns `{boards: [...], active_board_id: ...}`. A PUT accepts `{board, expected_revision}`. Frame order is array order; `x`, `y`, `width`, `height` preserve layout independently. Notes use `type: "note"`; film frames use the library `shot_id`.
 
+## Timing a cut
+
+Open **Projects** to refresh the list. Director also checks for changes when you return to a window with Projects open. The current canvas stays in place until you select a project. Select the project to load its clips, then click a shot on the canvas or in **Sequence**. **Play pinned clip** previews an imported clip.
+
+Enter **Frames at 24 fps** for an exact cut from 1 to 720 frames. You can also enter seconds up to 30. Director keeps the original seconds when you change a caption or reorder a shot. At export it rounds each shot to the nearest frame, with ties going to the even number and a minimum of one frame. Notes take no screen time. For example, a 65-frame shot followed by a one-second shot plays for 89 frames. The canvas shows 3.708 seconds, rounded only for display.
+
+The canvas and live review use the desktop rate of 24 fps. API clients requesting another rate get a new frame count at that rate. Check the render result or manifest for `fps`, `video_frames` and `duration` in seconds. The result field `frames` still counts shots.
+
 ## A real local motion picture
 
 Install FFmpeg on PATH, or install the optional `imageio-ffmpeg` package. Director discovers the executable without downloading one. Stage library images or imported MP4 shots, set each shot's duration, and choose **Render local MP4**. FFmpeg preserves imported video motion and creates a slow centered camera push across still images, assembling both in board order. Short clips loop to fill their selected timing. Longer clips are trimmed. The default H.264 MP4 is silent. Enable **Include audio from clips** for an AAC soundtrack using the first audio stream from each imported clip. Still images, clips without sound, and gaps in a clip's audio are silent. The local render can sequence owned footage downloaded from a video provider.

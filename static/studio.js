@@ -4,6 +4,7 @@ import { takePlayer } from './take-player.js';
 import { guidedHiggsfieldVideo } from './higgsfield-video-form.js';
 import { useReplyInProduction } from './production-reply.js';
 import { file64, guard, toast } from './ui.js';
+import { EDIT_FPS, formatSeconds } from './shot-timing.js';
 
 const node = (tag, text, cls) => {
   const element = document.createElement(tag);
@@ -683,7 +684,8 @@ export function mountProduction(container, board, ctx) {
           soundtrack: 'Soundtrack included',
           mixed: 'Soundtrack and clip audio included',
         }[job.result.audio] ?? 'Silent export';
-        output.append(video, node('p', `${job.result.duration.toFixed(1)} seconds · ${job.result.width} × ${job.result.height} · ${audio}`, 'muted'));
+        const timing = job.result.video_frames ? ` · ${job.result.video_frames} frames at ${job.result.fps} fps` : '';
+        output.append(video, node('p', `${formatSeconds(job.result.duration)} seconds${timing} · ${job.result.width} × ${job.result.height} · ${audio}`, 'muted'));
       }
       if (job.result.url) {
         const link = node('a', 'Download MP4', 'production-download');
@@ -759,7 +761,7 @@ export function mountProduction(container, board, ctx) {
     node('p', 'Audio up to 24 MiB. Starts at the first frame.', 'muted'), soundtrackControls);
   const render = button('Render local MP4', () => run(render, async () => {
     const [width, height] = resolution.value.split('x').map(Number);
-    const settings = {width, height, fps: 24, framing: framing.value, include_clip_audio: clipAudio.checked};
+    const settings = {width, height, fps: EDIT_FPS, framing: framing.value, include_clip_audio: clipAudio.checked};
     const track = soundtrackFile.files[0];
     if (track) {
       if (!track.size || track.size > 24 * 1024 * 1024) throw new Error('Choose a soundtrack file up to 24 MiB.');
