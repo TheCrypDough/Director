@@ -741,13 +741,61 @@ function performerField(performers = []) {
 function collectionField(collections = []) {
   return `<label>Collections<textarea name="collections" rows="2" placeholder="One collection per line">${h(collections.map(item => item.name).join("\n"))}</textarea></label>`;
 }
+function mountFramingSuggestions(form, shot, ctx, signal) {
+  const suggest = $("[data-suggest-shot-type]", form);
+  const status = $("[data-shot-type-status]", form);
+  const options = $("[data-shot-type-suggestions]", form);
+  const shotSize = form.elements.shot_size;
+  const isOpen = () => !signal.aborted && form.closest("dialog")?.open;
+  const syncSelection = () => {
+    for (const option of options.children)
+      option.setAttribute("aria-pressed", String(option.textContent === shotSize.value));
+  };
+  shotSize.addEventListener("input", syncSelection, {signal});
+  suggest.onclick = async () => {
+    if (!isOpen() || suggest.getAttribute("aria-disabled") === "true") return;
+    suggest.setAttribute("aria-disabled", "true");
+    options.hidden = true;
+    options.replaceChildren();
+    delete status.dataset.error;
+    status.textContent = "Analyzing this still locally…";
+    try {
+      const {suggestions} = await ctx.api("/api/framing-suggestions", {id: shot.id}, "POST", {signal});
+      if (!isOpen()) return;
+      const choices = Array.isArray(suggestions)
+        ? [...new Set(suggestions.filter(label => shotTypes.includes(label)))].slice(0, 3) : [];
+      for (const label of choices) {
+        const option = document.createElement("button");
+        option.type = "button";
+        option.textContent = label;
+        option.onclick = () => {
+          shotSize.value = label;
+          syncSelection();
+        };
+        options.append(option);
+      }
+      syncSelection();
+      options.hidden = !choices.length;
+      status.textContent = choices.length
+        ? "Choose a suggestion or enter your own shot type."
+        : "No shot type suggestions. Enter a shot type manually.";
+    } catch (error) {
+      if (!isOpen()) return;
+      status.dataset.error = "";
+      status.textContent = error.status ? error.message : "Couldn’t get suggestions. Try again or enter a shot type.";
+    } finally {
+      if (isOpen()) suggest.removeAttribute("aria-disabled");
+    }
+  };
+}
+
 function editMetadata(shot, ctx, framingOnly = false) {
   const {subjects, performers, collections} = readCredits(shot.tags);
-  const fields = framingOnly ? { shot_size: "Shot type", title: "Shot title", film: "Film" } : {
+  const fields = framingOnly ? { title: "Shot title", film: "Film" } : {
     title: "Shot title",
     ...Object.fromEntries(
       Object.entries(labels).filter(
-        ([k]) => !["tag", "color", "source_name"].includes(k),
+        ([k]) => !["tag", "color", "source_name", "shot_size"].includes(k),
       ),
     ),
     tags: "Subjects (comma-separated)",
@@ -761,6 +809,20 @@ function editMetadata(shot, ctx, framingOnly = false) {
     } : {}),
   };
   if (collectionForShot(shot) === originalsCollection) fields.film = "Project";
+  const preview = shot.image_url || shot.thumbnail_url;
+  const clip = shot.motion_clip_url || ctx.state.desk.clips[shot.id];
+  const canSuggest = preview && !clip && (!shot.lifecycle_state || shot.lifecycle_state === "active");
+  const framing = `<label>Shot type<input name="shot_size" value="${h(shot.shot_size)}" list="shot-type-options"
+    placeholder="Choose or enter a shot type" ${framingOnly ? "required" : ""}></label>`;
+  const framingReview = canSuggest ? `<div class="shot-framing-review">
+    <div class="shot-framing-preview"><img src="${h(preview)}" alt="${h(shot.description || shot.title)}">
+      <span class="inspection-still-unavailable" data-still-unavailable hidden>Still unavailable</span></div>
+    <div class="shot-framing-controls">${framing}
+      <button type="button" data-suggest-shot-type>Suggest shot type</button>
+      <p class="shot-framing-status" role="status" data-shot-type-status></p>
+      <div class="shot-framing-options" role="group" aria-label="Suggested shot types" data-shot-type-suggestions hidden></div>
+    </div>
+  </div>` : framing;
   const sourceTimecodeFields = framingOnly ? "" : `
     <div class="form-grid">
       <label>Source timecode<input name="source_timecode" value="${h(shot.source_timecode)}" placeholder="00:01:04" pattern="[0-9]{2}:[0-5][0-9]:[0-5][0-9](:[0-9]{2})?" aria-describedby="source-timecode-format"></label>
@@ -769,7 +831,7 @@ function editMetadata(shot, ctx, framingOnly = false) {
     <p class="muted" id="source-timecode-format">Use HH:MM:SS for an observed source position. Include frames only for non-drop-frame HH:MM:SS:FF with a known nominal frame rate.</p>`;
   const box = modal(
     framingOnly ? "Set shot type" : "Edit shot metadata",
-    `<form class="stack"><div class="form-grid">${Object.entries(fields)
+    `<form class="stack shot-metadata-form"><fieldset class="stack shot-metadata-fields">${framingReview}<div class="form-grid">${Object.entries(fields)
       .map(
         ([k, n]) => {
           if (k === "performers") return performerField(performers);
@@ -778,15 +840,30 @@ function editMetadata(shot, ctx, framingOnly = false) {
           const value = k === "title" ? (shot.subject_title ?? shot.title) : k === "tags" ? subjects : shot[k];
           if (k === "media_type") return `<label>${h(n)}${mediaTypeSelect(value)}</label>`;
           if (Object.hasOwn(captureFields, k)) return captureField(k, value);
-          const autocomplete = k === "shot_size" ? 'list="shot-type-options" placeholder="Choose or enter a shot type"' : "";
-          return `<label>${h(n)}<input name="${h(k)}" value="${h(Array.isArray(value) ? value.join(", ") : value)}" ${autocomplete} ${k === "title" || (framingOnly && k === "shot_size") ? "required" : ""}></label>`;
+          return `<label>${h(n)}<input name="${h(k)}" value="${h(Array.isArray(value) ? value.join(", ") : value)}" ${k === "title" ? "required" : ""}></label>`;
         },
       )
       .join(
         "",
-      )}</div><datalist id="shot-type-options">${shotTypes.map((type) => `<option value="${type}"></option>`).join("")}</datalist>${sourceTimecodeFields}${framingOnly ? "" : `<label>Description<textarea name="description">${h(shot.description)}</textarea></label>`}<button class="primary">${framingOnly ? "Save shot type" : "Save metadata"}</button></form>`,
+      )}</div><datalist id="shot-type-options">${shotTypes.map((type) => `<option value="${type}"></option>`).join("")}</datalist>${sourceTimecodeFields}${framingOnly ? "" : `<label>Description<textarea name="description">${h(shot.description)}</textarea></label>`}</fieldset>
+      <p class="shot-metadata-save-status" role="status" data-shot-metadata-save-status></p>
+      <button type="submit" class="primary">${framingOnly ? "Save shot type" : "Save metadata"}</button></form>`,
+    Boolean(canSuggest),
   );
   const form = $("form", box);
+  const dialog = box.closest("dialog");
+  const signal = modalSignal(box);
+  const isOpen = () => !signal.aborted && dialog.open;
+  const heading = $("#dialog-title", dialog);
+  dialog.classList.add("shot-metadata-editor");
+  heading.tabIndex = -1;
+  heading.focus({preventScroll: true});
+  window.addEventListener("hashchange", closeModal, {signal});
+  window.addEventListener("pagehide", closeModal, {signal, once: true});
+  if (canSuggest) {
+    revealMissingStill($(".shot-framing-preview", form));
+    mountFramingSuggestions(form, shot, ctx, signal);
+  }
   if (!framingOnly) {
     const timecode = form.elements.source_timecode;
     const rate = form.elements.source_timecode_fps;
@@ -798,8 +875,12 @@ function editMetadata(shot, ctx, framingOnly = false) {
     timecode.oninput = syncFrameRate;
     syncFrameRate();
   }
-  form.onsubmit = guard(async (e) => {
+  const save = $("[type=submit]", form);
+  const editable = $("fieldset", form);
+  const saveStatus = $("[data-shot-metadata-save-status]", form);
+  form.onsubmit = async (e) => {
     e.preventDefault();
+    if (!isOpen() || save.getAttribute("aria-disabled") === "true") return;
     const values = formValues(e.target);
     if (!framingOnly) {
       values.tags = writeCredits(values.tags, values.performers, shot.tags, values.collections);
@@ -808,16 +889,35 @@ function editMetadata(shot, ctx, framingOnly = false) {
       for (const k of ["colors", "shot_type"])
         values[k] = values[k].split(",").map((x) => x.trim()).filter(Boolean);
     }
-    const edited = await ctx.api(
-      "/api/shots/" + encodeURIComponent(shot.id),
-      values,
-      "PUT",
-    );
-    await ctx.route();
-    if (framingOnly) closeModal();
-    else await detail(edited, ctx);
-    toast("Metadata saved");
-  });
+    const focused = form.contains(document.activeElement) ? document.activeElement : save;
+    editable.disabled = true;
+    save.setAttribute("aria-disabled", "true");
+    save.focus({preventScroll: true});
+    delete saveStatus.dataset.error;
+    saveStatus.textContent = "Saving…";
+    try {
+      const edited = await ctx.api("/api/shots/" + encodeURIComponent(shot.id), values, "PUT");
+      if (!isOpen()) return;
+      await ctx.route();
+      if (!isOpen()) return;
+      if (framingOnly) {
+        closeModal();
+        const opener = $(`.shot-card[data-shot="${CSS.escape(shot.id)}"] [data-edit-type]`);
+        (opener || $("#search"))?.focus({preventScroll: true});
+      } else detail(edited, ctx);
+      toast("Metadata saved");
+    } catch (error) {
+      if (!isOpen()) return;
+      saveStatus.dataset.error = "";
+      saveStatus.textContent = error.message || "Couldn’t save shot metadata. Try again.";
+    } finally {
+      if (isOpen()) {
+        editable.disabled = false;
+        save.removeAttribute("aria-disabled");
+        if (document.activeElement === save) focused.focus({preventScroll: true});
+      }
+    }
+  };
 }
 async function mountLibrary(el, ctx) {
   const { state, api } = ctx;

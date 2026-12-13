@@ -28,6 +28,33 @@ class CatalogTests(unittest.TestCase):
         self.catalog.stop_scheduler()
         self.tmp.cleanup()
 
+    def test_missing_framing_filter_follows_edits_without_writing_a_label(self):
+        def add(label, film, suffix):
+            image = base64.b64encode(self.image + suffix).decode()
+            return self.catalog.import_shot(dict(title="Ferry terminal", film=film, shot_size=label,
+                                                image_base64=image))
+
+        a = add("", "Crossing", b"a")
+        b = add("Wide shot", "Crossing", b"b")
+        add("Close-up", "Crossing", b"c")
+        add("", "Low tide", b"d")
+        reader = Catalog(Path(self.tmp.name))
+        params = {"shot_size": "Needs shot type", "film": "Crossing"}
+        for extra in ({}, {"q": "terminal"}, {"ids": a["id"] + "," + b["id"]}):
+            result = reader.search({**params, **extra})
+            self.assertEqual(result["total"], 1)
+            self.assertEqual(result["shots"][0]["id"], a["id"])
+            self.assertEqual(result["shots"][0]["shot_size"], "")
+            self.assertEqual(result["facets"]["shot_size"][0], {"value": "Needs shot type", "count": 2})
+        mixed = {**params, "shot_size": ["NEEDS SHOT TYPE", "wide shot"]}
+        self.assertEqual({s["id"] for s in reader.search(mixed)["shots"]}, {a["id"], b["id"]})
+        self.assertEqual(reader.search({**mixed, "q": "terminal"})["total"], 2)
+        self.catalog.update_shot(a["id"], {"shot_size": "Medium shot"})
+        self.assertEqual(reader.search(params)["total"], 0)
+        self.assertEqual(reader.search({"collection": "shotdeck"})["facets"]["shot_size"], [])
+        self.catalog.update_shot(b["id"], {"shot_size": ""})
+        self.assertEqual(reader.search(params)["shots"][0]["id"], b["id"])
+
     def only_feed(self):
         with patch("director.catalog.public_url", side_effect=lambda u: u):
             self.catalog.configure_sources({"sources": [

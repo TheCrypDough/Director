@@ -45,6 +45,7 @@ SHOT_LINK_POST_LIMITS = {"/api/shotdeck/links": shot_links.MAX_BODY,
                          "/api/shotdeck/links/remove": shot_links.MAX_BODY,
                          "/api/shotdeck/links/attach": 4096}
 COLOR_SEARCH_POST_LIMIT = 32 * 1024
+FRAMING_SUGGESTIONS_PATH = "/api/framing-suggestions"
 
 
 def unique_json_fields(pairs):
@@ -240,13 +241,14 @@ class Handler(BaseHTTPRequestHandler):
             limit = 4096 if clip_action else {"/api/shotdeck/inbox/options": 4096, **SHOT_LINK_POST_LIMITS,
                      "/api/shotdeck/tuesday-drops/preview": 512,
                      "/api/color-search": COLOR_SEARCH_POST_LIMIT,
+                     FRAMING_SUGGESTIONS_PATH: 512,
                      "/api/desk/clip-preview": 4096, "/api/desk/guide-media": 256 * 1024,
                      "/api/live/board": 4096, "/api/live/image": 4096, "/api/live/edit": 128 * 1024,
                      "/api/live/matches": 32 * 1024}.get(path, MAX_BODY)
             if not 0 <= size <= limit:
                 return self.reply({"error": "File exceeds the request limit."}, 413)
             body = self.rfile.read(size) or b"{}"
-            if path in SHOT_LINK_POST_LIMITS or path == "/api/color-search":
+            if path in SHOT_LINK_POST_LIMITS or path in ("/api/color-search", FRAMING_SUGGESTIONS_PATH):
                 try:
                     params = json.loads(body, object_pairs_hook=unique_json_fields)
                 except RecursionError as error:
@@ -273,6 +275,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(server.visual_search.search(params))
         if path == "/api/color-search" and method == "POST":
             return self.reply(server.color_search.search(params))
+        if path == FRAMING_SUGGESTIONS_PATH and method == "POST":
+            if query_pairs:
+                raise ValueError("Supply the library still in the JSON request.")
+            return self.reply(server.semantic_search.suggest_framing(params))
         if path == "/api/semantic-model" and method == "GET":
             return self.reply(server.semantic_model.status())
         if path == "/api/semantic-model/install" and method == "POST":

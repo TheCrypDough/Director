@@ -9,6 +9,7 @@ from .camera_fields import CAMERA_FIELDS, normalize_camera_field
 
 
 SCOPES = {None: 0, "shotdeck_reference": 1, "director_original": 2}
+MISSING_SIZE = "Needs shot type"
 FOLD_VERSION = "1:" + unidata_version
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS browse_totals (
@@ -340,6 +341,13 @@ def film_edition_rows(db, provenance, film_key, facets=None):
 def candidate_orders(db, provenance, chosen_facets, selected_ids):
     """Build a query for active shot orders matching exact facets and IDs."""
     scope = SCOPES[provenance]
+    # Blank sizes deliberately have no index term. When selected, check the
+    # remaining candidates after indexed filters, including other sizes in
+    # the same OR group. Older workspaces need no backfill.
+    sizes = chosen_facets.get("shot_size", ())
+    include_blank = MISSING_SIZE.casefold() in sizes
+    if include_blank:
+        chosen_facets = {key: values for key, values in chosen_facets.items() if key != "shot_size"}
     group_terms = _selected_terms(db, scope, chosen_facets)
     if any(not terms for _, terms in group_terms):
         return "SELECT library_order FROM active_catalog_shots WHERE 0", {}
@@ -386,6 +394,13 @@ def candidate_orders(db, provenance, chosen_facets, selected_ids):
                 )
             )
         """)
+    if include_blank:
+        db.create_function("director_size_matches", 1,
+                           lambda value: str(value or MISSING_SIZE).casefold() in sizes, deterministic=True)
+        conditions.append("""EXISTS (
+            SELECT 1 FROM shots AS sized WHERE sized.rowid=c.library_order
+            AND director_size_matches(json_extract(sized.payload, '$.shot_size'))
+        )""")
     if conditions:
         matches += " WHERE " + " AND ".join(conditions)
     return f"WITH candidates AS ({candidates}) {matches}", args
