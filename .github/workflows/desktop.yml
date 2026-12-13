@@ -82,6 +82,9 @@ jobs:
       - name: Install the build dependency
         if: matrix.python == '3.11'
         run: python -m pip install -r requirements-build.txt
+      - name: Exercise local framing with the bundled image runtime
+        if: matrix.python == '3.11'
+        run: python -m unittest discover -s tests -p test_framing_suggestions.py -v
       - name: Build a native app with bundled Python and public resources
         if: matrix.python == '3.11'
         run: python -m PyInstaller --noconfirm Director.spec

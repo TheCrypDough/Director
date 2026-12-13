@@ -145,11 +145,13 @@ def visible_shot(shot):
     return shot
 
 
-def facet_values(shot, field):
+def facet_values(shot, field, *, indexing=False):
     if field in LIST_FIELDS:
         return shot.get(field, [])
     if field == "media_type":
         return [shot["media_type"] or UNCLASSIFIED_MEDIA]
+    if field == "shot_size" and not indexing:
+        return [shot.get(field) or browse_index.MISSING_SIZE]
     if field in CAMERA_FIELDS:
         return [normalize_camera_field(field, shot.get(field))]
     return [shot.get(field)]
@@ -159,7 +161,7 @@ def browse_projection(raw):
     shot = visible_shot(json.loads(raw))
     terms = {}
     for field in BROWSE_FIELDS:
-        for position, value in enumerate(facet_values(shot, field)):
+        for position, value in enumerate(facet_values(shot, field, indexing=True)):
             if value:
                 key = (field, str(value))
                 amount, first_position = terms.get(key, (0, position))
@@ -179,7 +181,18 @@ def browse_summary(db, provenance):
         facets[field].append({"value": value, "count": amount})
     for values in facets.values():
         values.sort(key=lambda choice: choice["value"].casefold())
-    return browse_index.count(db, provenance), facets
+    total = browse_index.count(db, provenance)
+    sizes = facets["shot_size"]
+    missing = total - sum(choice["count"] for choice in sizes)
+    if missing > 0:
+        # Keep blank sizes out of the stored metadata and the searchable text.
+        for choice in sizes:
+            if choice["value"] == browse_index.MISSING_SIZE:
+                choice["count"] += missing
+                break
+        else:
+            sizes.insert(0, {"value": browse_index.MISSING_SIZE, "count": missing})
+    return total, facets
 
 
 def search_scope(params):

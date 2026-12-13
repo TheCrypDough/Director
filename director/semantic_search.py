@@ -1,4 +1,4 @@
-"""Rank local stills against text using a durable, incrementally built image index."""
+"""Use the local semantic image index for still searches and framing suggestions."""
 import json
 import math
 import os
@@ -7,13 +7,14 @@ import stat
 import struct
 import threading
 
-from . import browse_index
+from . import browse_index, framing_suggestions
 from .catalog import MAX_IMAGE, browse_projection, browse_summary, search_scope, visible_shot
 from .semantic_model import MAX_TEXT_LENGTH, MODEL_FINGERPRINT, VECTOR_LENGTH, SemanticModelError
 from .shotdeck import file_signature, is_link
 
 
 INDEX_BATCH_SIZE = 12
+FRAMING_EXAMPLE_LIMIT = 1024
 VECTOR = struct.Struct(f"<{VECTOR_LENGTH}f")
 MEDIA_NAME = re.compile(r"[\w .-]+\.(?:jpe?g|png|webp)", re.I)
 
@@ -21,6 +22,9 @@ MEDIA_NAME = re.compile(r"[\w .-]+\.(?:jpe?g|png|webp)", re.I)
 def _regular_media_stat(path):
     if path is not None:
         try:
+            folder = path.parent.lstat()
+            if is_link(folder) or not stat.S_ISDIR(folder.st_mode):
+                return None
             info = path.lstat()
             if not is_link(info) and stat.S_ISREG(info.st_mode) and 0 < info.st_size <= MAX_IMAGE:
                 return info
@@ -35,6 +39,37 @@ def _cache_identity(info):
 
 def _file_identity(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _read_media(path, expected):
+    """Read a stable local file, or return None if its identity changed mid-read."""
+    identity = _cache_identity(expected)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0)
+    try:
+        with os.fdopen(os.open(path, flags), "rb") as source:
+            before = os.fstat(source.fileno())
+            # Windows can report different ctimes for a path and its open descriptor.
+            if (not stat.S_ISREG(before.st_mode) or _file_identity(before) != _file_identity(expected)
+                    or _cache_identity(_regular_media_stat(path)) != identity):
+                return None
+            data = source.read(MAX_IMAGE + 1)
+            after = os.fstat(source.fileno())
+            if (len(data) != expected.st_size or _cache_identity(after) != _cache_identity(before)
+                    or _cache_identity(_regular_media_stat(path)) != identity):
+                return None
+            return data
+    except OSError:
+        return b""
+
+
+def _cached_framing_vector(info, identity, packed):
+    if (info is not None and identity == _cache_identity(info)
+            and isinstance(packed, bytes) and len(packed) == VECTOR.size):
+        vector = VECTOR.unpack(packed)
+        if 0.99 ** 2 < sum(value * value for value in vector) < 1.01 ** 2:
+            return vector
+    return None
 
 
 class SemanticSearch:
@@ -74,6 +109,72 @@ class SemanticSearch:
             self._index(batch)
         return result["semantic"]
 
+    def suggest_framing(self, params):
+        sid = params.get("id")
+        if params.keys() != {"id"} or not isinstance(sid, str) or not re.fullmatch(r"shot-[0-9a-f]{20}", sid):
+            raise ValueError("Choose one library still.")
+        if not self.lock.acquire(blocking=False):
+            raise SemanticModelError("A visual search is running. Try again in a moment.", 409)
+        try:
+            target = self._framing_target(sid)
+            if not target:
+                raise SemanticModelError("Choose a still in the active library.", 404)
+            media, digest, identity, packed = target
+            path, info = self._media(media, digest)
+            if info is None:
+                raise SemanticModelError("A local still is unavailable for this shot.", 404)
+            status = self.model.status()
+            if status["model_state"] == "missing":
+                raise SemanticModelError("Open Library, choose Image content, then select Download search model.", 503)
+            if status["model_state"] != "ready":
+                raise SemanticModelError(status["message"], 503)
+            vector = _cached_framing_vector(info, identity, packed)
+            if vector is None:
+                data = _read_media(path, info)
+                if data is None:
+                    raise SemanticModelError("This still changed. Try again.", 409)
+                if not data:
+                    raise SemanticModelError("A local still is unavailable for this shot.", 404)
+                vector = tuple(map(float, self.model.encode_image(data)))
+            suggestions = framing_suggestions.suggest(vector, self._framing_examples(sid), self.model)
+            latest = self._framing_target(sid)
+            new_path, new_info = self._media(media, digest)
+            if (not latest or latest[:2] != (media, digest) or new_path != path
+                    or _cache_identity(new_info) != _cache_identity(info)):
+                raise SemanticModelError("This still changed. Try again.", 409)
+            return {"suggestions": suggestions}
+        finally:
+            self.lock.release()
+
+    def _framing_target(self, sid):
+        with self.catalog._db() as db:
+            still = self._exclude_clips(db)
+            return db.execute(f"""SELECT s.media, s.digest, i.file_identity, i.vector
+                FROM active_catalog_shots AS s
+                LEFT JOIN semantic_image_index AS i ON i.id=s.id AND i.media=s.media AND i.digest IS s.digest
+                    AND i.fingerprint=? AND length(i.vector)=?
+                WHERE s.id=? AND {still}""", (MODEL_FINGERPRINT, VECTOR.size, sid)).fetchone()
+
+    def _framing_examples(self, sid):
+        with self.catalog._db() as db:
+            still = self._exclude_clips(db)
+            rows = db.execute(f"""SELECT json_extract(s.payload, '$.shot_size'), s.media, s.digest,
+                    i.file_identity, i.vector
+                FROM active_catalog_shots AS s JOIN semantic_image_index AS i
+                    ON i.id=s.id AND i.media=s.media AND i.digest IS s.digest
+                WHERE s.id<>? AND {still} AND i.fingerprint=? AND length(i.vector)=?
+                    AND json_extract(s.payload, '$.shot_size') IN (SELECT value FROM json_each(?))
+                ORDER BY s.library_order DESC LIMIT ?""",
+                              (sid, MODEL_FINGERPRINT, VECTOR.size, json.dumps(framing_suggestions.SIZES),
+                               FRAMING_EXAMPLE_LIMIT)).fetchall()
+        examples = []
+        for size, media, digest, identity, packed in rows:
+            _, info = self._media(media, digest)
+            vector = _cached_framing_vector(info, identity, packed)
+            if vector is not None:
+                examples.append((size, vector))
+        return examples
+
     def _evaluate(self, params, query, motion_availability):
         selected_ids, facets, page, page_size = search_scope(params)
         provenance = self.catalog._collection_provenance(params.get("collection"))
@@ -102,13 +203,16 @@ class SemanticSearch:
                                       eligible=eligible, skipped=skipped)
             return result, batch
 
-    def _candidates(self, db, provenance, facets, selected_ids):
+    def _exclude_clips(self, db):
         attached = db.execute("SELECT 1 FROM pragma_database_list WHERE name='desk'").fetchone()
         if self.desk_db is not None and not attached:
             db.execute("ATTACH DATABASE ? AS desk", (str(self.desk_db),))
-        exclude_clips = ""
         if attached or self.desk_db is not None:
-            exclude_clips = "WHERE NOT EXISTS (SELECT 1 FROM desk.clips WHERE shot=s.id)"
+            return "NOT EXISTS (SELECT 1 FROM desk.clips WHERE shot=s.id)"
+        return "1"
+
+    def _candidates(self, db, provenance, facets, selected_ids):
+        still = self._exclude_clips(db)
         orders, bindings = browse_index.candidate_orders(db, provenance, facets, selected_ids)
         bindings.update(fingerprint=MODEL_FINGERPRINT, vector_size=VECTOR.size, batch=INDEX_BATCH_SIZE)
         candidates = f"""WITH eligible_orders AS ({orders}), candidates AS (
@@ -116,7 +220,7 @@ class SemanticSearch:
             FROM eligible_orders AS e CROSS JOIN shots AS s ON s.rowid=e.library_order
             LEFT JOIN semantic_image_index AS i ON i.id=s.id AND i.media=s.media AND i.digest IS s.digest
                 AND i.fingerprint=:fingerprint AND length(i.vector) IN (0, :vector_size)
-            {exclude_clips}
+            WHERE {still}
         ) """
         return candidates, bindings
 
@@ -176,23 +280,9 @@ class SemanticSearch:
             identity = _cache_identity(expected)
             vector = b""
             if expected is not None:
-                data = b""
-                try:
-                    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-                    flags |= getattr(os, "O_NONBLOCK", 0)
-                    with os.fdopen(os.open(path, flags), "rb") as source:
-                        before = os.fstat(source.fileno())
-                        # Windows can report different ctimes for a path and its open descriptor.
-                        if (not stat.S_ISREG(before.st_mode) or _file_identity(before) != _file_identity(expected)
-                                or _cache_identity(_regular_media_stat(path)) != identity):
-                            continue
-                        data = source.read(MAX_IMAGE + 1)
-                        after = os.fstat(source.fileno())
-                        if (_cache_identity(after) != _cache_identity(before)
-                                or _cache_identity(_regular_media_stat(path)) != identity):
-                            continue
-                except OSError:
-                    data = b""
+                data = _read_media(path, expected)
+                if data is None:
+                    continue
                 if data:
                     try:
                         vector = VECTOR.pack(*self.model.encode_image(data))

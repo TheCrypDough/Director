@@ -1115,6 +1115,81 @@ dialog.wide {
 .form-grid input {
   width: 100%;
 }
+.shot-metadata-editor .dialog-head {
+  position: sticky;
+  inset-block-start: 0;
+}
+.shot-metadata-fields {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.shot-framing-review {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.shot-framing-preview {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  aspect-ratio: 16 / 9;
+  max-block-size: 46vh;
+  background: var(--shade);
+}
+.shot-framing-preview img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+}
+.shot-framing-controls [data-suggest-shot-type] {
+  margin-block-start: 9px;
+}
+.shot-metadata-form button[aria-disabled="true"] {
+  cursor: default;
+  background: var(--shade);
+  color: var(--muted);
+  border-color: var(--edge-soft);
+}
+.shot-framing-status,
+.shot-metadata-save-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.shot-framing-status:not(:empty) {
+  margin-block-start: 8px;
+}
+.shot-metadata-save-status:empty {
+  position: absolute;
+}
+.shot-metadata-form [data-error] {
+  color: var(--issue);
+}
+.shot-framing-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block-start: 8px;
+}
+.shot-framing-options button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+@media (max-width: 640px) {
+  .shot-metadata-editor .dialog-head {
+    gap: 8px;
+    padding: 12px 16px;
+  }
+  .shot-metadata-editor .dialog-head h2 {
+    font-size: clamp(23px, 5vw, 30px);
+  }
+  .shot-framing-review {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .detail-image,
 .detail-view video,
 .edit-still {

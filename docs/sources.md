@@ -33,6 +33,16 @@ To save exports directly to a different folder, create a folder dedicated to Sho
 
 For a headless workspace, use the desktop command listed below with `--set-shotdeck-inbox` followed by the absolute folder path, and `--data-dir` followed by the workspace path. For example, on Windows run `Director-MCP.exe --set-shotdeck-inbox "C:\ShotDeck exports" --data-dir "C:\Director workspace"`. In a source checkout, use `python desktop_launcher.py` with those arguments. Use `--reset-shotdeck-inbox` with the same data directory to restore the workspace inbox. The choice persists across restarts and applies to `--sync`, **Refresh now**, and scheduled refreshes.
 
+### Review missing shot types
+
+In the shot library, choose **Needs shot type** under **All shot types**. This option appears when the collection has blank framing labels. Combine it with a film or project, or use it after a deck import. Choose **Set shot type** below a still to see the whole frame. To revisit an existing label, click that label.
+
+**Suggest shot type** returns three possible sizes, from extreme wide shot through extreme close-up. Selecting one fills the editable field. **Save shot type** applies the label to the card. Closing the editor discards the draft. When the last unlabeled card leaves the filtered list, clear the filter to see everything again. You can enter a different term at any time. Use the manual editor for clips, camera angles, inserts and other classifications.
+
+Suggestions run on this computer using the optional [image search model](#image-content-search). Install it once from **Image content → Download search model**. The same library works without the model for manual labeling. The model compares the image to eight framing descriptions. With enough labeled images it also uses up to 1,024 recent, indexed stills in this workspace, across collections. The current still, clip posters and inactive shots are excluded from the examples. Director fits the comparison in memory for this request. It sends no frames to a provider.
+
+The image model looks at a center crop. Check off-center subjects, group shots and very wide frames against the uncropped preview. The suggestions cannot establish a camera, focal length or an original production label.
+
 ### Follow selected ShotDeck links
 
 Open **ShotDeck links** in the ShotDeck library or the right Canvas drawer. **Open ShotDeck** opens the live catalog in a separate browser tab. Sign in there if needed. Open an individual shot and copy the address. Paste up to 200 shot addresses, one per line, then choose **Save links**. You can also drag a browser link onto the **Canvas** button, the open drawer or the full canvas. Review the draft before saving. Save or close any open edit dialog first.

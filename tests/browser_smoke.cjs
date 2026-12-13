@@ -414,6 +414,12 @@ function writeDeck(file, images, stem) {
       assert.notEqual(queries.at(-1).indexed_only, true);
       assert.deepEqual(await matches.allTextContents(), ['Best match · 00:01.750', 'Best match · 00:03.250']);
       assert.deepEqual(await cards.evaluateAll(items => items.map(item => item.dataset.shot)), results.map(shot => shot.id));
+      await cards.first().locator('.caption').getByRole('button', {name: framing, exact: true}).click();
+      const clipFraming = page.getByRole('dialog', {name: 'Set shot type'});
+      assert.equal(await clipFraming.getByLabel('Shot type', {exact: true}).inputValue(), framing);
+      assert.equal(await clipFraming.getByRole('button', {name: 'Suggest shot type', exact: true}).count(), 0);
+      await clipFraming.getByRole('button', {name: 'Close', exact: true}).click();
+      check('clip cards still open the manual shot type editor without still suggestions');
       for (const [index, shot] of results.entries()) {
         await cards.nth(index).locator('.still img').evaluate(image => image.decode());
         await cards.nth(index).locator('.still [data-inspect]').click();
@@ -974,12 +980,90 @@ function writeDeck(file, images, stem) {
   await newOnShotDeck.waitFor();
   check('ShotDeck ZIP import keeps each original JPEG private and unmodified, with no inferred shot type');
 
-  await firstDeckCard.getByRole('button', {name: 'Set shot type', exact: true}).click();
+  const initialFraming = firstDeckCard.locator('.caption').getByRole('button', {name: 'Set shot type', exact: true});
   const framingDialog = page.getByRole('dialog', {name: 'Set shot type'});
-  await framingDialog.getByLabel('Shot type', {exact: true}).fill('Wide shot');
-  await framingDialog.getByLabel('Film', {exact: true}).fill('Synthetic fixture film');
-  await framingDialog.getByLabel('Shot title', {exact: true}).fill('A rectangular field');
-  await framingDialog.getByRole('button', {name: 'Save shot type', exact: true}).click();
+  const shotTypeInput = framingDialog.getByLabel('Shot type', {exact: true});
+  const suggestShotType = framingDialog.getByRole('button', {name: 'Suggest shot type', exact: true});
+  const shotTypeOptions = framingDialog.locator('[data-shot-type-suggestions]');
+  const shotTypeLabels = ['Medium shot', 'Wide shot', 'Close-up'];
+  const wideShotSuggestion = shotTypeOptions.getByRole('button', {name: 'Wide shot', exact: true});
+  const suggestionsPath = '**/api/framing-suggestions';
+  const suggestionRequests = [];
+  const suggestionError = 'Could not read the still. Enter a shot type manually.';
+  let releaseSuggestion;
+  const holdSuggestion = new Promise(resolve => { releaseSuggestion = resolve; });
+  const viewport = page.viewportSize();
+  await page.route(suggestionsPath, async route => {
+    const request = route.request();
+    suggestionRequests.push([request.method(), request.postDataJSON()]);
+    if (suggestionRequests.length === 1) return route.fulfill({status: 422, json: {error: suggestionError}});
+    if (suggestionRequests.length === 3) {
+      await holdSuggestion;
+      return route.fulfill({status: 422, json: {error: suggestionError}});
+    }
+    return route.fulfill({json: {suggestions: shotTypeLabels}});
+  });
+  try {
+    assert.equal(await page.getByRole('button', {name: 'Suggest shot type', exact: true}).count(), 0);
+    const originalShot = await api('/api/shots/' + ids[0]);
+    await initialFraming.click();
+    const preview = framingDialog.locator('.shot-framing-preview img');
+    await preview.waitFor();
+    assert.equal(await preview.getAttribute('src'), originalShot.image_url);
+    await preview.evaluate(image => image.decode());
+    assert.deepEqual(suggestionRequests, [], 'Opening the editor does not request suggestions');
+
+    await suggestShotType.click();
+    await framingDialog.getByText(suggestionError, {exact: true}).waitFor();
+    assert.equal(await shotTypeInput.isEditable(), true);
+    await suggestShotType.click();
+    await wideShotSuggestion.waitFor();
+    assert.deepEqual(await shotTypeOptions.getByRole('button').allTextContents(), shotTypeLabels);
+    assert.equal(await framingDialog.getByText(suggestionError, {exact: true}).count(), 0);
+    await wideShotSuggestion.click();
+    assert.equal(await shotTypeInput.inputValue(), 'Wide shot');
+    assert.equal((await api('/api/shots/' + ids[0])).shot_size, originalShot.shot_size);
+    await framingDialog.getByRole('button', {name: 'Close', exact: true}).click();
+    await initialFraming.waitFor();
+
+    await initialFraming.click();
+    const [pendingSuggestion] = await Promise.all([
+      page.waitForRequest(request => new URL(request.url()).pathname === '/api/framing-suggestions'),
+      suggestShotType.click(),
+    ]);
+    await Promise.all([
+      page.waitForEvent('requestfailed', request => request === pendingSuggestion),
+      framingDialog.getByRole('button', {name: 'Close', exact: true}).click(),
+    ]);
+    releaseSuggestion();
+
+    await initialFraming.click();
+    await page.setViewportSize({width: 390, height: 844});
+    assert.equal(await shotTypeInput.inputValue(), originalShot.shot_size);
+    assert.equal(await wideShotSuggestion.count(), 0);
+    assert.equal(await framingDialog.getByText(suggestionError, {exact: true}).count(), 0);
+    await suggestShotType.click();
+    await wideShotSuggestion.waitFor();
+    for (const control of [preview, suggestShotType, wideShotSuggestion]) {
+      assert(await control.evaluate(el => {
+        const {left, right} = el.getBoundingClientRect();
+        const dialog = el.closest('dialog');
+        return left >= 0 && right <= innerWidth + 1 && dialog.scrollWidth <= dialog.clientWidth + 1;
+      }), 'The still preview and suggestion controls fit at 390 pixels');
+    }
+    await wideShotSuggestion.click();
+    await framingDialog.getByLabel('Film', {exact: true}).fill('Synthetic fixture film');
+    await framingDialog.getByLabel('Shot title', {exact: true}).fill('A rectangular field');
+    await framingDialog.getByRole('button', {name: 'Save shot type', exact: true}).click();
+    await framingDialog.waitFor({state: 'hidden'});
+    assert.equal((await api('/api/shots/' + ids[0])).shot_size, 'Wide shot');
+    assert.deepEqual(suggestionRequests, Array.from({length: 4}, () => ['POST', {id: ids[0]}]));
+  } finally {
+    releaseSuggestion();
+    await page.unroute(suggestionsPath);
+    await page.setViewportSize(viewport);
+  }
+  check('still shot type suggestions show the chosen image, recover from an error, and persist only with Save at narrow width');
   await firstDeckCard.getByRole('button', {name: 'Wide shot', exact: true}).waitFor();
   assert.equal(await firstDeckCard.locator('.caption > div > :first-child').textContent(), 'Wide shot');
   assert.equal(await firstDeckCard.locator('.shot-title').textContent(), 'A rectangular field');
