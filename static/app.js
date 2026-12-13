@@ -361,6 +361,14 @@ async function route() {
     if (state.page === "feeds") {
       sourcesPage = new AbortController();
       await mountSources(mount, ctx, sourcesPage.signal);
+      if (revision === state.version && params.get("view") === "drops") {
+        const heading = $("#shotdeck-notices", mount);
+        if (heading) {
+          heading.tabIndex = -1;
+          heading.focus({preventScroll: true});
+          heading.scrollIntoView({block: "start"});
+        }
+      }
     }
     if (state.page === "shot-archive") await mountShotRecovery(mount, ctx, inspectShot);
   } catch (error) {

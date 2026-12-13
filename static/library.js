@@ -844,6 +844,7 @@ async function mountLibrary(el, ctx) {
   ${isFav ? "" : `<div class="reference-toolbar">
     <div class="reference-scopes" role="group" aria-label="Reference collection"><button type="button" data-reference-scope="${originalsCollection}">Director originals</button><button type="button" data-reference-scope="shotdeck">ShotDeck</button><button type="button" data-reference-scope="all">All references</button></div>
     <div class="row" id="shotdeck-actions" ${isShotDeck() ? "" : "hidden"}>
+      <a href="#feeds?view=drops">Browse announcements</a>
       <a href="${shotDeckNewReleases}" target="_blank" rel="noopener noreferrer">New on ShotDeck</a>
       <button type="button" data-open-shot-links>ShotDeck links</button>
       <button type="button" id="import-deck" hidden>${icon("plus")} Import from ShotDeck</button>
@@ -1595,11 +1596,300 @@ function importShot(ctx) {
     }
   });
 }
-function watchTuesdayDrops(section, ctx, signal, backgroundRefresh) {
-  const status = $("[role=status]", section);
-  const list = $(".tuesday-drop-list", section);
-  const formatDate = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeZone: "UTC"});
+const dropKinds = {
+  movie: {label: "Film", path: "/shots"},
+  tv: {label: "TV", path: "/shots"},
+  commercial: {label: "Commercial", path: "/browse/stills"},
+  music_video: {label: "Music video", path: "/browse/stills"},
+};
+const dropPageSize = 20;
+const dropDateFormat = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeZone: "UTC"});
+const dropDate = date => dropDateFormat.format(new Date(`${date}T00:00:00Z`));
+const dropSearchText = value => value.toLocaleLowerCase().normalize("NFD").replace(/\p{M}+/gu, "");
+
+function announcedTitleUrl(item, kind) {
+  if (!Object.hasOwn(dropKinds, kind) || !/^\d+$/.test(item.movie_id)) return "";
+  try {
+    const route = new URL(item.url);
+    if (route.href !== item.url || route.origin !== "https://shotdeck.com" || route.username ||
+        route.password || route.pathname !== dropKinds[kind].path) return "";
+    if (route.pathname === "/shots") {
+      if (route.href.includes("#") || !route.search.startsWith(`?${kind}=`) || route.search.includes("&")) return "";
+      const titleKey = decodeURIComponent(route.search.slice(kind.length + 2));
+      return titleKey === item.movie_id || titleKey.startsWith(`${item.movie_id}~`) ? route.href : "";
+    }
+    if (route.href.includes("?") || !route.hash.startsWith(`#/${kind}/`)) return "";
+    const titleKey = decodeURIComponent(route.hash.slice(kind.length + 3));
+    return titleKey.startsWith(`${item.movie_id}~`) ? route.href : "";
+  } catch {
+    return "";
+  }
+}
+
+function announcedTitles(notices) {
+  const titles = new Map();
+  for (const notice of notices) {
+    for (const item of notice.titles ?? []) {
+      const kind = item.kind ?? "movie";
+      const url = announcedTitleUrl(item, kind);
+      if (!url || !item.title?.trim()) continue;
+      const key = `${kind}:${item.movie_id}`;
+      const previous = titles.get(key);
+      if (previous) {
+        previous.dates.add(notice.date);
+        previous.preview ||= item.preview;
+        if (!previous.year && item.year) {
+          if (previous.local?.year && previous.local.year !== item.year) previous.local = undefined;
+          Object.assign(previous, {title: item.title, year: item.year, url});
+        }
+        if ((!item.year || item.year === previous.year) &&
+            (!previous.year || !item.local?.year || item.local.year === previous.year)) {
+          previous.local ??= item.local;
+        }
+      } else {
+        titles.set(key, {...item, kind, url, dates: new Set([notice.date])});
+      }
+    }
+  }
+  return [...titles.values()];
+}
+
+function dropTitleRow(item, selectedDate, showPreviews) {
+  const {title, url, year, kind, dates, local, movie_id} = item;
+  const date = selectedDate || dates.values().next().value;
+  let localAction = '<span class="shotdeck-drops-no-match">No local match</span>';
+  if (local) {
+    const route = new URLSearchParams({collection: "shotdeck", film: local.film});
+    if (local.year) route.set("year", local.year);
+    const cover = /^shot-[0-9a-f]{20}$/.test(local.cover)
+      ? `<img src="/media/${local.cover}" data-drop-cover="${local.cover}" alt="" loading="lazy" title="Drag to Canvas">` : "";
+    localAction = `${cover}<a href="#library?${h(route)}" title="Browse ${h(local.film)} in Director">${h(local.count)} local ${local.count === 1 ? "shot" : "shots"}</a>`;
+  }
+  return `<li class="shotdeck-drops-title">
+    <div class="shotdeck-drops-title-main">
+      ${showPreviews && item.preview ? `<div class="shotdeck-drops-preview" data-drop-preview-kind="${kind}" data-drop-preview-id="${h(movie_id)}"></div>` : ""}
+      <div class="shotdeck-drops-title-copy">
+        <a href="${h(url)}" target="_blank" rel="noopener noreferrer" title="Open on ShotDeck">${h(title)} ${icon("arrow")}</a>
+        <span>${dropKinds[kind].label}</span>
+      </div>
+    </div>
+    <span class="shotdeck-drops-release">${h(year || "Year unlisted")}</span>
+    <time datetime="${h(date)}">${h(dropDate(date))}</time>
+    <div class="shotdeck-drops-local">${localAction}</div>
+  </li>`;
+}
+
+function openDropPreview(trigger, dataUrl) {
+  const row = trigger.closest(".shotdeck-drops-title");
+  const link = $(".shotdeck-drops-title-copy a", row);
+  const title = link.textContent.trim();
+  const source = location.href;
+  trigger.focus({preventScroll: true});
+  const body = modal("Article preview", `<figure class="shotdeck-drops-enlarged">
+    <img src="${h(dataUrl)}" alt="Article preview" draggable="false">
+    <figcaption><a href="${h(link.href)}" target="_blank" rel="noopener noreferrer">${h(title)}</a></figcaption>
+  </figure>`, true);
+  const dialog = body.closest("dialog");
+  const lifetime = modalSignal(body);
+  const close = $("#close-dialog", dialog);
+  $("[data-canvas-toggle]", dialog)?.remove();
+  close.focus();
+  history.pushState({...history.state, directorArticlePreview: true}, "");
+  let closing = false;
+
+  function finish() {
+    closeModal();
+    if (location.href === source) {
+      const returnFocus = trigger.isConnected ? trigger : $("#shotdeck-drops-summary");
+      returnFocus?.focus({preventScroll: true});
+    }
+  }
+  function dismiss() {
+    if (closing) return;
+    closing = true;
+    if (history.state?.directorArticlePreview && location.href === source) history.back();
+    else finish();
+  }
+
+  close.onclick = dismiss;
+  dialog.addEventListener("cancel", event => { event.preventDefault(); dismiss(); }, {signal: lifetime});
+  window.addEventListener("popstate", finish, {once: true, signal: lifetime});
+  window.addEventListener("hashchange", finish, {once: true, signal: lifetime});
+}
+
+function watchDropPreviews(results, ctx) {
+  const controller = new AbortController();
+  const {signal} = controller;
+  const visible = new Set();
+  let running = 0;
+
+  async function load(slot) {
+    const {dropPreviewKind: kind, dropPreviewId: movie_id} = slot.dataset;
+    slot.textContent = "Loading image…";
+    try {
+      const {data_url} = await ctx.api("/api/shotdeck/tuesday-drops/preview", {kind, movie_id}, "POST", {signal});
+      if (signal.aborted || !slot.isConnected) return;
+      if (!/^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(data_url)) {
+        slot.textContent = "Image unavailable";
+        return;
+      }
+      const image = new Image();
+      image.alt = "Article preview";
+      image.draggable = false;
+      image.onerror = () => { slot.textContent = "Image unavailable"; };
+      image.src = data_url;
+      const title = $(".shotdeck-drops-title-copy a", slot.closest(".shotdeck-drops-title")).textContent.trim();
+      const trigger = document.createElement("button");
+      trigger.type = "button";
+      trigger.setAttribute("aria-label", `Enlarge article preview for ${title}`);
+      trigger.title = "Enlarge article preview";
+      trigger.innerHTML = icon("search");
+      trigger.prepend(image);
+      trigger.addEventListener("click", () => openDropPreview(trigger, data_url));
+      slot.replaceChildren(trigger);
+    } catch {
+      if (!signal.aborted) slot.textContent = "Image unavailable";
+    } finally {
+      running--;
+      pump();
+    }
+  }
+
+  function pump() {
+    while (!signal.aborted && !document.hidden && running < 3 && visible.size) {
+      const slot = visible.values().next().value;
+      visible.delete(slot);
+      observer.unobserve(slot);
+      if (!slot.isConnected) continue;
+      running++;
+      void load(slot);
+    }
+  }
+
+  const observer = new IntersectionObserver(entries => {
+    for (const {target, isIntersecting} of entries) {
+      if (isIntersecting) visible.add(target);
+      else visible.delete(target);
+    }
+    pump();
+  });
+  $$("[data-drop-preview-id]", results).forEach(slot => observer.observe(slot));
+  document.addEventListener("visibilitychange", pump, {signal});
+  return () => {
+    controller.abort();
+    observer.disconnect();
+    visible.clear();
+  };
+}
+
+function mountDropTitleIndex(section, state, ctx) {
+  const index = $(".shotdeck-drops-index", section);
+  const search = $("#shotdeck-drops-search", index);
+  const year = $("#shotdeck-drops-year", index);
+  const notice = $("#shotdeck-drops-notice", index);
+  const kind = $("#shotdeck-drops-kind", index);
+  const availability = $("#shotdeck-drops-availability", index);
+  const summary = $("#shotdeck-drops-summary", index);
+  const previewToggle = $("#shotdeck-drops-previews", index);
+  const previewOptions = $(".shotdeck-drops-preview-options", index);
+  const previewEmpty = $(".shotdeck-drops-preview-empty", index);
+  const results = $("#shotdeck-drops-results", index);
+  const headings = $(".shotdeck-drops-columns", index);
+  const pagination = $(".shotdeck-drops-pagination", index);
+  const previous = $("#shotdeck-drops-previous", pagination);
+  const next = $("#shotdeck-drops-next", pagination);
+  search.value = state.query;
+  kind.value = state.kind;
+  availability.value = state.availability;
+  previewToggle.checked = state.previews;
+  let titles = [];
+  let lastData = "";
+  let stopPreviews = () => {};
+
+  function render() {
+    stopPreviews();
+    const query = dropSearchText(search.value.trim()).split(/\s+/).filter(Boolean);
+    const matches = titles.filter(item =>
+      (year.value === "all" || (item.year || "unknown") === year.value) &&
+      (notice.value === "all" || item.dates.has(notice.value)) &&
+      (kind.value === "all" || item.kind === kind.value) &&
+      (availability.value === "all" || Boolean(item.local) === (availability.value === "local")) &&
+      query.every(word => item.searchText.includes(word)));
+    const pages = Math.max(1, Math.ceil(matches.length / dropPageSize));
+    state.page = Math.min(state.page, pages - 1);
+    const offset = state.page * dropPageSize;
+    const end = Math.min(offset + dropPageSize, matches.length);
+    const pageTitles = matches.slice(offset, end);
+    const showPreviews = state.previews && pageTitles.some(item => item.preview);
+    const total = `${titles.length.toLocaleString()} announced ${titles.length === 1 ? "title" : "titles"}`;
+    const filteredCount = matches.length !== titles.length
+      ? `${matches.length.toLocaleString()} ${matches.length === 1 ? "match" : "matches"} · ` : "";
+    summary.textContent = !titles.length ? "No individual title links in the available notices."
+      : matches.length === 0 ? `No titles match these filters · ${total}`
+      : `${matches.length > dropPageSize ? `${(offset + 1).toLocaleString()}–${end.toLocaleString()} of ` : ""}${filteredCount}${total}`;
+    headings.hidden = matches.length === 0;
+    previewEmpty.hidden = !state.previews || showPreviews || matches.length === 0;
+    results.classList.toggle("show-article-images", showPreviews);
+    results.innerHTML = pageTitles.map(item => dropTitleRow(item, notice.value === "all" ? "" : notice.value, showPreviews)).join("");
+    for (const image of $$("[data-drop-cover]", results)) {
+      dragShot(image, image.dataset.dropCover);
+      image.addEventListener("error", () => { image.hidden = true; }, {once: true});
+    }
+    if (showPreviews) stopPreviews = watchDropPreviews(results, ctx);
+    pagination.hidden = pages === 1;
+    previous.disabled = state.page === 0;
+    next.disabled = state.page === pages - 1;
+    $(".shotdeck-drops-page", pagination).textContent = `Page ${state.page + 1} of ${pages}`;
+  }
+
+  function updateFilters() {
+    Object.assign(state, {query: search.value, year: year.value, notice: notice.value,
+      kind: kind.value, availability: availability.value, page: 0});
+    render();
+  }
+  function turnPage(increment) {
+    state.page += increment;
+    render();
+    summary.focus({preventScroll: true});
+    summary.scrollIntoView({block: "start"});
+  }
+  previewToggle.addEventListener("change", () => {
+    state.previews = previewToggle.checked;
+    render();
+  });
+  search.addEventListener("input", updateFilters);
+  [year, notice, kind, availability].forEach(control => control.addEventListener("change", updateFilters));
+  previous.addEventListener("click", () => turnPage(-1));
+  next.addEventListener("click", () => turnPage(1));
+
+  function update(notices) {
+    const data = JSON.stringify(notices);
+    if (data === lastData) return;
+    lastData = data;
+    titles = announcedTitles(notices).map(item => ({...item,
+      searchText: dropSearchText(`${item.title} ${item.year ?? ""}`),
+    }));
+    const years = [...new Set(titles.map(item => item.year).filter(Boolean))].sort((a, b) => Number(b) - Number(a));
+    const dates = [...new Set(titles.flatMap(item => [...item.dates]))].sort().reverse();
+    year.innerHTML = `<option value="all">All years</option>${years.map(value => `<option value="${h(value)}">${h(value)}</option>`).join("")}${titles.some(item => !item.year) ? '<option value="unknown">Year unlisted</option>' : ""}`;
+    notice.innerHTML = `<option value="all">All drops</option>${dates.map(date => `<option value="${h(date)}">${h(dropDate(date))}</option>`).join("")}`;
+    year.value = [...year.options].some(option => option.value === state.year) ? state.year : "all";
+    notice.value = [...notice.options].some(option => option.value === state.notice) ? state.notice : "all";
+    index.hidden = false;
+    $(".shotdeck-drops-filters", index).hidden = titles.length === 0;
+    previewOptions.hidden = !titles.some(item => item.preview);
+    render();
+  }
+
+  return {update, stop: () => stopPreviews()};
+}
+
+function watchTuesdayDrops(section, ctx, signal, backgroundRefresh, indexState) {
+  const status = $("#shotdeck-notices-status", section);
+  const list = $("#shotdeck-notices-list", section);
+  const titleIndex = mountDropTitleIndex(section, indexState, ctx);
   let timer, nextCheck = 0, checking = false, stopped = false;
+  let articleMarkup = "";
 
   function schedule() {
     clearTimeout(timer);
@@ -1616,10 +1906,14 @@ function watchTuesdayDrops(section, ctx, signal, backgroundRefresh) {
     try {
       const {status: state, notices, refresh_after} = await ctx.api("/api/shotdeck/tuesday-drops", {});
       if (stopped || !section.isConnected) return;
-      list.innerHTML = notices.map(({date, title, url}) =>
-        `<li><time datetime="${h(date)}">${h(formatDate.format(new Date(date + "T00:00:00Z")))}</time>
+      const datedNotices = notices.filter(({date}) => /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+        Number.isFinite(Date.parse(`${date}T00:00:00Z`))).sort((a, b) => b.date.localeCompare(a.date));
+      const articles = datedNotices.map(({date, title, url}) =>
+        `<li><time datetime="${h(date)}">${h(dropDate(date))}</time>
           <a href="${h(url)}" target="_blank" rel="noopener noreferrer">${h(title)}</a></li>`
       ).join("");
+      if (articles !== articleMarkup) list.innerHTML = articleMarkup = articles;
+      titleIndex.update(datedNotices);
       status.textContent = state === "stale" ? "Showing the last saved notices."
         : state === "unavailable" ? "Recent notices are unavailable." : "";
       retry = refresh_after;
@@ -1635,6 +1929,7 @@ function watchTuesdayDrops(section, ctx, signal, backgroundRefresh) {
 
   function stop() {
     stopped = true;
+    titleIndex.stop();
     clearTimeout(timer);
     document.removeEventListener("visibilitychange", schedule);
     signal.removeEventListener("abort", stop);
@@ -1685,19 +1980,45 @@ async function mountSources(el, ctx, signal, lastAction, view = {generation: 0})
       <p id="inbox-process-status" role="status"></p>
     </div>
   </section>`;
-  const noticesRow = `<section class="source-row" aria-labelledby="shotdeck-notices">
+  const noticesRow = `<section class="source-row shotdeck-drops" aria-labelledby="shotdeck-notices">
     <div>
       <h2 id="shotdeck-notices">ShotDeck Tuesday Drops</h2>
-      <p>Announcements about new titles and collections.</p>
-      <p role="status">Checking for recent notices…</p>
-      <ul class="tuesday-drop-list" role="list"></ul>
+      <p class="shotdeck-drops-intro">Title links open ShotDeck. Local shot links open frames in your Director library, matched by title and release year when available.</p>
+      <p id="shotdeck-notices-status" role="status">Checking for recent notices…</p>
+      <div class="shotdeck-drops-index" hidden>
+        <div class="shotdeck-drops-filters" role="group" aria-label="Filter announced titles">
+          <label>Search titles<span class="shotdeck-drops-search">${icon("search")}<input type="search" id="shotdeck-drops-search" placeholder="Title or release year"></span></label>
+          <label>Release year<select id="shotdeck-drops-year"><option value="all">All years</option></select></label>
+          <label>Drop date<select id="shotdeck-drops-notice"><option value="all">All drops</option></select></label>
+          <label>Media type<select id="shotdeck-drops-kind"><option value="all">All media</option>${Object.entries(dropKinds).map(([value, {label}]) => `<option value="${value}">${label}</option>`).join("")}</select></label>
+          <label>Director library<select id="shotdeck-drops-availability"><option value="all">All titles</option><option value="local">With local shots</option><option value="new">No local match</option></select></label>
+        </div>
+        <div class="shotdeck-drops-tools">
+          <p id="shotdeck-drops-summary" role="status" tabindex="-1"></p>
+          <div class="shotdeck-drops-preview-options" hidden>
+            <label><input type="checkbox" id="shotdeck-drops-previews" aria-describedby="shotdeck-drops-preview-help"> Show article images</label>
+            <p id="shotdeck-drops-preview-help">Loads public previews from ShotDeck. These stay separate from imported stills.</p>
+            <p class="shotdeck-drops-preview-empty" hidden>This page has no article images.</p>
+          </div>
+        </div>
+        <div class="shotdeck-drops-columns" aria-hidden="true"><span>Title</span><span>Release</span><span>Drop date</span><span>Director library</span></div>
+        <ul id="shotdeck-drops-results" role="list" aria-label="Announced titles"></ul>
+        <nav class="shotdeck-drops-pagination" aria-label="Tuesday Drops pages" hidden>
+          <button id="shotdeck-drops-previous" type="button">Previous</button><span class="shotdeck-drops-page"></span><button id="shotdeck-drops-next" type="button">Next</button>
+        </nav>
+      </div>
+      <details class="shotdeck-drops-articles"${view.dropArticlesOpen ? " open" : ""}><summary>Drop articles</summary>
+        <ul id="shotdeck-notices-list" class="tuesday-drop-list" role="list"></ul>
+      </details>
       <p><a href="${shotDeckNewReleases}" target="_blank" rel="noopener noreferrer">Browse the Tuesday Drops archive</a></p>
     </div>
   </section>`;
   const html = `<header class="page-head"><div><h1>Shot sources</h1><p class="subhead">New references arrive while Director is running.</p></div><button class="primary" id="sync">Refresh now</button></header><p role="status" id="sync-status">${status.scheduler_running ? "Automatic refresh is on." : "Background refresh is off for this session."}</p><div class="sources">${inboxRow}${noticesRow}${status.sources.map((s) => `<section class="source-row"><div><h2>${h(s.name)}</h2><p>${h(s.status)}${s.last_success ? " / " + h(new Date(s.last_success).toLocaleString()) : ""}</p>${s.last_error ? `<p>${h(s.last_error)}</p>` : ""}</div><label>Every <input type="number" min="1" max="720" aria-label="Refresh interval in hours" value="${h(s.interval_hours)}" data-interval="${h(s.id)}"> hours</label><label><input type="checkbox" data-feed="${h(s.id)}" ${s.enabled ? "checked" : ""}> Enabled</label></section>`).join("")}</div><form id="add-feed" class="stack"><h2>Add a shot feed</h2><label>Name<input name="name" required></label><label>Public HTTPS JSON feed<input name="url" type="url" required placeholder="https://…"></label><button>Add feed</button></form>`;
   view.stopNotices?.();
   el.innerHTML = html;
-  view.stopNotices = watchTuesdayDrops($("#shotdeck-notices", el).closest("section"), ctx, signal, status.scheduler_running);
+  view.dropIndex ??= {query: "", year: "all", notice: "all", kind: "all", availability: "all", page: 0, previews: false};
+  view.stopNotices = watchTuesdayDrops($("#shotdeck-notices", el).closest("section"), ctx, signal, status.scheduler_running, view.dropIndex);
+  $(".shotdeck-drops-articles", el).ontoggle = event => { view.dropArticlesOpen = event.currentTarget.open; };
   const remount = (refresh) => mountSources(el, ctx, signal, refresh, view);
   const sync = $("#sync", el);
   const processInbox = $("#process-inbox", el);

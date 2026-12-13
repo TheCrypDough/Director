@@ -20,6 +20,7 @@ from contextlib import nullcontext
 from director import __version__
 from director.runtime import WorkspaceInUse, configure_frozen_certificates, default_data_dir, is_newer_version
 from director.server import LocalServer, ROOT
+from director.drop_library import sync_once
 
 
 def existing_workspace(folder):
@@ -532,6 +533,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--self-test-output", type=Path, help=argparse.SUPPRESS)
     mode.add_argument("--sync", action="store_true", help="Refresh enabled shot sources once without opening Director")
+    parser.add_argument("--tuesday-drops", action="store_true", help="With --sync, also check ShotDeck's public release notices when due")
     mode.add_argument("--set-shotdeck-inbox", type=Path, metavar="FOLDER", help="Watch an existing folder for ShotDeck deck ZIPs")
     mode.add_argument("--reset-shotdeck-inbox", action="store_true", help="Watch the workspace's default ShotDeck inbox")
     mode.add_argument("--mcp", action="store_true", help="Serve a workspace over read-only MCP stdio")
@@ -540,6 +542,8 @@ def main():
     options = parser.parse_args()
     if options.due_only and not options.sync:
         parser.error("--due-only requires --sync")
+    if options.tuesday_drops and not options.sync:
+        parser.error("--tuesday-drops requires --sync")
     if options.mcp:
         if options.data_dir is None or not options.data_dir.is_dir():
             parser.error("--mcp requires --data-dir pointing to an existing Director workspace.")
@@ -564,7 +568,7 @@ def main():
                 if sys.stdout is not None:
                     print(json.dumps(catalog.source_status()["shotdeck_inbox"], indent=2))
                 return 0
-            result = catalog.sync(due_only=options.due_only)
+            result = sync_once(catalog, options.due_only, options.tuesday_drops)
             if sys.stdout is not None:
                 print(json.dumps(result, indent=2))
             return 0 if result["status"] in {"complete", "already_running"} else 1

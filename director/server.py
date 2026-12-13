@@ -23,6 +23,8 @@ from .catalog import (COLLECTION_PROVENANCE, FACET_FIELDS, TITLE_FILTER_FIELDS, 
                       Catalog, media_type_metadata)
 from .shotdeck import MAX_ARCHIVE, initialize_private_feed, private_feed, receive_deck, receive_reference_jpeg
 from .shotdeck_notices import TuesdayDrops
+from .drop_library import local_matches, sync_once
+from .drop_previews import ArticlePreviews
 from .chat import Conversations
 from .color_search import ColorSearch
 from .desk import Desk
@@ -68,6 +70,7 @@ class LocalServer(ThreadingHTTPServer):
             arrivals.initialize(self.catalog)
             shot_links.initialize(self.catalog)
             self.shotdeck_notices = TuesdayDrops(data_dir, refresh_enabled=schedule)
+            self.article_previews = ArticlePreviews(self.shotdeck_notices)
             self.title_details = TitleDetails(self.catalog)
             self.studio = Studio(data_dir, self.catalog)
             self.knowledge = Knowledge(data_dir)
@@ -233,6 +236,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"error": "Expected JSON."}, 415)
             size = int(self.headers.get("Content-Length", "0"))
             limit = 4096 if clip_action else {"/api/shotdeck/inbox/options": 4096, **SHOT_LINK_POST_LIMITS,
+                     "/api/shotdeck/tuesday-drops/preview": 512,
                      "/api/color-search": COLOR_SEARCH_POST_LIMIT,
                      "/api/desk/clip-preview": 4096, "/api/desk/guide-media": 256 * 1024,
                      "/api/live/board": 4096, "/api/live/image": 4096, "/api/live/edit": 128 * 1024,
@@ -353,7 +357,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/sources" and method == "POST":
             return self.reply(server.catalog.configure_sources(params))
         if path == "/api/shotdeck/tuesday-drops" and method == "POST":
-            return self.reply(server.shotdeck_notices.recent())
+            feed = server.shotdeck_notices
+            return self.reply(local_matches(server.catalog, feed.recent(), previews=feed.refresh_enabled))
+        if path == "/api/shotdeck/tuesday-drops/preview" and method == "POST":
+            return self.reply(server.article_previews.get(params))
         if path == "/api/sync" and method == "POST":
             return self.reply(server.catalog.sync())
         if method == "GET" and (match := re.fullmatch(r"/api/studio/boards/([0-9a-f]{32})/deck\.zip", path)):
@@ -431,11 +438,14 @@ def main():
     parser.add_argument("--offline", action="store_true", help="Disable the background feed scheduler")
     parser.add_argument("--sync", action="store_true", help="Check the private deck inbox and configured feeds once and exit")
     parser.add_argument("--due-only", action="store_true", help="With --sync, refresh remote feeds only when due")
+    parser.add_argument("--tuesday-drops", action="store_true", help="With --sync, also check ShotDeck's public release notices when due")
     options = parser.parse_args()
     if options.due_only and not options.sync:
         parser.error("--due-only requires --sync")
+    if options.tuesday_drops and (not options.sync or options.offline):
+        parser.error("--tuesday-drops requires --sync without --offline")
     if options.sync:
-        result = Catalog(options.data_dir.resolve()).sync(due_only=options.due_only)
+        result = sync_once(Catalog(options.data_dir.resolve()), options.due_only, options.tuesday_drops)
         print(json.dumps(result, indent=2))
         if result["status"] not in {"complete", "already_running"}:
             parser.exit(1)

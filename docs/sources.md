@@ -2,6 +2,17 @@
 
 Updated December 12, 2026. This is the canonical source, attribution, and refresh reference for the shot library.
 
+## Browse announced titles
+
+Choose **ShotDeck** in the shot library and follow **Browse announcements**. You can also scroll to **ShotDeck Tuesday Drops** under **Shot sources**. Director reads the publisher's [public editorial RSS](https://community.shotdeck.com/feed/?post_type=tuesday-drops). It uses individual title links in the ten most recent announcements. The selection changes as the publisher issues new posts. Only titles linked in a supported format appear. **Drop articles** opens the full posts.
+
+- Search for a film or choose a release year, media type or drop date. Drop date means the publication date of a recap. A year can be unlisted even on the most recent recap.
+- **Show article images** requests public thumbnails as their rows enter view. Select a thumbnail for a larger view. The online app contacts the publisher's community site without account credentials or cookies. Thumbnails use a small memory cache and stay out of your catalog, arrival count and project exports. Offline mode keeps cached titles available.
+- Choose **With local shots** to find a reference you already imported. The local count opens that film in the ShotDeck collection. The thumbnail next to the count can be dragged to Canvas. Each match uses the film name, year when listed and compatible media type. If a year is missing, only a single unambiguous release can match. A matching title does not certify a particular frame. **No local match** can also mean different spelling or incomplete metadata.
+- A title opens the publisher's website in a separate tab. Access there depends on your account. To bring personal stills into Director, use the export and inbox workflow below.
+
+Opening Shot sources checks the saved announcement index. While the page stays visible, the online app checks for updates every six hours. On a network error, Director shows its last saved notices and retries after five minutes. For an unattended check, add `--tuesday-drops` to your existing `--sync --due-only` [scheduled command](#refresh-with-the-interface-closed). It checks the same six-hour cache even with the app closed. The optional JSON summary lists announcement status and counts separately from media imports.
+
 ## ShotDeck references
 
 The **ShotDeck** view reads JPEGs imported into this workspace through **Import ShotDeck references** or previously exported Director projects carrying that provenance. To use specific contemporary film frames, export the corresponding personal deck as a ZIP in ShotDeck. Select one or several ZIPs in the same picker. Director imports each file independently, lists any failed ZIPs, and can retry those files while keeping completed imports. Each ZIP can contain up to 256 MiB of JPEGs, with a 16 MiB limit per image. The importer preserves the original JPEG bytes and filenames. Duplicate imports keep the existing IDs. An export with no supplied framing shows **Set shot type** until a reviewer enters it. [Export guide](https://help.shotdeck.com/decks/export-a-deck/) · [Use of images](https://help.shotdeck.com/content/how-can-i-use-the-images-on-shotdeck/)

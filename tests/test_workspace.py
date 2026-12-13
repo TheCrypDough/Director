@@ -104,6 +104,81 @@ class WorkspaceHTTP(unittest.TestCase):
             fetch_feed.return_value = (rss.replace(b"Studio stories", b"New studio stories"), None)
             self.assertEqual(self.fetch(path, {})["notices"][0]["title"], "New studio stories & screen tests")
 
+    def test_article_preview_requires_a_cached_title_and_never_enters_the_catalog(self):
+        path = "/api/shotdeck/tuesday-drops"
+        endpoint = path + "/preview"
+        key = {"kind": "movie", "movie_id": "42"}
+        url = "https://community.shotdeck.com/wp-content/uploads/2026/12/night.jpeg"
+        feed = self.server.shotdeck_notices
+        feed.notices = [{"titles": [dict(key, title="Fog", preview=url)]}]
+        feed.cached_at = time.time()
+        with patch("director.drop_previews.fetch_thumbnail", return_value="data:image/jpeg;base64,YWJj") as load:
+            with self.assertRaises(urllib.error.HTTPError):
+                self.fetch(endpoint, key)
+            self.assertNotIn("preview", self.fetch(path, {})["notices"][0]["titles"][0])
+            feed.refresh_enabled = True
+            with patch.object(feed, "recent", return_value={"notices": feed.notices}):
+                self.assertIs(self.fetch(path, {})["notices"][0]["titles"][0]["preview"], True)
+            for payload in (dict(key, url=url), dict(key, movie_id="43"), dict(key, kind="tv"), {}):
+                with self.assertRaises(urllib.error.HTTPError):
+                    self.fetch(endpoint, payload)
+            load.assert_not_called()
+            first = self.fetch(endpoint, key)
+            self.assertEqual(first, self.fetch(endpoint, key))
+            load.assert_called_once_with(url)
+            self.assertEqual(self.fetch("/api/shots")["total"], 0)
+            feed.notices = []
+            with self.assertRaises(urllib.error.HTTPError):
+                self.fetch(endpoint, key)
+
+    def test_drop_titles_match_only_active_local_releases_without_changing_the_cache(self):
+        def still(number, year, media_type="Movie", provenance="shotdeck_reference"):
+            image = JPEG[:2] + b"\xff\xfe\x00\x03" + bytes([number]) + JPEG[2:]
+            return self.fetch("/api/shots", {
+                "title": f"Frame {number}", "provenance_kind": provenance, "media_type": media_type,
+                "film": "Tide Line", "year": year, "image_base64": base64.b64encode(image).decode()})
+
+        older = still(1, "1980")
+        current = still(2, "2026")
+        newest = still(3, "2026")
+        still(4, "2026", provenance="director_original")
+        titles = [{"title": "TIDE LINE", "year": year, "kind": kind, "movie_id": identity,
+                   "url": f"https://shotdeck.com/shots?{kind}={identity}~Tide+Line"}
+                  for identity, year, kind in [("1", "1980", "movie"), ("2", "2026", "movie"),
+                                               ("3", "", "movie"), ("4", "2008", "tv")]]
+        snapshot = {"status": "fresh", "notices": [{"titles": titles}], "refresh_after": 200}
+        path = "/api/shotdeck/tuesday-drops"
+        with patch.object(self.server.shotdeck_notices, "recent", return_value=snapshot):
+            matches = self.fetch(path, {})["notices"][0]["titles"]
+            self.assertEqual(matches[0]["local"]["cover"], older["id"])
+            self.assertEqual(matches[1]["local"], {"count": 2, "cover": newest["id"],
+                                                  "year": "2026", "film": "Tide Line"})
+            self.assertEqual(matches[2:], titles[2:])
+            self.assertTrue(all("local" not in item for item in titles))
+            self.fetch("/api/shot-lifecycle", {"ids": [newest["id"]], "action": "archive"})
+            matches = self.fetch(path, {})["notices"][0]["titles"]
+            self.assertEqual(matches[1]["local"]["count"], 1)
+            self.assertEqual(matches[1]["local"]["cover"], current["id"])
+            still(5, "2008", "Movie")
+            self.assertNotIn("local", self.fetch(path, {})["notices"][0]["titles"][3])
+            still(6, "2026", "TV")
+            self.assertNotIn("local", self.fetch(path, {})["notices"][0]["titles"][1])
+            titles.append(dict(titles[0], movie_id="5", url="https://shotdeck.com/shots?movie=5~Tide+Line"))
+            self.assertNotIn("local", self.fetch(path, {})["notices"][0]["titles"][0])
+
+    def test_yearless_drop_links_a_single_release_and_withholds_ambiguous_ones(self):
+        shot = self.fetch("/api/shots", {
+            "title": "Frame", "film": "Straße", "year": "2026", "provenance_kind": "shotdeck_reference",
+            "image_base64": base64.b64encode(JPEG).decode()})
+        titles = [{"title": "STRASSE", "year": "", "kind": "tv", "movie_id": "1",
+                   "url": "https://shotdeck.com/shots?tv=1~Strasse"}]
+        snapshot = {"notices": [{"titles": titles}]}
+        path = "/api/shotdeck/tuesday-drops"
+        with patch.object(self.server.shotdeck_notices, "recent", return_value=snapshot):
+            self.assertEqual(self.fetch(path, {})["notices"][0]["titles"][0]["local"]["cover"], shot["id"])
+            titles.append(dict(titles[0], movie_id="2"))
+            self.assertEqual(self.fetch(path, {}), snapshot)
+
     def test_shotdeck_editorial_refresh_cannot_write_after_workspace_closes(self):
         feed = self.server.shotdeck_notices
         feed.refresh_enabled = True

@@ -845,6 +845,29 @@ class Catalog:
             return {}
         return {"shotdeck_revision": browse_index.shotdeck_revision(db)}
 
+    def shotdeck_releases(self, film_keys):
+        """Group active subscriber stills by the same film and year facets used in the library."""
+        releases = {}
+        if not film_keys:
+            return releases
+        with self._db() as db:
+            browse_index.snapshot(db, browse_projection)
+            matches, args = browse_index.candidate_orders(
+                db, COLLECTION_PROVENANCE["shotdeck"], {"film": film_keys}, None)
+            for film, year, media_type, sid in db.execute(f"""
+                    WITH matches AS ({matches})
+                    SELECT json_extract(s.payload, '$.film'), json_extract(s.payload, '$.year'),
+                           json_extract(s.payload, '$.media_type'), s.id
+                    FROM matches CROSS JOIN shots AS s ON s.rowid=matches.library_order
+                    ORDER BY s.rowid DESC""", args):
+                editions = releases.setdefault(film.casefold(), {})
+                release = editions.setdefault(year or "", {
+                    "cover": sid, "count": 0, "film": film, "year": year or "", "types": set()})
+                release["count"] += 1
+                if kind := media_type_metadata(media_type):
+                    release["types"].add(kind)
+        return releases
+
     def titles(self, collection=None, *, filters=None, include_facets=False):
         where, args = self._collection_filter(collection)
         _, chosen_facets, _, _ = search_scope(filters or {})
