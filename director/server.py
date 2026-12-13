@@ -195,11 +195,35 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 self.connection.settimeout(previous_timeout)
 
+    def reject_before_body(self, message, status):
+        self.close_connection = True
+        self.reply({"error": message}, status)
+        # On Windows, closing with an upload still arriving can reset the
+        # connection and discard the rejection. Discard a small amount only
+        # after the response is sent. Never parse or act on a rejected body.
+        length = self.headers.get("Content-Length", "")
+        if not re.fullmatch(r"[0-9]{1,10}", length):
+            return
+        remaining = min(int(length), 65536)
+        deadline = time.monotonic() + 0.1
+        try:
+            while remaining:
+                timeout = deadline - time.monotonic()
+                if timeout <= 0:
+                    break
+                self.connection.settimeout(timeout)
+                chunk = self.rfile.read1(remaining)
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass  # The peer can close as soon as it receives the error.
+
     def dispatch(self):
         server = self.server
         host = self.headers.get("Host", "")
         if host != urlsplit(server.origin).netloc:
-            return self.reply({"error": "Use the local Director URL printed at launch."}, 403)
+            return self.reject_before_body("Use the local Director URL printed at launch.", 403)
         parsed = urlsplit(self.path)
         path = unquote(parsed.path)
         method = "GET" if self.command == "HEAD" else self.command
@@ -218,25 +242,25 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("Origin", server.origin) != server.origin or not hmac.compare_digest(
                 self.headers.get("X-Director-Token", ""), server.token
             ):
-                return self.reply({"error": "Reload Director to reconnect to this workspace."}, 403)
+                return self.reject_before_body("Reload Director to reconnect to this workspace.", 403)
             if path == "/api/shotdeck/import-jpeg" and method == "POST":
                 if self.headers.get("Origin") != server.origin:
-                    return self.reply({"error": "Import the JPEG from the local Director workspace."}, 403)
+                    return self.reject_before_body("Import the JPEG from the local Director workspace.", 403)
                 if self.headers.get_content_type() != "image/jpeg":
-                    return self.reply({"error": "Choose an original ShotDeck JPEG."}, 415)
+                    return self.reject_before_body("Choose an original ShotDeck JPEG.", 415)
                 size = int(self.headers.get("Content-Length", "0"))
                 return self.reply(receive_reference_jpeg(server.catalog, self.rfile, size, query_pairs), 201)
             if path == "/api/shotdeck/import" and method == "POST":
                 if self.headers.get("Origin") != server.origin:
-                    return self.reply({"error": "Import the deck from the local Director workspace."}, 403)
+                    return self.reject_before_body("Import the deck from the local Director workspace.", 403)
                 if self.headers.get_content_type() != "application/zip":
-                    return self.reply({"error": "Choose a ShotDeck ZIP."}, 415)
+                    return self.reject_before_body("Choose a ShotDeck ZIP.", 415)
                 size = int(self.headers.get("Content-Length", "0"))
                 if size > MAX_ARCHIVE:
-                    return self.reply({"error": "ShotDeck ZIPs can be up to 256 MiB."}, 413)
+                    return self.reject_before_body("ShotDeck ZIPs can be up to 256 MiB.", 413)
                 return self.reply(receive_deck(server.catalog, self.rfile, size, params), 201)
             if self.headers.get_content_type() != "application/json":
-                return self.reply({"error": "Expected JSON."}, 415)
+                return self.reject_before_body("Expected JSON.", 415)
             size = int(self.headers.get("Content-Length", "0"))
             limit = 4096 if clip_action else {"/api/shotdeck/inbox/options": 4096, **SHOT_LINK_POST_LIMITS,
                      "/api/shotdeck/tuesday-drops/preview": 512,
@@ -246,7 +270,7 @@ class Handler(BaseHTTPRequestHandler):
                      "/api/live/board": 4096, "/api/live/image": 4096, "/api/live/edit": 128 * 1024,
                      "/api/live/matches": 32 * 1024}.get(path, MAX_BODY)
             if not 0 <= size <= limit:
-                return self.reply({"error": "File exceeds the request limit."}, 413)
+                return self.reject_before_body("File exceeds the request limit.", 413)
             body = self.rfile.read(size) or b"{}"
             if path in SHOT_LINK_POST_LIMITS or path in ("/api/color-search", FRAMING_SUGGESTIONS_PATH):
                 try:

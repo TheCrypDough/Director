@@ -10,13 +10,14 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request
 
 from director import clip_preview
 from director.catalog import Catalog
 from director.desk import Desk
+from director.server import Handler
 from media_fixtures import JPEG
 from test_export_inbox_flow import LOOPBACK, fetch, request_json, running_workspace
 
@@ -34,6 +35,26 @@ class ClipPreviewTests(unittest.TestCase):
     def import_fixture(self):
         with patch.object(self.desk, "ffmpeg", side_effect=lambda args: Path(args[-1]).write_bytes(JPEG)):
             return self.desk.import_clip_bytes({}, FIXTURE)["id"]
+
+    def test_rejection_sends_response_before_bounded_discard(self):
+        handler = Mock()
+        handler.headers = {"Content-Length": "999999999"}
+        handler.rfile = BytesIO(b"x" * 100000)
+        handler.reply.side_effect = lambda *_: self.assertEqual(handler.rfile.tell(), 0)
+        Handler.reject_before_body(handler, "too large", 413)
+        handler.reply.assert_called_once_with({"error": "too large"}, 413)
+        self.assertTrue(handler.close_connection)
+        self.assertEqual(handler.rfile.tell(), 65536)
+        self.assertLessEqual(handler.connection.settimeout.call_args.args[0], 0.1)
+
+    def test_rejection_stops_on_deadline_even_if_more_data_is_available(self):
+        handler = Mock()
+        handler.headers = {"Content-Length": "24"}
+        handler.rfile.read1.return_value = b"x"
+        with patch("director.server.time.monotonic", side_effect=[0, 0.01, 0.11]):
+            Handler.reject_before_body(handler, "not allowed", 403)
+        handler.rfile.read1.assert_called_once_with(24)
+        handler.reply.assert_called_once_with({"error": "not allowed"}, 403)
 
     def test_http_returns_private_mp4_after_post_checks(self):
         shot_id = self.import_fixture()
@@ -58,10 +79,12 @@ class ClipPreviewTests(unittest.TestCase):
                 LOOPBACK.open(request, timeout=6)
             with error.exception as response:
                 self.assertEqual(response.code, 403)
+                self.assertIn("error", json.load(response))
             with self.assertRaises(HTTPError) as error:
                 fetch(origin, ROUTE, {"id": shot_id, "padding": "x" * 4096}, "POST")
             with error.exception as response:
                 self.assertEqual(response.code, 413)
+                self.assertIn("error", json.load(response))
             encoder.assert_not_called()
             with fetch(origin, ROUTE, {"id": shot_id}, "POST") as response:
                 self.assertEqual(response.status, 200)
