@@ -390,9 +390,10 @@ async function mountMatchedClips(shelf, shot, ctx, showStill, showClip, signal) 
     const picker = clips.length > 1
       ? `<label>Choose a clip<select>${clips.map((clip, index) => `<option value="${index}">${h(clip.title)}</option>`).join("")}</select></label>`
       : "";
+    const canFindFrame = !/\.png$/i.test(shot.original_filename || "");
     shelf.innerHTML = `<h4>Matching motion</h4>${picker}<div class="row">
       <button type="button" data-show-clip>Show clip</button>
-      <button type="button" data-find-clip-frame>Find frame in clip</button>
+      <button type="button" data-find-clip-frame${canFindFrame ? "" : " hidden"}>Find frame in clip</button>
       <button type="button" data-pin-clip>Pin clip to canvas</button>
       <button type="button" data-inspect-clip>Open clip details</button>
     </div><p role="status" data-clip-message hidden></p><div data-matched-preview hidden></div>`;
@@ -518,8 +519,10 @@ function renderShotDetail(shot, ctx, box, signal, onAttached) {
   const canSaveFrame = active && /^\/clips\/[0-9a-f]{32}\.mp4$/.test(clip);
   const link = safeLink(shot.source_url);
   const original = collectionForShot(shot) === originalsCollection;
+  const deckStill = shot.provenance_kind === "shotdeck_reference";
   const clipFrame = shot.provenance_kind === "clip_frame";
-  const imageUrl = clipFrame ? shot.image_url || shot.thumbnail_url : shot.thumbnail_url;
+  const imageUrl = deckStill || clipFrame ? shot.image_url || shot.thumbnail_url : shot.thumbnail_url;
+  const stillFilename = (deckStill && shot.original_filename) || slug(shot.title) + (clipFrame ? ".png" : "");
   const media = $(".inspection-media", box);
   const info = $(".detail-info", box);
   $(".matched-motion", box)?.remove();
@@ -544,7 +547,7 @@ function renderShotDetail(shot, ctx, box, signal, onAttached) {
       .map(([k, n]) => `<div><dt>${h(n)}</dt><dd>${h(facetValues(shot[k]).join(" · "))}</dd></div>`)
       .join(
         "",
-      )}${appearances}${memberships}${sourceTimecode}${sourcePosition}${matchPosition}</dl><div class="chips">${subjects.map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p>${imageUrl ? `<a data-download-still download="${h(slug(shot.title))}${clipFrame ? ".png" : ""}" href="${h(imageUrl)}">Download still</a>` : ""}
+      )}${appearances}${memberships}${sourceTimecode}${sourcePosition}${matchPosition}</dl><div class="chips">${subjects.map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p>${imageUrl ? `<a data-download-still download="${h(stillFilename)}" href="${h(imageUrl)}">Download still</a>` : ""}
     ${sourceClip}
     ${clip ? `<div data-original-preview></div><a download="${h(slug(shot.title))}.mp4" href="${h(clip)}">Download original clip</a>
     <form id="trim"><h3>Export clip</h3><div class="form-grid"><label>Clip start (seconds)<input type="number" name="start" min="0" value="0" step=".1"></label><label>Duration (seconds)<input type="number" name="duration" min=".1" max="30" value="3" step=".1"></label><label>Format<select name="format"><option>mp4</option><option>gif</option></select></label></div><button>Trim & export</button><output></output></form>` : ""}`;
@@ -602,14 +605,14 @@ function renderShotDetail(shot, ctx, box, signal, onAttached) {
     const source = await ctx.api(`/api/shots/${encodeURIComponent(shot.source_clip_id)}`);
     if (!signal.aborted) detail(source, ctx);
   });
-  if (shot.provenance_kind === "shotdeck_reference" && shot.shotdeck_id) {
+  if (deckStill && shot.shotdeck_id) {
     const shelf = document.createElement("section");
     shelf.className = "matched-motion";
     shelf.hidden = true;
     media.after(shelf);
     mountMatchedClips(shelf, shot, ctx, showStill, showClip, signal);
   }
-  if (active && !clip && shot.provenance_kind === "shotdeck_reference" && !shot.shotdeck_id && shot.original_sha256)
+  if (active && !clip && deckStill && !shot.shotdeck_id && shot.original_sha256)
     offerShotLink(info, shot, ctx, signal, onAttached);
   mountShotPalette($(".specs", info), shot, ctx.api, color =>
     openColorSearch(ctx, (match, matches, position) => detail(match, ctx, matches, position), color,
@@ -1336,7 +1339,7 @@ async function mountLibrary(el, ctx) {
       filterBox.hidden = true;
       $("#filters", el).setAttribute("aria-expanded", "false");
       $(".query-chips", el).replaceChildren();
-      body.innerHTML = `<div class="empty shotdeck-empty"><h2>Import ShotDeck references</h2><p>Choose original JPEGs or deck ZIPs exported from your ShotDeck account.</p><div class="row"><button class="primary" data-choose-deck>${icon("plus")} Choose JPEGs or ZIPs</button><a href="${shotDeckExportHelp}" target="_blank" rel="noopener noreferrer">How to export a deck</a><a href="https://shotdeck.com/" target="_blank" rel="noopener noreferrer">Browse ShotDeck</a></div></div>`;
+      body.innerHTML = `<div class="empty shotdeck-empty"><h2>Import ShotDeck references</h2><p>Choose individual JPEGs or deck ZIPs exported from your ShotDeck account. A deck ZIP can contain JPEG and PNG stills.</p><div class="row"><button class="primary" data-choose-deck>${icon("plus")} Choose JPEGs or ZIPs</button><a href="${shotDeckExportHelp}" target="_blank" rel="noopener noreferrer">How to export a deck</a><a href="https://shotdeck.com/" target="_blank" rel="noopener noreferrer">Browse ShotDeck</a></div></div>`;
       $("[data-choose-deck]", body).onclick = () => importShotDeck(ctx);
       return;
     }
@@ -1660,10 +1663,10 @@ function importShotDeck(ctx) {
   const box = modal(
     "Import ShotDeck references",
     `<form class="stack">
-      <label>ShotDeck JPEGs or deck ZIPs<input name="deck" type="file" accept=".jpg,.jpeg,image/jpeg,.zip,application/zip,application/x-zip-compressed" multiple required></label>
-      <p class="muted">Keep original JPEG names like Film_AB12CD34.jpg so Director can link each still to its shot and matching clip.</p>
+      <label>ShotDeck JPEGs or deck ZIPs<input name="deck" type="file" accept=".jpg,.jpeg,image/jpeg,.zip,application/zip,application/x-zip-compressed" aria-describedby="shotdeck-import-formats" multiple required></label>
+      <p class="muted" id="shotdeck-import-formats">Deck ZIPs can contain JPEG and PNG stills. Keep individual JPEG names like Film_AB12CD34.jpg so Director can link them to their shots and matching clips.</p>
       <label>Shot type for all frames<select name="framing"><option value="">Use each frame’s label</option>${shotTypes.map(type => `<option>${h(type)}</option>`).join("")}</select></label>
-      <p class="muted">For automatic import, save exported deck ZIPs to your ShotDeck inbox or watch your downloads folder. See Shot sources for setup.</p>
+      <p class="muted">For automatic import, save exported deck ZIPs to your ShotDeck inbox. For a plain-named export like My Deck.zip, use this picker or the dedicated inbox. See Shot sources for setup.</p>
       <div class="row"><button type="submit" class="primary">Import deck</button><a href="${shotDeckExportHelp}" target="_blank" rel="noopener noreferrer">How to export a deck</a></div>
       <output role="status"></output>
       <ul class="stack" data-deck-errors hidden></ul>
@@ -2130,7 +2133,7 @@ function deckWatchDetails(watch) {
   if (!watch?.enabled) {
     return `<details><summary>Import deck ZIPs from your downloads folder</summary>
       <p>In the Director desktop window, choose <strong>Watch ZIP folder…</strong> and select the folder where your browser saves exports.</p>
-      <p>Keep the original ZIP names. Use the inbox for renamed decks, individual shots and clips.</p>
+      <p>The watcher looks for ShotDeck’s structured ZIP names. Import plain-named deck ZIPs in the ShotDeck library or save them to the dedicated inbox.</p>
     </details>`;
   }
   const checked = watch.last_checked
@@ -2141,7 +2144,8 @@ function deckWatchDetails(watch) {
   if (watch.failed) totals.push(`${watch.failed} awaiting retry`);
   return `<div class="deck-watch" role="group" aria-label="Downloaded deck ZIPs">
     <strong>Downloaded deck ZIPs</strong>
-    <p>Watching <code>${h(watch.folder_name)}</code> for ShotDeck ZIPs with their original names. Choose <strong>Stop watching</strong> in the desktop window to turn this off.</p>
+    <p>Watching <code>${h(watch.folder_name)}</code> for ShotDeck’s structured ZIP names. Import plain-named deck ZIPs in the ShotDeck library or save them to the dedicated inbox.</p>
+    <p>Choose <strong>Stop watching</strong> in the desktop window to turn this off.</p>
     <p>${h(totals.join(" · "))} · ${h(checked)}</p>
     ${watch.last_error ? `<p class="error">${h(watch.last_error)}</p>` : ""}
   </div>`;

@@ -11,7 +11,7 @@ from unittest.mock import patch
 from director.catalog import Catalog
 from director.reference_privacy import is_private_shotdeck_reference
 from director.shotdeck import REFERENCE_RIGHTS, inbox_status, initialize_private_feed, private_feed
-from media_fixtures import JPEG, PATTERN_JPEG, deck
+from media_fixtures import JPEG, PATTERN_JPEG, PNG, deck
 
 
 class JpegInboxTests(unittest.TestCase):
@@ -94,6 +94,14 @@ class JpegInboxTests(unittest.TestCase):
         result = self.process()
         self.assertEqual((result["processed_jpegs"], result["imported_jpegs"], result["imported"], result["retrying"]),
                          (1, 1, 1, 0))
+
+    def test_standalone_png_is_ignored_even_with_verifiable_metadata(self):
+        photo = self.folder / "Film_AB12CD34.png"
+        photo.write_bytes(PNG)
+        self.metadata(photo, image=PNG)
+        result = self.process()
+        self.assertEqual((result["attempted"], result["imported"], result["retrying"]), (0, 0, 0))
+        self.assertEqual(self.catalog.count(), 0)
 
     def test_matching_bytes_enrich_existing_shot_and_keep_reviewed_fields(self):
         (self.folder / "First.zip").write_bytes(deck(("Frame.jpg", JPEG)).getvalue())

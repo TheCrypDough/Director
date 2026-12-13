@@ -11,7 +11,7 @@ export function offerShotLink(info, shot, ctx, signal, onAttached) {
       <div data-confirm-link hidden>
         <p><a target="_blank" rel="noopener noreferrer">Compare on ShotDeck</a></p>
         <label><input type="checkbox" name="confirm" required> I checked that both images show this exact frame.</label>
-        <p class="muted">This source link is permanent. Your JPEG, notes and pins stay in place.</p>
+        <p class="muted">This source link is permanent.</p>
         <button type="submit">Attach link</button>
       </div>
       <p role="status"></p>

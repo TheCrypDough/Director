@@ -11,7 +11,7 @@ from . import shotdeck
 
 
 DECK_NAME = re.compile(r"[0-9]{1,12}~[0-9]{10}_[0-9a-fA-F]{8}_[^\s/\\:*?\"<>|][^/\\:*?\"<>|]*\.(?i:zip)")
-FRAME_NAME = re.compile(r"([0-9]{2,5}) - [^\s/\\:*?\"<>|][^/\\:*?\"<>|]*\.(?i:jpg|jpeg)")
+FRAME_NAME = re.compile(r"([0-9]{2,5}) - [^\s/\\:*?\"<>|][^/\\:*?\"<>|]*\.(?i:jpg|jpeg|png)")
 AUTO_BATCH = 2
 MANUAL_BATCH = 12
 AUTO_SECONDS = 2
@@ -187,10 +187,10 @@ def _validate_deck(stream):
             match = FRAME_NAME.fullmatch(member.filename)
             mode = stat.S_IFMT(member.external_attr >> 16)
             if not match or mode not in (0, stat.S_IFREG) or member.external_attr & 0x410:
-                raise ValueError("The ShotDeck deck must contain numbered JPEGs at the top level.")
+                raise ValueError("The ShotDeck deck must contain numbered JPEG or PNG images at the top level.")
             numbers.add(int(match[1]))
         if len(images) != len(pack.infolist()) or numbers != set(range(1, len(images) + 1)):
-            raise ValueError("The ShotDeck deck must contain one numbered JPEG per frame in sequence.")
+            raise ValueError("The ShotDeck deck must contain one numbered image per frame in sequence.")
 
 
 def _write_receipt(db, name, signature, failures, error):
@@ -292,7 +292,7 @@ def refresh(catalog, *, manual=False):
                 except WatchChanged:
                     break
                 _write_receipt(db, name, signature, failures + 1,
-                               "A candidate deck could not be imported as a complete original ShotDeck JPEG ZIP.")
+                               "A candidate deck could not be imported as a complete original ShotDeck ZIP.")
         else:
             result["imported"] += counts["imported"]
             result["enriched"] += counts.get("enriched", 0)

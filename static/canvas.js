@@ -353,7 +353,7 @@ function importProject(ctx) {
     for (const s of pack.shots || []) {
       const { id, image_url, thumbnail_url, origin, data_url, video_base64, ...meta } = s;
       if (meta.provenance_kind === "shotdeck_reference" && video_base64) {
-        throw Error("A ShotDeck deck export contains reference stills. Choose the original JPEG export.");
+        throw Error("This project contains a ShotDeck still marked as a video. In the ShotDeck library, import the original JPEG or deck ZIP.");
       }
       const saved = video_base64
         ? await ctx.api("/api/desk/import-clip", {...meta, video_base64})

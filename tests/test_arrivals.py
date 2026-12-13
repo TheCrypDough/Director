@@ -12,7 +12,7 @@ from director import arrivals
 from director.catalog import Catalog
 from director.server import LocalServer
 from director.shotdeck import import_deck, initialize_private_feed
-from media_fixtures import JPEG, PATTERN_JPEG, deck
+from media_fixtures import JPEG, PATTERN_JPEG, PNG, deck
 
 
 ENDPOINT = "/api/shotdeck/arrivals"
@@ -71,6 +71,19 @@ class ArrivalsTests(unittest.TestCase):
                     self.assertEqual(response.code, 400)
                     self.assertTrue(json.load(response)["error"])
         self.assertEqual(self.request()["unread"], 1)
+
+    def test_selected_standalone_export_still_requires_jpeg(self):
+        self.run_server()
+        endpoint = "/api/shotdeck/import-jpeg?filename=Fixture_ABC12345"
+        for suffix, content_type, code in ((".png", "image/png", 415),
+                                           (".png", "image/jpeg", 400),
+                                           (".jpg", "image/jpeg", 400)):
+            with self.subTest(suffix=suffix, content_type=content_type):
+                with self.assertRaises(urllib.error.HTTPError) as invalid:
+                    self.request(endpoint + suffix, PNG, headers={"Content-Type": content_type})
+                with invalid.exception as response:
+                    self.assertEqual(response.code, code)
+        self.assertEqual(self.request()["unread"], 0)
 
     def test_reopens_older_workspace_and_keeps_read_state_separate_from_shot(self):
         catalog = Catalog(self.root)
