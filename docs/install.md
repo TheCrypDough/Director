@@ -77,7 +77,9 @@ python -m director --sync
 python -m director --no-browser
 ```
 
-The server binds to loopback. The default scheduler checks the workspace’s `shotdeck-inbox` folder for new personal deck exports and [matching JPEG and MP4 files](sources.md#automatically-import-matching-motion-exports). It refreshes configured sources when due. `--offline` disables the scheduler. `--sync` checks both the inbox and configured feeds once and exits. Source installations use Python’s SQLite module with JSON support, included in the native downloads.
+The server binds to loopback. The default scheduler checks the workspace’s `shotdeck-inbox` folder for new personal deck exports and [matching JPEG and MP4 files](sources.md#automatically-import-matching-motion-exports). It refreshes configured sources when due. `--offline` disables the scheduler. `--sync` checks both the inbox and configured feeds once and exits. To refresh the public title index as part of a scheduled run, add `--tuesday-drops` to `--sync --due-only`. The command fetches title metadata only. [Announcements and previews](sources.md#browse-announced-titles)
+
+Source installations use Python’s SQLite module with JSON support, included in the native downloads.
 
 ## Build a native app
 

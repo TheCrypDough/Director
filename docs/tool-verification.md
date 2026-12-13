@@ -1,12 +1,18 @@
 # REA and Craft Anything verification
 
-Version 11 · 2026-12-12. Canonical record of the member-screen walkthrough and local tool runs. The earlier REA runs on publisher documentation used inert local HTML with outbound requests blocked. The member observations come from the signed-in browser's visible controls. REA inspected Director separately on loopback.
+Version 12 · 2026-12-12. Canonical record of the member-screen walkthrough and local tool runs. The earlier REA runs on publisher documentation used inert local HTML with outbound requests blocked. The member observations come from the signed-in browser's visible controls. REA inspected Director separately on loopback.
 
 ## Scope and provenance
 
 ShotDeck's November 18, 2026 product announcement describes natural-language search with craft filters, clip trimming and MP4/GIF export, curated discovery, favorites and deck organization, PDF export, public links and mobile access. The Help Center article documents deck-level viewer and editor roles, a public view limited to 50 images, link rotation, and folder sharing with an independently copied folder structure. These are the publisher's workflow descriptions. [Product announcement](https://community.shotdeck.com/introducing-the-all-new-shotdeck/), [Help Center article](https://help.shotdeck.com/decks/share-you-decks/).
 
 The small [public-reference-workflow.js](evidence/public-reference-workflow.js) artifact is Director's earlier requirement model of the announcement. REA parsed it as a separate check. The newer document runs used the publisher's actual prose and heading structure, and the resulting workflow comparison is a manual assessment.
+
+## Public release discovery
+
+Director 0.3.57 reads individual title links in the publisher's ten most recent Tuesday Drops. The December 12 check found 606 distinct entries across four media types. Of those entries, 560 linked to a supported public article thumbnail. Those counts describe a rolling editorial feed. They do not measure subscriber catalog size or original JPEG imports.
+
+REA inspected Director's local Shot sources page in an isolated workspace. It identified the search, year and date controls, the article image option and the local link for *The Odyssey*. The local link opened the 2026 release in the ShotDeck collection. Layout checks covered six widths from 320 to 1440 pixels. The browser connected only to Director. The server read the public feed and requested visible thumbnails when enabled. No member session was used for this check.
 
 ## Signed-in screen inventory
 

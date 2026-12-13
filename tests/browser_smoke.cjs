@@ -1,5 +1,6 @@
 /* Own-app browser regression. No provider calls, assistant config changes or installs.
  * PLAYWRIGHT_MODULE=/absolute/path/to/playwright-core node tests/browser_smoke.cjs
+ * Pass --tuesday-drops to run just the title discovery journey.
  * Optional: BROWSER_EXECUTABLE, PYTHON, DIRECTOR_SMOKE_OUTPUT.
  */
 const assert = require('node:assert/strict');
@@ -116,6 +117,190 @@ function writeDeck(file, images, stem) {
   async function chooseCollection(name, collection) {
     await Promise.all([libraryResponse(collection), page.getByRole('button', {name, exact: true}).click()]);
     await page.locator(`[data-reference-scope="${collection || 'all'}"][aria-pressed="true"]`).waitFor();
+  }
+  async function finish() {
+    assert.deepEqual(errors, [], 'No uncaught browser exceptions');
+    assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');
+    assert.deepEqual(chatSends, [], 'No chat send requests');
+    assert.deepEqual(hostRuns, [], 'No subscription host-run request bypasses its fixture');
+    assert.deepEqual(higgsfieldCalls, [], 'No Higgsfield requests');
+    if (process.env.DIRECTOR_SMOKE_OUTPUT) {
+      fs.mkdirSync(process.env.DIRECTOR_SMOKE_OUTPUT, {recursive: true});
+      await page.screenshot({path: path.join(process.env.DIRECTOR_SMOKE_OUTPUT, 'browser-smoke.png'), fullPage: true});
+      fs.writeFileSync(path.join(process.env.DIRECTOR_SMOKE_OUTPUT, 'browser-smoke.json'), JSON.stringify({checks, errors, dataDirectory: fixture}, null, 2));
+    }
+    success = true;
+    console.log(`PASS ${checks.length} browser journey checks`);
+  }
+  async function testTuesdayDropsTitles() {
+    await page.goto(origin + '/?tuesday-drops-smoke#library');
+    const [image, previewData] = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 48;
+      canvas.height = 36;
+      const drawing = canvas.getContext('2d');
+      drawing.fillStyle = '#416d90';
+      drawing.fillRect(0, 0, 48, 36);
+      drawing.fillStyle = '#e7cf93';
+      drawing.fillRect(8, 8, 7, 12);
+      const localStill = canvas.toDataURL('image/jpeg').split(',')[1];
+      canvas.width = 640;
+      canvas.height = 360;
+      drawing.fillStyle = '#cfbf9e';
+      drawing.fillRect(0, 0, 640, 360);
+      drawing.fillStyle = '#425361';
+      drawing.fillRect(96, 48, 448, 144);
+      return [localStill, canvas.toDataURL('image/png')];
+    });
+    const film = 'The Lantern & the Sea';
+    const filmUrl = 'https://shotdeck.com/shots?movie=800001~the-lantern-and-the-sea';
+    const local = await api('/api/shots', {
+      image_base64: image, title: 'Lantern reflected in water', film, year: '2024',
+      provenance_kind: 'shotdeck_reference', source_url: 'https://shotdeck.com/shots?shotId=TUDROP01',
+      original_sha256: createHash('sha256').update(Buffer.from(image, 'base64')).digest('hex'),
+    });
+    const initialShotCount = (await api('/api/shots')).total;
+    const filmTitle = {
+      title: film, kind: 'movie', year: '2024', movie_id: '800001', url: filmUrl,
+      preview: true,
+      local: {film, year: '2024', count: 1, cover: local.id},
+    };
+    const seriesTitle = {
+      title: 'The Lantern Keepers', kind: 'tv', year: '', movie_id: '800001',
+      url: 'https://shotdeck.com/shots?tv=800001~the-lantern-keepers',
+    };
+    const newFilm = {
+      title: 'Cedar Fog', kind: 'movie', year: '2025', movie_id: '800002',
+      url: 'https://shotdeck.com/shots?movie=800002~cedar-fog',
+    };
+    const dropsPath = '**/api/shotdeck/tuesday-drops';
+    const previewPath = '**/api/shotdeck/tuesday-drops/preview';
+    const previewRequests = [];
+    const serveDrops = route => {
+      assert.equal(route.request().method(), 'POST');
+      return route.fulfill({json: {status: 'fresh', refresh_after: null, notices: [
+        {title: 'Winter screenings', date: '2026-12-08', url: 'https://community.shotdeck.com/tuesday-drops/winter/', titles: [filmTitle, seriesTitle]},
+        {title: 'More December releases', date: '2026-12-01', url: 'https://community.shotdeck.com/tuesday-drops/december/', titles: [filmTitle, newFilm]},
+      ]}});
+    };
+    const servePreview = route => {
+      assert.equal(route.request().method(), 'POST');
+      previewRequests.push(route.request().postDataJSON());
+      return route.fulfill({json: {data_url: previewData}});
+    };
+    await page.route(dropsPath, serveDrops);
+    await page.route(previewPath, servePreview);
+    try {
+      await page.locator('a[href="#feeds"]').click();
+      const drops = page.getByRole('region', {name: 'ShotDeck Tuesday Drops', exact: true});
+      const search = drops.locator('#shotdeck-drops-search');
+      const year = drops.locator('#shotdeck-drops-year');
+      const kind = drops.locator('#shotdeck-drops-kind');
+      const notice = drops.locator('#shotdeck-drops-notice');
+      const availability = drops.locator('#shotdeck-drops-availability');
+      const rows = drops.locator('.shotdeck-drops-title');
+      const titleLink = name => rows.getByRole('link', {name, exact: true});
+      const filmLink = titleLink(film);
+      const seriesLink = titleLink(seriesTitle.title);
+      const newFilmLink = titleLink(newFilm.title);
+      await filmLink.waitFor();
+      assert.equal(await rows.count(), 3);
+      assert.equal(await filmLink.count(), 1);
+      await seriesLink.waitFor();
+      await newFilmLink.waitFor();
+      assert.equal(await filmLink.getAttribute('href'), filmUrl);
+      assert.equal(await filmLink.getAttribute('target'), '_blank');
+      assert.match(await filmLink.getAttribute('rel'), /\bnoreferrer\b/);
+      await search.fill('  LANTERN  ');
+      await newFilmLink.waitFor({state: 'hidden'});
+      assert.equal(await rows.count(), 2);
+      await kind.selectOption('tv');
+      await seriesLink.waitFor();
+      assert.equal(await rows.count(), 1);
+      await kind.selectOption('all');
+      await search.fill('');
+      await year.selectOption('2025');
+      await newFilmLink.waitFor();
+      assert.equal(await rows.count(), 1);
+      await year.selectOption('all');
+      await notice.selectOption('2026-12-01');
+      await seriesLink.waitFor({state: 'hidden'});
+      await filmLink.waitFor();
+      await newFilmLink.waitFor();
+      assert.equal(await rows.count(), 2);
+      await availability.selectOption('new');
+      await filmLink.waitFor({state: 'hidden'});
+      assert.equal(await rows.count(), 1);
+      await search.fill('No title uses this phrase');
+      assert.equal(await rows.count(), 0);
+      await search.fill('lantern');
+      await availability.selectOption('local');
+      await filmLink.waitFor();
+      assert.equal(await rows.count(), 1);
+      check('Tuesday Drops finds titles by search, media kind, year, article and local availability, and deduplicates releases');
+
+      const previewsToggle = drops.getByRole('checkbox', {name: 'Show article images', exact: true});
+      const previewSlot = drops.locator('.shotdeck-drops-preview');
+      const articlePreview = previewSlot.getByRole('img', {name: 'Article preview', exact: true});
+      await filmLink.scrollIntoViewIfNeeded();
+      assert.equal(await previewsToggle.isChecked(), false);
+      assert.equal(await articlePreview.count(), 0);
+      assert.deepEqual(previewRequests, []);
+      await previewsToggle.check();
+      await previewSlot.scrollIntoViewIfNeeded();
+      await articlePreview.waitFor();
+      assert.deepEqual(previewRequests, [{kind: 'movie', movie_id: '800001'}]);
+      assert.equal(await articlePreview.getAttribute('src'), previewData);
+      await articlePreview.evaluate(image => image.decode());
+      assert.equal(await articlePreview.evaluate(image => image.draggable), false);
+      const thumbnailWidth = await articlePreview.evaluate(image => image.getBoundingClientRect().width);
+      const enlarge = previewSlot.getByRole('button', {name: `Enlarge article preview for ${film}`, exact: true});
+      await enlarge.click();
+      const viewer = page.getByRole('dialog', {name: 'Article preview', exact: true});
+      const enlargedImage = viewer.getByRole('img', {name: 'Article preview', exact: true});
+      await enlargedImage.waitFor();
+      assert.equal(await enlargedImage.getAttribute('src'), previewData);
+      assert(await enlargedImage.evaluate(async (image, inlineWidth) => {
+        await image.decode();
+        return image.getBoundingClientRect().width > inlineWidth;
+      }, thumbnailWidth));
+      await page.keyboard.press('Escape');
+      await viewer.waitFor({state: 'hidden'});
+      await enlarge.and(page.locator(':focus')).waitFor();
+      await search.fill('No title uses this phrase');
+      await articlePreview.waitFor({state: 'detached'});
+      await search.fill('lantern');
+      await previewSlot.scrollIntoViewIfNeeded();
+      await articlePreview.waitFor();
+      await previewsToggle.uncheck();
+      await articlePreview.waitFor({state: 'detached'});
+      assert.equal((await api('/api/shots')).total, initialShotCount);
+      assert.deepEqual(externalRequests, [], 'Article previews do not request remote media in the browser');
+      check('Tuesday Drops article images load on opt-in, enlarge in a dialog that closes with Escape, clear on filter or toggle, and stay out of the library');
+
+      await page.setViewportSize({width: 390, height: 844});
+      const localLink = drops.getByRole('link', {name: '1 local shot', exact: true});
+      await localLink.scrollIntoViewIfNeeded();
+      for (const control of [search, year, kind, notice, availability, filmLink, localLink]) {
+        assert(await control.evaluate(element => {
+          const {left, right} = element.getBoundingClientRect();
+          return left >= 0 && right <= innerWidth + 1;
+        }));
+      }
+      const [response] = await Promise.all([libraryResponse('shotdeck', {film, year: '2024'}), localLink.click()]);
+      assert.deepEqual((await response.json()).shots.map(shot => shot.id), [local.id]);
+      await page.locator(`.shot-card[data-shot="${local.id}"]`).waitFor();
+      assert.deepEqual(externalRequests, [], 'Listing and filtering drops do not fetch ShotDeck title pages');
+      check('Tuesday Drops title links stay external and its mobile local link opens the matching ShotDeck film and year');
+    } finally {
+      await page.unroute(previewPath, servePreview);
+      await page.unroute(dropsPath, serveDrops);
+      await page.setViewportSize({width: 1440, height: 1000});
+    }
+  }
+  if (process.argv.includes('--tuesday-drops')) {
+    await testTuesdayDropsTitles();
+    return finish();
   }
   const [startupResponse] = await Promise.all([libraryResponse('shotdeck'), page.goto(origin)]);
   assert.equal((await startupResponse.json()).total, 0);
@@ -878,13 +1063,19 @@ function writeDeck(file, images, stem) {
   assert(!(await inboxStatus.textContent()).includes(fixture));
   await inboxStatus.getByText('1 deck processed', {exact: true}).waitFor();
   const notices = page.getByRole('region', {name: 'ShotDeck Tuesday Drops', exact: true});
-  const latestNotice = notices.getByRole('link', {name: 'Studio stories & screen tests', exact: true});
+  const showDropArticles = async () => {
+    const articles = notices.locator('details').filter({hasText: 'Drop articles'});
+    if (!(await articles.evaluate(element => element.open))) await articles.locator('summary').click();
+  };
+  await showDropArticles();
+  const dropArticles = notices.locator('#shotdeck-notices-list');
+  const latestNotice = dropArticles.getByRole('link', {name: 'Studio stories & screen tests', exact: true});
   await latestNotice.waitFor();
   assert.equal(await latestNotice.getAttribute('href'), 'https://community.shotdeck.com/tuesday-drops/studio-stories/');
-  assert.equal(await notices.locator('time').first().getAttribute('datetime'), '2026-12-01');
-  assert.equal(await notices.getByRole('listitem').count(), 2);
-  assert.equal(await notices.locator('img').count(), 0);
-  assert(!(await notices.textContent()).includes('Article-only description.'));
+  assert.equal(await dropArticles.locator('time').first().getAttribute('datetime'), '2026-12-01');
+  assert.equal(await dropArticles.locator('li').count(), 2);
+  assert.equal(await dropArticles.locator('img').count(), 0);
+  assert(!(await dropArticles.textContent()).includes('Article-only description.'));
   const statusFailure = 'Fixture source status unavailable.';
   await page.route('**/api/sources', route => route.fulfill({status: 503, json: {error: statusFailure}}), {times: 1});
   await page.getByRole('button', {name: 'Refresh now', exact: true}).click();
@@ -901,6 +1092,7 @@ function writeDeck(file, images, stem) {
   await page.reload();
   await inboxStatus.getByText(/retry-fixture\.zip/).waitFor();
   await notices.getByText('Showing the last saved notices.', {exact: true}).waitFor();
+  await showDropArticles();
   await latestNotice.waitFor();
   check('Shot sources refreshes dated ShotDeck notices after a failed panel reload and preserves them through feed failure');
   check('Shot sources shows the selected folder name, import count, and retry error after reload');
@@ -3720,18 +3912,8 @@ function writeDeck(file, images, stem) {
   assert.deepEqual(fs.readFileSync(originalFilenamePath), originalFilenameJpeg);
   check('changing the desktop inbox resets filename import, displays the current folder after a stale change, and preserves the original JPEG');
 
-  assert.deepEqual(errors, [], 'No uncaught browser exceptions');
-  assert.deepEqual(externalRequests, [], 'Browser requests stay on the Director loopback origin');
-  assert.deepEqual(chatSends, [], 'No chat send requests');
-  assert.deepEqual(hostRuns, [], 'No subscription host-run request bypasses its fixture');
-  assert.deepEqual(higgsfieldCalls, [], 'No Higgsfield requests');
-  if (process.env.DIRECTOR_SMOKE_OUTPUT) {
-    fs.mkdirSync(process.env.DIRECTOR_SMOKE_OUTPUT, {recursive: true});
-    await page.screenshot({path: path.join(process.env.DIRECTOR_SMOKE_OUTPUT, 'browser-smoke.png'), fullPage: true});
-    fs.writeFileSync(path.join(process.env.DIRECTOR_SMOKE_OUTPUT, 'browser-smoke.json'), JSON.stringify({checks, errors, dataDirectory: fixture}, null, 2));
-  }
-  success = true;
-  console.log(`PASS ${checks.length} browser journey checks`);
+  await testTuesdayDropsTitles();
+  await finish();
 })().catch(async error => {
   console.error(error.stack);
   if (page) console.error('Visible application state: ' + (await page.locator('#main').innerText()).slice(0,3000));

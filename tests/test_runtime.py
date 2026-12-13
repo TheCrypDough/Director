@@ -11,6 +11,29 @@ from director.runtime import WorkspaceInUse, WorkspaceLock, default_data_dir
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_scheduled_notices_are_opt_in_and_separate_from_imports(self):
+        import desktop_launcher
+        import io
+        from director import server
+
+        notices = [{"titles": [{"kind": "movie", "movie_id": "12"}]},
+                   {"titles": [{"kind": "movie", "movie_id": "12"}, {"kind": "tv", "movie_id": "12"}]}]
+        with tempfile.TemporaryDirectory() as folder, patch("director.drop_library.TuesdayDrops") as client:
+            client.return_value.recent.return_value = {"notices": notices, "status": "stale"}
+            for main in (desktop_launcher.main, server.main):
+                args = ["Director", "--data-dir", folder, "--sync", "--due-only"]
+                with patch.object(sys, "argv", args), patch.object(sys, "stdout", io.StringIO()) as out:
+                    main()
+                    self.assertNotIn("tuesday_drops", json.loads(out.getvalue()))
+                    client.assert_not_called()
+                with patch.object(sys, "argv", args + ["--tuesday-drops"]), patch.object(sys, "stdout", io.StringIO()) as out:
+                    main()
+                    result = json.loads(out.getvalue())
+                    self.assertEqual(result["imported"], 0)
+                    self.assertEqual(result["tuesday_drops"], {"titles": 2, "notices": 2, "status": "stale"})
+                    client.return_value.close.assert_called_once_with()
+                client.reset_mock()
+
     def test_native_sync_uses_existing_workspace_and_shared_refresh_lease(self):
         from director.catalog import Catalog, SyncLease
         from director.server import LocalServer

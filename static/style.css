@@ -1563,6 +1563,288 @@ dialog.wide {
 #inbox-filename-status:empty {
   margin: 0;
 }
+.shotdeck-drops > div {
+  width: 100%;
+}
+.source-row #shotdeck-notices {
+  font: normal 2rem/1.12 var(--serif);
+  scroll-margin-top: calc(var(--top) + 1rem);
+}
+.source-row .shotdeck-drops-intro {
+  max-width: 64ch;
+}
+#shotdeck-notices-status:empty {
+  margin: 0;
+}
+.shotdeck-drops-index {
+  margin: 1.25rem 0 1rem;
+}
+.shotdeck-drops-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(4, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 1.15rem;
+}
+.shotdeck-drops-filters label {
+  display: grid;
+  align-content: end;
+  gap: 0.3rem;
+  min-width: 0;
+}
+.shotdeck-drops-filters :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  min-height: 40px;
+}
+.shotdeck-drops-search {
+  position: relative;
+}
+.shotdeck-drops-search .icon {
+  position: absolute;
+  left: 0.7rem;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.shotdeck-drops-search input[type="search"] {
+  padding-left: 2.2rem;
+}
+.shotdeck-drops-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+  margin-bottom: 0.6rem;
+}
+#shotdeck-drops-summary {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  scroll-margin-top: calc(var(--top) + 1rem);
+}
+.shotdeck-drops-preview-options label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  gap: 0.45rem;
+  color: var(--ink);
+  cursor: pointer;
+}
+.shotdeck-drops-preview-options input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.shotdeck-drops-preview-options p {
+  margin: 0.15rem 0 0;
+  max-width: 54ch;
+  font-size: 12px;
+}
+.shotdeck-drops-columns,
+.shotdeck-drops-title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6.5rem 7.75rem 9.5rem;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.65rem 0.75rem;
+}
+.shotdeck-drops-columns {
+  background: var(--raised);
+  color: var(--muted);
+  border-block: 1px solid var(--edge);
+  font-size: 12px;
+  font-weight: 600;
+}
+#shotdeck-drops-results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shotdeck-drops-title {
+  min-height: 3.8rem;
+  border-bottom: 1px solid var(--edge-soft);
+  background: var(--pane);
+}
+.shotdeck-drops-title:focus-within {
+  background: var(--raised);
+}
+.show-article-images .shotdeck-drops-title-main {
+  display: grid;
+  grid-template-columns: clamp(4.5rem, 11vw, 8rem) minmax(0, 1fr);
+  align-items: center;
+  gap: 0.65rem;
+}
+.show-article-images .shotdeck-drops-title-copy {
+  grid-column: 2;
+}
+.shotdeck-drops-preview {
+  grid-column: 1;
+  grid-row: 1;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--shade);
+  border: 1px solid var(--edge-soft);
+  border-radius: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: center;
+}
+.shotdeck-drops-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.shotdeck-drops-preview button {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  cursor: zoom-in;
+}
+.shotdeck-drops-preview button:focus-visible {
+  outline-offset: -3px;
+}
+.shotdeck-drops-preview button .icon {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 18px;
+  height: 18px;
+  padding: 2px;
+  border-radius: 3px;
+  background: var(--shade);
+}
+.shotdeck-drops-preview button:is(:hover, :focus-visible) .icon {
+  color: var(--accent);
+}
+.shotdeck-drops-enlarged {
+  margin: 0;
+}
+.shotdeck-drops-enlarged img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 65vh;
+  margin: auto;
+  object-fit: contain;
+}
+.shotdeck-drops-enlarged figcaption {
+  margin-top: 0.65rem;
+  font-size: 13px;
+  text-align: center;
+}
+.shotdeck-drops-title-copy a {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  color: var(--ink);
+  font-weight: 600;
+}
+.shotdeck-drops-title-copy a:hover {
+  color: var(--accent);
+}
+.shotdeck-drops-title-copy a .icon {
+  width: 13px;
+  height: 13px;
+  color: var(--muted);
+  transform: translateY(1px) rotate(-45deg);
+}
+.shotdeck-drops-title-copy > span {
+  display: block;
+}
+.shotdeck-drops-title-copy > span,
+.shotdeck-drops-release,
+.shotdeck-drops-title time,
+.shotdeck-drops-local {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.shotdeck-drops-local {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.shotdeck-drops-local img {
+  width: 2.6rem;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  flex: none;
+  cursor: grab;
+}
+.shotdeck-drops-local a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: var(--accent);
+}
+.shotdeck-drops-pagination {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.65rem;
+  margin-top: 0.75rem;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.shotdeck-drops-articles {
+  margin-block: 0.75rem;
+}
+.shotdeck-drops-articles summary {
+  width: fit-content;
+  cursor: pointer;
+}
+@media (max-width: 1130px) {
+  .shotdeck-drops-filters {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .shotdeck-drops-filters label:first-child {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 700px) {
+  .shotdeck-drops-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .shotdeck-drops-columns {
+    display: none;
+  }
+  .shotdeck-drops-title {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.25rem 0.65rem;
+  }
+  .shotdeck-drops-title-main {
+    grid-column: 1 / -1;
+  }
+  .shotdeck-drops-title-copy > span {
+    display: inline;
+    margin-left: 0.4rem;
+  }
+  .shotdeck-drops-release {
+    grid-column: 1;
+  }
+  .shotdeck-drops-title time {
+    grid-column: 2;
+  }
+  .shotdeck-drops-local {
+    grid-column: 3;
+  }
+}
+@media (max-width: 560px) {
+  .source-row #shotdeck-notices,
+  #shotdeck-drops-summary {
+    scroll-margin-top: calc(var(--top) + 52px + 1rem);
+  }
+}
 .tuesday-drop-list {
   list-style: none;
   padding: 0;
