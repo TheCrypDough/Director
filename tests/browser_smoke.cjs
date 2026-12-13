@@ -4165,10 +4165,13 @@ function writeDeck(file, images, stem) {
       }
     }
   };
+  const draftFeed = page.locator('#add-feed input[name="name"]');
+  await draftFeed.fill('Keep this unsaved source');
   await configureDownloads('--watch-shotdeck-zips', downloadFolder);
-  await page.reload();
+  await page.clock.fastForward(16000);
   const downloaded = inboxStatus.getByRole('group', {name: 'Downloaded deck ZIPs'});
   await downloaded.getByText('Downloads & exports', {exact: true}).waitFor();
+  assert.equal(await draftFeed.inputValue(), 'Keep this unsaved source');
   assert(!(await downloaded.textContent()).includes(fixture));
   const zipName = '1234567~1700000000_abcdef12_Test_Deck.zip';
   fs.writeFileSync(path.join(downloadFolder, 'unrelated.zip'), 'leave this alone');
@@ -4178,13 +4181,15 @@ function writeDeck(file, images, stem) {
     '    deck.writestr("01 - Film.jpg",base64.b64decode(sys.stdin.read()))'
   ].join('\n'), path.join(downloadFolder, zipName)], {input: fixtureImages[0]});
   const beforeWatch = (await api('/api/shotdeck/status')).total;
-  await processInbox.click();
+  await api('/api/shotdeck/inbox/process', {});
+  await page.clock.fastForward(16000);
   await downloaded.getByText(/1 ZIP processed/).waitFor();
   assert(!/awaiting retry/.test(await downloaded.innerText()));
   assert.equal((await api('/api/shotdeck/status')).total, beforeWatch);
   await configureDownloads('--stop-watching-shotdeck-zips');
-  await page.reload();
+  await page.clock.fastForward(16000);
   await inboxStatus.getByText('Import deck ZIPs from your downloads folder').waitFor();
+  assert.equal(await draftFeed.inputValue(), 'Keep this unsaved source');
   assert.equal(await downloaded.count(), 0);
   assert(fs.existsSync(path.join(downloadFolder, zipName)));
   check('desktop ZIP watch coexists with the inbox, deduplicates downloads, and stops without moving files');

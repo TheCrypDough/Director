@@ -159,7 +159,8 @@ def _scan(selected):
             try:
                 # Windows directory entries can omit inode and device information.
                 info = Path(entry.path).lstat()
-            except FileNotFoundError:
+            except OSError:
+                # A single locked or disappearing download can wait for the next scan.
                 continue
             if _regular_download(info):
                 files[name] = shotdeck.file_signature(info)

@@ -2147,6 +2147,39 @@ function deckWatchDetails(watch) {
   </div>`;
 }
 
+function followDeckWatch(container, initial, ctx, signal) {
+  let markup = deckWatchDetails(initial);
+  let timer, checking = false;
+  async function refresh() {
+    if (signal.aborted || checking || document.hidden || !container.isConnected) return;
+    clearTimeout(timer);
+    checking = true;
+    try {
+      const status = await ctx.api("/api/shotdeck/downloads");
+      if (signal.aborted || !container.isConnected) return;
+      const next = deckWatchDetails(status);
+      if (markup !== next) {
+        container.innerHTML = markup = next;
+        void ctx.refreshArrivalCount();
+      }
+    } catch {
+      // Keep the most recent successful status and retry on the next tick.
+    } finally {
+      checking = false;
+      if (!signal.aborted && container.isConnected) timer = setTimeout(refresh, 15000);
+    }
+  }
+  function stop() {
+    clearTimeout(timer);
+    document.removeEventListener("visibilitychange", refresh);
+    signal.removeEventListener("abort", stop);
+  }
+  timer = setTimeout(refresh, 15000);
+  document.addEventListener("visibilitychange", refresh);
+  signal.addEventListener("abort", stop, {once: true});
+  return stop;
+}
+
 async function mountSources(el, ctx, signal, lastAction, view = {generation: 0}) {
   const generation = ++view.generation;
   const status = await ctx.api("/api/sources");
@@ -2182,7 +2215,7 @@ async function mountSources(el, ctx, signal, lastAction, view = {generation: 0})
       ${inbox.imported_pairs || clipCount ? '<p><a href="#library?collection=shotdeck&amp;motion=matched">View stills with matching clips</a></p>' : ""}
       ${inbox.last_error ? `<p>${h(inbox.last_error)}</p>` : ""}
       <p><a href="/api/shotdeck/feed" target="_blank" rel="noopener noreferrer">Open private ShotDeck feed</a></p>
-      ${deckWatchDetails(status.deck_watch)}
+      <div id="download-watch">${deckWatchDetails(status.deck_watch)}</div>
       <button id="process-inbox" type="button" aria-describedby="inbox-process-status">Process inbox</button>
       <p id="inbox-process-status" role="status"></p>
     </div>
@@ -2222,7 +2255,9 @@ async function mountSources(el, ctx, signal, lastAction, view = {generation: 0})
   </section>`;
   const html = `<header class="page-head"><div><h1>Shot sources</h1><p class="subhead">New references arrive while Director is running.</p></div><button class="primary" id="sync">Refresh now</button></header><p role="status" id="sync-status">${status.scheduler_running ? "Automatic refresh is on." : "Background refresh is off for this session."}</p><div class="sources">${inboxRow}${noticesRow}${status.sources.map((s) => `<section class="source-row"><div><h2>${h(s.name)}</h2><p>${h(s.status)}${s.last_success ? " / " + h(new Date(s.last_success).toLocaleString()) : ""}</p>${s.last_error ? `<p>${h(s.last_error)}</p>` : ""}</div><label>Every <input type="number" min="1" max="720" aria-label="Refresh interval in hours" value="${h(s.interval_hours)}" data-interval="${h(s.id)}"> hours</label><label><input type="checkbox" data-feed="${h(s.id)}" ${s.enabled ? "checked" : ""}> Enabled</label></section>`).join("")}</div><form id="add-feed" class="stack"><h2>Add a shot feed</h2><label>Name<input name="name" required></label><label>Public HTTPS JSON feed<input name="url" type="url" required placeholder="https://…"></label><button>Add feed</button></form>`;
   view.stopNotices?.();
+  view.stopWatch?.();
   el.innerHTML = html;
+  view.stopWatch = followDeckWatch($("#download-watch", el), status.deck_watch, ctx, signal);
   view.dropIndex ??= {query: "", year: "all", notice: "all", kind: "all", availability: "all", page: 0, previews: false};
   view.stopNotices = watchTuesdayDrops($("#shotdeck-notices", el).closest("section"), ctx, signal, status.scheduler_running, view.dropIndex);
   $(".shotdeck-drops-articles", el).ontoggle = event => { view.dropArticlesOpen = event.currentTarget.open; };

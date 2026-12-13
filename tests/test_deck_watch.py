@@ -58,6 +58,24 @@ class DeckWatchTests(unittest.TestCase):
         first.unlink()
         self.assertEqual(deck_watch.refresh(self.catalog)["processed"], 1)
 
+    def test_inaccessible_candidate_does_not_block_healthy_decks(self):
+        locked = self.write(DECK, (FRAME, JPEG))
+        self.write(BROWSER_COPY, (FRAME, PATTERN_JPEG))
+        deck_watch.configure(self.catalog, self.downloads)
+        original = Path.lstat
+
+        def deny_one(path):
+            if path == locked:
+                raise PermissionError("busy")
+            return original(path)
+
+        with patch.object(Path, "lstat", deny_one):
+            result = deck_watch.refresh(self.catalog, manual=True)
+            self.assertEqual((result["attempted"], result["imported"]), (1, 1))
+        recovered = deck_watch.refresh(self.catalog, manual=True)
+        self.assertEqual((recovered["attempted"], recovered["imported"]), (1, 1))
+        self.assertEqual(self.catalog.shotdeck_count(), 2)
+
     def test_broken_signature_retries_after_backoff_and_replacement_retries_immediately(self):
         archive = self.downloads / DECK
         archive.write_bytes(b"partial download")
