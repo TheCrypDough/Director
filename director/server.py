@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from . import __version__
-from . import arrivals, shot_links
+from . import arrivals, deck_watch, shot_links
 from .runtime import WorkspaceInUse, WorkspaceLock, default_data_dir
 from .catalog import (COLLECTION_PROVENANCE, FACET_FIELDS, TITLE_FILTER_FIELDS, UNCLASSIFIED_MEDIA,
                       Catalog, media_type_metadata)
@@ -299,6 +299,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(server.visual_search.palette(params))
         if path == "/api/shotdeck/status" and method == "GET":
             return self.reply(server.catalog.shotdeck_status())
+        if path == "/api/shotdeck/downloads" and method == "GET":
+            return self.reply(deck_watch.status(server.catalog))
         if path == "/api/shotdeck/inbox/process" and method == "POST":
             return self.reply(server.catalog.sync(inbox_only=True))
         if path == "/api/shotdeck/inbox/options" and method == "POST":

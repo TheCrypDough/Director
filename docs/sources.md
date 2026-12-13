@@ -33,6 +33,16 @@ To save exports directly to a different folder, create a folder dedicated to Sho
 
 For a headless workspace, use the desktop command listed below with `--set-shotdeck-inbox` followed by the absolute folder path, and `--data-dir` followed by the workspace path. For example, on Windows run `Director-MCP.exe --set-shotdeck-inbox "C:\ShotDeck exports" --data-dir "C:\Director workspace"`. In a source checkout, use `python desktop_launcher.py` with those arguments. Use `--reset-shotdeck-inbox` with the same data directory to restore the workspace inbox. The choice persists across restarts and applies to `--sync`, **Refresh now**, and scheduled refreshes.
 
+### Watch downloaded deck ZIPs
+
+In the desktop window, choose **Watch ZIP folder…** and select the folder where your browser saves exported decks. Review the folder before confirming. This adds a second, local source alongside your ShotDeck inbox. Director leaves the original downloads in place. The setting applies to this workspace and starts off disabled.
+
+1. [Export a deck as a ZIP](https://help.shotdeck.com/decks/export-a-deck/) and keep the filename supplied by ShotDeck. The watcher recognizes names like `1234567~1700000000_abcdef12_My_Deck.zip` with numbered JPEGs such as `01 - Film.jpg` inside. The name and contents help identify an export. They cannot prove its origin.
+2. Let the next automatic refresh run or select **Shot sources → Process inbox**. **Downloaded deck ZIPs** shows the folder name, the latest check, and counts for processed ZIPs, remaining work and retries. These are archive counts. The same image in multiple ZIPs adds only one still.
+3. Open **Arrivals** to see the new stills. For renamed archives, metadata files, individual JPEGs or MP4s, use the regular inbox. To turn off the second source, select **Stop watching** in the desktop window. Imported stills and projects stay available.
+
+The desktop command also accepts `--watch-shotdeck-zips FOLDER` with an absolute local folder path, or `--stop-watching-shotdeck-zips`. Specify `--data-dir WORKSPACE` with the same workspace path as your scheduled refresh. Run the configuration command separately from `--sync`. This watches files already saved to your computer. Exporting selected decks still happens in ShotDeck.
+
 ### Review missing shot types
 
 In the shot library, choose **Needs shot type** under **All shot types**. This option appears when the collection has blank framing labels. Combine it with a film or project, or use it after a deck import. Choose **Set shot type** below a still to see the whole frame. To revisit an existing label, click that label.

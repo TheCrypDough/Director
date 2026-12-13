@@ -1663,7 +1663,7 @@ function importShotDeck(ctx) {
       <label>ShotDeck JPEGs or deck ZIPs<input name="deck" type="file" accept=".jpg,.jpeg,image/jpeg,.zip,application/zip,application/x-zip-compressed" multiple required></label>
       <p class="muted">Keep original JPEG names like Film_AB12CD34.jpg so Director can link each still to its shot and matching clip.</p>
       <label>Shot type for all frames<select name="framing"><option value="">Use each frame’s label</option>${shotTypes.map(type => `<option>${h(type)}</option>`).join("")}</select></label>
-      <p class="muted">For automatic import, save exported deck ZIPs to your ShotDeck inbox. See Shot sources for the current folder.</p>
+      <p class="muted">For automatic import, save exported deck ZIPs to your ShotDeck inbox or watch your downloads folder. See Shot sources for setup.</p>
       <div class="row"><button type="submit" class="primary">Import deck</button><a href="${shotDeckExportHelp}" target="_blank" rel="noopener noreferrer">How to export a deck</a></div>
       <output role="status"></output>
       <ul class="stack" data-deck-errors hidden></ul>
@@ -2126,6 +2126,60 @@ function watchTuesdayDrops(section, ctx, signal, backgroundRefresh, indexState) 
   return stop;
 }
 
+function deckWatchDetails(watch) {
+  if (!watch?.enabled) {
+    return `<details><summary>Import deck ZIPs from your downloads folder</summary>
+      <p>In the Director desktop window, choose <strong>Watch ZIP folder…</strong> and select the folder where your browser saves exports.</p>
+      <p>Keep the original ZIP names. Use the inbox for renamed decks, individual shots and clips.</p>
+    </details>`;
+  }
+  const checked = watch.last_checked
+    ? "Last checked " + new Date(watch.last_checked * 1000).toLocaleString()
+    : "Ready for the first check";
+  const totals = [`${watch.processed} ${watch.processed === 1 ? "ZIP" : "ZIPs"} processed`];
+  if (watch.queued) totals.push(`${watch.queued} queued`);
+  if (watch.failed) totals.push(`${watch.failed} awaiting retry`);
+  return `<div class="deck-watch" role="group" aria-label="Downloaded deck ZIPs">
+    <strong>Downloaded deck ZIPs</strong>
+    <p>Watching <code>${h(watch.folder_name)}</code> for ShotDeck ZIPs with their original names. Choose <strong>Stop watching</strong> in the desktop window to turn this off.</p>
+    <p>${h(totals.join(" · "))} · ${h(checked)}</p>
+    ${watch.last_error ? `<p class="error">${h(watch.last_error)}</p>` : ""}
+  </div>`;
+}
+
+function followDeckWatch(container, initial, ctx, signal) {
+  let markup = deckWatchDetails(initial);
+  let timer, checking = false;
+  async function refresh() {
+    if (signal.aborted || checking || document.hidden || !container.isConnected) return;
+    clearTimeout(timer);
+    checking = true;
+    try {
+      const status = await ctx.api("/api/shotdeck/downloads");
+      if (signal.aborted || !container.isConnected) return;
+      const next = deckWatchDetails(status);
+      if (markup !== next) {
+        container.innerHTML = markup = next;
+        void ctx.refreshArrivalCount();
+      }
+    } catch {
+      // Keep the most recent successful status and retry on the next tick.
+    } finally {
+      checking = false;
+      if (!signal.aborted && container.isConnected) timer = setTimeout(refresh, 15000);
+    }
+  }
+  function stop() {
+    clearTimeout(timer);
+    document.removeEventListener("visibilitychange", refresh);
+    signal.removeEventListener("abort", stop);
+  }
+  timer = setTimeout(refresh, 15000);
+  document.addEventListener("visibilitychange", refresh);
+  signal.addEventListener("abort", stop, {once: true});
+  return stop;
+}
+
 async function mountSources(el, ctx, signal, lastAction, view = {generation: 0}) {
   const generation = ++view.generation;
   const status = await ctx.api("/api/sources");
@@ -2161,6 +2215,7 @@ async function mountSources(el, ctx, signal, lastAction, view = {generation: 0})
       ${inbox.imported_pairs || clipCount ? '<p><a href="#library?collection=shotdeck&amp;motion=matched">View stills with matching clips</a></p>' : ""}
       ${inbox.last_error ? `<p>${h(inbox.last_error)}</p>` : ""}
       <p><a href="/api/shotdeck/feed" target="_blank" rel="noopener noreferrer">Open private ShotDeck feed</a></p>
+      <div id="download-watch">${deckWatchDetails(status.deck_watch)}</div>
       <button id="process-inbox" type="button" aria-describedby="inbox-process-status">Process inbox</button>
       <p id="inbox-process-status" role="status"></p>
     </div>
@@ -2200,7 +2255,9 @@ async function mountSources(el, ctx, signal, lastAction, view = {generation: 0})
   </section>`;
   const html = `<header class="page-head"><div><h1>Shot sources</h1><p class="subhead">New references arrive while Director is running.</p></div><button class="primary" id="sync">Refresh now</button></header><p role="status" id="sync-status">${status.scheduler_running ? "Automatic refresh is on." : "Background refresh is off for this session."}</p><div class="sources">${inboxRow}${noticesRow}${status.sources.map((s) => `<section class="source-row"><div><h2>${h(s.name)}</h2><p>${h(s.status)}${s.last_success ? " / " + h(new Date(s.last_success).toLocaleString()) : ""}</p>${s.last_error ? `<p>${h(s.last_error)}</p>` : ""}</div><label>Every <input type="number" min="1" max="720" aria-label="Refresh interval in hours" value="${h(s.interval_hours)}" data-interval="${h(s.id)}"> hours</label><label><input type="checkbox" data-feed="${h(s.id)}" ${s.enabled ? "checked" : ""}> Enabled</label></section>`).join("")}</div><form id="add-feed" class="stack"><h2>Add a shot feed</h2><label>Name<input name="name" required></label><label>Public HTTPS JSON feed<input name="url" type="url" required placeholder="https://…"></label><button>Add feed</button></form>`;
   view.stopNotices?.();
+  view.stopWatch?.();
   el.innerHTML = html;
+  view.stopWatch = followDeckWatch($("#download-watch", el), status.deck_watch, ctx, signal);
   view.dropIndex ??= {query: "", year: "all", notice: "all", kind: "all", availability: "all", page: 0, previews: false};
   view.stopNotices = watchTuesdayDrops($("#shotdeck-notices", el).closest("section"), ctx, signal, status.scheduler_running, view.dropIndex);
   $(".shotdeck-drops-articles", el).ontoggle = event => { view.dropArticlesOpen = event.currentTarget.open; };
@@ -2277,6 +2334,13 @@ async function mountSources(el, ctx, signal, lastAction, view = {generation: 0})
     if (waiting) updates.push(`${waiting} ${waiting === 1 ? "clip is waiting for a matching still" : "clips are waiting for matching stills"}.`);
     if (queued) updates.push(`${queued} ${queued === 1 ? "export is" : "exports are"} ready. Select Process inbox to continue.`);
     if (retrying) updates.push(`${retrying} ${retrying === 1 ? "export is" : "exports are"} awaiting retry.`);
+    const watched = result.deck_watch;
+    if (watched?.enabled) {
+      if (watched.imported) updates.push(`Added ${watched.imported} ${watched.imported === 1 ? "still" : "stills"} from downloaded ZIPs.`);
+      else if (watched.attempted && !watched.failed) updates.push("Checked downloaded ZIPs. No new stills.");
+      if (watched.failed || watched.last_error) updates.push("Check the downloaded deck ZIPs above.");
+      if (watched.queued) updates.push("More downloaded ZIPs are ready. Select Process inbox to continue.");
+    }
     if (statusId === "#inbox-process-status" && !updates.length)
       updates.push(inbox.last_error ? "Check the inbox error above." : "No new inbox exports.");
     if (updates.length) $(statusId, el).textContent = updates.join(" ");
