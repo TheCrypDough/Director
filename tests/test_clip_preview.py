@@ -47,6 +47,14 @@ class ClipPreviewTests(unittest.TestCase):
         self.assertEqual(handler.rfile.tell(), 65536)
         self.assertLessEqual(handler.connection.settimeout.call_args.args[0], 0.1)
 
+    def test_rejection_caps_timeout_when_clock_rounds_deadline_up(self):
+        handler = Mock()
+        handler.headers = {"Content-Length": "1"}
+        handler.rfile = BytesIO(b"x")
+        with patch("director.server.time.monotonic", return_value=300.0):
+            Handler.reject_before_body(handler, "too large", 413)
+        handler.connection.settimeout.assert_called_once_with(0.1)
+
     def test_rejection_stops_on_deadline_even_if_more_data_is_available(self):
         handler = Mock()
         handler.headers = {"Content-Length": "24"}

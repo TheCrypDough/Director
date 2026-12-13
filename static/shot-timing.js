@@ -1,6 +1,8 @@
 // These are frames in the local edit. Source timecodes use the source's own rate.
 export const EDIT_FPS = 24;
 export const MIN_SECONDS = 1 / EDIT_FPS;
+export const MAX_SECONDS = 60;
+export const MAX_EDIT_FRAMES = MAX_SECONDS * EDIT_FPS;
 
 // Match the renderer's Python round(duration * fps), including ties to even.
 export function shotFrames(seconds) {

@@ -205,10 +205,12 @@ class Handler(BaseHTTPRequestHandler):
         if not re.fullmatch(r"[0-9]{1,10}", length):
             return
         remaining = min(int(length), 65536)
-        deadline = time.monotonic() + 0.1
+        budget = 0.1
+        deadline = time.monotonic() + budget
         try:
             while remaining:
-                timeout = deadline - time.monotonic()
+                # Adding the budget to a large clock value can round up.
+                timeout = min(budget, deadline - time.monotonic())
                 if timeout <= 0:
                     break
                 self.connection.settimeout(timeout)
