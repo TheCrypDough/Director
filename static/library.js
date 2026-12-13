@@ -141,6 +141,9 @@ function collectionForShot(shot) {
   if (shot.provenance_kind === "shotdeck_reference") return "shotdeck";
   return "all";
 }
+function hasClipMatch(shot) {
+  return Number.isFinite(shot.match_seconds) && shot.match_seconds >= 0;
+}
 function card(shot, ctx, showTimecode) {
   const saved = ctx.state.desk.favorites.includes(shot.id),
     selected = ctx.state.selected.has(shot.id);
@@ -149,6 +152,8 @@ function card(shot, ctx, showTimecode) {
   const classifications = shot.shot_type?.length ? `<p>${h(shot.shot_type.join(" · "))}</p>` : "";
   const timecode = showTimecode && shot.source_timecode
     ? `<p class="shot-card-timecode"><span class="sr">Source timecode </span>${h(shot.source_timecode)}</p>` : "";
+  const matchTime = hasClipMatch(shot)
+    ? `<p class="shot-card-timecode" data-clip-match-time>Best match · ${frameTimeLabel(Math.round(shot.match_seconds * 1000))}</p>` : "";
   return `<article class="shot-card${selected ? " selected" : ""}" data-shot="${h(shot.id)}">
     <div class="still"><button data-inspect aria-label="Inspect ${h(shot.title)}"><img src="${h(shot.thumbnail_url)}" alt="${h(shot.description || shot.title)}" loading="lazy"></button>
       <label class="select-shot"><input type="checkbox" aria-label="Select ${h(shot.title)}" ${selected ? "checked" : ""}></label>
@@ -158,7 +163,7 @@ function card(shot, ctx, showTimecode) {
       <button class="bare shot-type${shot.shot_size ? "" : " missing-type"}" data-edit-type>${h(shot.shot_size || "Set shot type")}</button>
       <div class="shot-description">${classifications}${subject ? `<button class="bare shot-title" data-inspect>${h(subject)}</button>` : ""}
         <p>${h(shot.film || shot.source_name)}${shot.year ? ` <span>(${h(shot.year)})</span>` : ""}${showSource ? ` · ${h(shot.source_name)}` : ""}</p>
-        ${timecode}
+        ${matchTime}${timecode}
       </div>
     </div><button class="icon-btn favorite ${saved ? "active" : ""}" aria-pressed="${saved}" data-fave aria-label="Favorite ${h(shot.title)}">${icon("star")}</button></div>
   </article>`;
@@ -523,6 +528,8 @@ function renderShotDetail(shot, ctx, box, signal, onAttached) {
   const framePosition = shot.source_clip_frame_ms ?? shot.source_clip_time_ms;
   const sourcePosition = clipFrame && Number.isFinite(framePosition)
     ? `<div><dt>Position in source clip</dt><dd>${frameTimeLabel(Math.round(framePosition))}</dd></div>` : "";
+  const matchPosition = clip && hasClipMatch(shot)
+    ? `<div><dt>Best clip match</dt><dd data-clip-match-position>${frameTimeLabel(Math.round(shot.match_seconds * 1000))}</dd></div>` : "";
   const sourceClip = clipFrame && shot.source_clip_id ? '<button type="button" data-frame-source>Open source clip</button>' : "";
   $("#dialog-title").textContent = shot.title;
   const {subjects, performers, collections} = readCredits(shot.tags);
@@ -537,7 +544,7 @@ function renderShotDetail(shot, ctx, box, signal, onAttached) {
       .map(([k, n]) => `<div><dt>${h(n)}</dt><dd>${h(facetValues(shot[k]).join(" · "))}</dd></div>`)
       .join(
         "",
-      )}${appearances}${memberships}${sourceTimecode}${sourcePosition}</dl><div class="chips">${subjects.map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p>${imageUrl ? `<a data-download-still download="${h(slug(shot.title))}${clipFrame ? ".png" : ""}" href="${h(imageUrl)}">Download still</a>` : ""}
+      )}${appearances}${memberships}${sourceTimecode}${sourcePosition}${matchPosition}</dl><div class="chips">${subjects.map((t) => `<button data-tag="${h(t)}">${h(t)}</button>`).join("")}</div><p class="credit">${h(shot.attribution)} ${h(shot.license)} ${link ? `<a href="${h(link)}" target="_blank" rel="noreferrer">Source</a>` : ""}</p>${imageUrl ? `<a data-download-still download="${h(slug(shot.title))}${clipFrame ? ".png" : ""}" href="${h(imageUrl)}">Download still</a>` : ""}
     ${sourceClip}
     ${clip ? `<div data-original-preview></div><a download="${h(slug(shot.title))}.mp4" href="${h(clip)}">Download original clip</a>
     <form id="trim"><h3>Export clip</h3><div class="form-grid"><label>Clip start (seconds)<input type="number" name="start" min="0" value="0" step=".1"></label><label>Duration (seconds)<input type="number" name="duration" min=".1" max="30" value="3" step=".1"></label><label>Format<select name="format"><option>mp4</option><option>gif</option></select></label></div><button>Trim & export</button><output></output></form>` : ""}`;
@@ -565,6 +572,14 @@ function renderShotDetail(shot, ctx, box, signal, onAttached) {
       manual: true,
       onError: () => media.append(controls),
     });
+    if (matchPosition) {
+      video.addEventListener("loadedmetadata", () => {
+        if (video.videoWidth && shot.match_seconds <= video.duration) {
+          // Run again when the compatible preview replaces the original source.
+          void seekPausedFrame(video, shot.match_seconds, signal);
+        }
+      }, {signal});
+    }
     if (canSaveFrame) {
       const shelf = document.createElement("div");
       shelf.className = "frame-capture";
@@ -814,6 +829,9 @@ async function mountLibrary(el, ctx) {
   const isShotDeck = () => collection() === "shotdeck";
   const isOriginals = () => collection() === originalsCollection;
   const imageMode = () => !isFav && state.librarySearchMode === "image";
+  const clipMode = () => !isFav && state.librarySearchMode === "clip";
+  const contentMode = () => imageMode() || clipMode();
+  const contentQuery = () => (clipMode() ? state.clipQuery ?? "" : imageMode() ? state.imageQuery : "").trim();
   function referenceQuery(filters) {
     const params = libraryFilterParams(filters);
     params.delete("collection");
@@ -821,13 +839,14 @@ async function mountLibrary(el, ctx) {
     return params;
   }
   let f = state.filters;
+  const motionFilter = () => clipMode() ? "clip" : f.motion;
   if (kind === "titles") {
     return mountTitles(el, ctx, collection(), isOriginals() ? "project" : "title", isCurrent);
   }
   if (imageMode() && f.motion === "clip") state.librarySearchMode = "metadata";
-  const allowsRandomSort = () => !isFav && !imageMode();
+  const allowsRandomSort = () => !isFav && !contentMode();
   const usesRandomSort = () => allowsRandomSort() && f.sort === "random";
-  const keepsSortedPage = () => usesRandomSort() || (f.sort === "shot_time" && !(imageMode() && state.imageQuery.trim()));
+  const keepsSortedPage = () => usesRandomSort() || (f.sort === "shot_time" && !contentQuery());
   function currentLayout() {
     const saved = pendingShotLayout ?? state.shotLayout;
     return Object.hasOwn(shotLayouts, saved) ? saved : "contact";
@@ -850,8 +869,9 @@ async function mountLibrary(el, ctx) {
       <button type="button" id="import-deck" hidden>${icon("plus")} Import from ShotDeck</button>
     </div>
   </div>`}
-  <form class="searchbar" role="search">${icon("search")}<input id="search" type="search" autocomplete="off" aria-label="Search shots" placeholder="Search light, subject, composition, or film…" value="${h(f.q || "")}"><div class="search-actions">${isFav ? "" : `<select id="search-mode" aria-label="Search mode"><option value="metadata">Metadata</option><option value="image">Image content</option></select><button type="button" id="visual-search">Find by image</button><button type="button" id="color-search" aria-label="Find by color">Color</button>`}<button type="button" id="filters" aria-expanded="false">${icon("filter")} Filters</button></div></form>
-  ${isFav ? "" : '<div class="image-search-status row" hidden><p class="muted" role="status"></p><button type="button" data-download-search hidden>Download search model</button></div>'}
+  <form class="searchbar" role="search">${icon("search")}<input id="search" type="search" autocomplete="off" aria-label="Search shots" placeholder="Search light, subject, composition, or film…" value="${h(f.q || "")}"><div class="search-actions">${isFav ? "" : `<select id="search-mode" aria-label="Search mode"><option value="metadata">Metadata</option><option value="image">Image content</option><option value="clip">Clip content</option></select><button type="button" id="visual-search">Find by image</button><button type="button" id="color-search" aria-label="Find by color">Color</button>`}<button type="button" id="filters" aria-expanded="false">${icon("filter")} Filters</button></div></form>
+  ${isFav ? "" : `<div class="clip-search-hint row" data-clip-search-hint hidden><p class="muted" id="clip-search-hint"></p><button type="button" data-clip-all-references hidden>Search All references</button></div>
+    <div class="image-search-status row" hidden><p class="muted" role="status"></p><button type="button" data-download-search hidden>Download search model</button><button type="button" data-clip-index-toggle hidden></button></div>`}
   <div class="quick-filters" hidden></div><div class="filter-drawer" hidden></div><div class="query-chips chips"></div><div id="library-body" aria-live="polite"></div>`;
 
   let knownSize = 0;
@@ -874,8 +894,11 @@ async function mountLibrary(el, ctx) {
     importDeck = $("#import-deck", el);
   const searchInput = $("#search", el);
   const searchMode = $("#search-mode", el);
-  const imageStatus = $(".image-search-status", el);
+  const contentStatus = $(".image-search-status", el);
   const downloadModel = $("[data-download-search]", el);
+  const clipHint = $("[data-clip-search-hint]", el);
+  const clipAllReferences = $("[data-clip-all-references]", el);
+  const clipIndexToggle = $("[data-clip-index-toggle]", el);
   let installing = false;
   const filterLabel = field => field === "motion" ? "Motion availability"
     : isOriginals() && field === "film" ? "Project" : labels[field];
@@ -888,20 +911,29 @@ async function mountLibrary(el, ctx) {
     ctx, collection(), (match, matches, position) => detail(match, ctx, matches, position),
   );
   function syncSearchInput() {
-    if (searchMode) searchMode.value = imageMode() ? "image" : "metadata";
-    searchInput.value = imageMode() ? state.imageQuery : f.q || "";
-    if (imageMode()) searchInput.maxLength = 512;
+    if (searchMode) searchMode.value = state.librarySearchMode;
+    searchInput.value = contentMode() ? contentQuery() : f.q || "";
+    if (contentMode()) searchInput.maxLength = 512;
     else searchInput.removeAttribute("maxlength");
-    searchInput.placeholder = imageMode()
-      ? "Describe what’s visible in the shot…"
-      : "Search light, subject, composition, or film…";
-    if (imageStatus && !imageMode()) imageStatus.hidden = true;
+    searchInput.placeholder = clipMode() ? "Describe what’s visible in a clip…"
+      : imageMode() ? "Describe what’s visible in the shot…" : "Search light, subject, composition, or film…";
+    if (clipMode()) searchInput.setAttribute("aria-describedby", "clip-search-hint");
+    else searchInput.removeAttribute("aria-describedby");
+    if (clipHint) {
+      clipHint.hidden = !clipMode();
+      clipAllReferences.hidden = collection() === "all";
+      $("p", clipHint).textContent = isShotDeck()
+        ? "ShotDeck contains stills. Clip content searches local clips in All references."
+        : "Clip content searches visuals in local clips.";
+    }
+    if (contentStatus) contentStatus.hidden = true;
   }
   syncSearchInput();
   if (searchMode) searchMode.onchange = guard(async () => {
     clearTimeout(timer);
     timer = null;
     state.librarySearchMode = searchMode.value;
+    state.clipIndexedOnly = false;
     if (imageMode() && f.motion === "clip") {
       delete f.motion;
       toast("Image content searches stills. Cleared the Local clips filter.");
@@ -954,6 +986,7 @@ async function mountLibrary(el, ctx) {
       if (seed) f.seed = seed;
     }
     if (imageMode() && !keepImageQuery) state.imageQuery = "";
+    if (clipMode()) state.clipQuery = "";
     syncSearchInput();
     page = 1;
   }
@@ -964,12 +997,24 @@ async function mountLibrary(el, ctx) {
       state.libraryCollection = button.dataset.referenceScope;
       state.selected.clear();
       selection = false;
-      const { motion } = f;
-      resetFilters({ keepImageQuery: true });
-      if (motion) f.motion = motion;
+      if (clipMode()) {
+        clearTimeout(timer);
+        timer = null;
+        state.clipQuery = searchInput.value.trim();
+        syncSearchInput();
+      } else {
+        const { motion } = f;
+        resetFilters({ keepImageQuery: true });
+        if (motion) f.motion = motion;
+      }
       await applyFilters();
     });
   }
+  if (clipAllReferences) clipAllReferences.onclick = () => {
+    const all = $("[data-reference-scope='all']", el);
+    all.focus();
+    all.click();
+  };
   if (importDeck) importDeck.onclick = () => importShotDeck(ctx);
   function narrowFilters(input) {
     const term = input.value.trim().toLocaleLowerCase();
@@ -994,7 +1039,7 @@ async function mountLibrary(el, ctx) {
     const query = before?.value || "";
     const restoreFocus = before && document.activeElement === before;
     const opts = Object.keys(labels).filter(field => !Object.hasOwn(quickFilters, field) && facetRows(field).length);
-    filterBox.innerHTML = `<div class="filter-fields">${opts.map(field => `<label>${h(filterLabel(field))}<select data-filter="${field}">${facetOptions(field, "All", true)}</select></label>`).join("")}</div><div class="row">${imageMode() ? "" : "<button data-save>Save search</button>"}<button data-reset>Reset filters</button></div>${state.desk.searches.length ? `<h3>Saved searches</h3><div class="saved-list">${state.desk.searches.map((s, i) => `<span><button data-load="${i}">${h([...new URLSearchParams(s)].filter(([field]) => field !== "seed" && field !== "page").map(([field, value]) => filterValueLabel(field, value)).join(" / "))}</button><button data-forget="${i}" aria-label="Remove saved search">${icon("close")}</button></span>`).join("")}</div>` : ""}`;
+    filterBox.innerHTML = `<div class="filter-fields">${opts.map(field => `<label>${h(filterLabel(field))}<select data-filter="${field}">${facetOptions(field, "All", true)}</select></label>`).join("")}</div><div class="row">${contentMode() ? "" : "<button data-save>Save search</button>"}<button data-reset>Reset filters</button></div>${state.desk.searches.length ? `<h3>Saved searches</h3><div class="saved-list">${state.desk.searches.map((s, i) => `<span><button data-load="${i}">${h([...new URLSearchParams(s)].filter(([field]) => field !== "seed" && field !== "page").map(([field, value]) => filterValueLabel(field, value)).join(" / "))}</button><button data-forget="${i}" aria-label="Remove saved search">${icon("close")}</button></span>`).join("")}</div>` : ""}`;
     filterBox.insertAdjacentHTML("afterbegin", `<div class="filter-finder">
       <input type="search" data-filter-search aria-label="Find a filter" placeholder="Find a filter or value" maxlength="300" autocomplete="off">
       <span role="status" data-filter-status></span>
@@ -1049,48 +1094,70 @@ async function mountLibrary(el, ctx) {
     return isCurrent() && !loading && !timer && !selection && !document.hidden && !$("#dialog").open
       && !$$(".tile-video", body).some(video => !video.paused);
   }
-  function showImageStatus(model, progress, error) {
-    if (!imageStatus) return;
-    const download = imageMode() && model && ["missing", "error"].includes(model.model_state) && !installing;
+  function showContentStatus(model, progress, error) {
+    if (!contentStatus) return;
+    const clip = clipMode();
+    const download = contentMode() && model && ["missing", "error"].includes(model.model_state) && !installing;
+    if (clip && progress?.state === "ready") state.clipIndexedOnly = false;
+    const toggle = clip && ["indexing", "partial"].includes(progress?.state);
+    const unit = clip ? "clip" : "still";
     let message = error?.message || "";
     if (installing) message = "Downloading and verifying the search model…";
     else if (!message && download && model.model_state === "missing") {
-      message = `Image content needs a one-time ${Math.ceil(model.model_bytes / 1_000_000)} MB model download. Searches stay on this device.`;
+      message = `${clip ? "Clip content" : "Image content"} needs a one-time ${Math.ceil(model.model_bytes / 1_000_000)} MB model download. Searches stay on this device.`;
     } else if (!message && model?.model_state !== "ready") message = model?.message || "Checking the local search model…";
-    else if (!message && progress?.state === "indexing") {
-      message = `Indexing stills. ${progress.indexed + progress.skipped} of ${progress.eligible} checked.`;
-    } else if (!message && progress?.skipped) {
-      message = `${progress.skipped} ${progress.skipped === 1 ? "still could" : "stills could"} not be indexed.`;
+    else if (!message && progress?.state === "searching") {
+      message = state.clipIndexedOnly ? "Searching indexed clips…" : "Searching clip content…";
     }
-    imageStatus.hidden = !imageMode() || (!message && !download);
-    $("p", imageStatus).textContent = message;
+    else if (!message && progress?.state === "indexing") {
+      message = `Indexing ${unit}s. ${progress.indexed + progress.skipped} of ${progress.eligible} checked.`;
+    } else if (!message && progress?.state === "partial") {
+      message = `Indexing paused. Searching ${progress.indexed} of ${progress.eligible} clips.`;
+    } else if (!message && progress?.skipped) {
+      message = `${progress.skipped} ${unit}${progress.skipped === 1 ? "" : "s"} could not be indexed.`;
+    }
+    contentStatus.hidden = !contentMode() || (!message && !download && !toggle);
+    const status = $("p", contentStatus);
+    if (status.textContent !== message) status.textContent = message;
     downloadModel.hidden = !download;
     downloadModel.disabled = installing;
     downloadModel.textContent = model?.model_state === "error" ? "Retry model download" : "Download search model";
+    if (!toggle && document.activeElement === clipIndexToggle) searchInput.focus({preventScroll: true});
+    clipIndexToggle.hidden = !toggle;
+    clipIndexToggle.disabled = false;
+    clipIndexToggle.textContent = state.clipIndexedOnly ? "Resume indexing" : "Stop and show indexed clips";
   }
+  if (clipIndexToggle) clipIndexToggle.onclick = guard(async () => {
+    state.clipIndexedOnly = !state.clipIndexedOnly;
+    clipIndexToggle.disabled = true;
+    await applyFilters();
+    if (isCurrent() && document.activeElement === document.body) {
+      (clipIndexToggle.hidden ? searchInput : clipIndexToggle).focus({preventScroll: true});
+    }
+  });
   if (downloadModel) downloadModel.onclick = guard(async () => {
     if (installing) return;
     installing = true;
-    showImageStatus();
+    showContentStatus();
     try {
       await api("/api/semantic-model/install", { confirmed: true });
     } catch (error) {
-      if (isCurrent() && imageMode()) {
+      if (isCurrent() && contentMode()) {
         installing = false;
-        showImageStatus({ model_state: "error" }, null, error);
+        showContentStatus({ model_state: "error" }, null, error);
       }
       return;
     } finally {
       installing = false;
     }
-    if (isCurrent() && imageMode()) await load();
+    if (isCurrent() && contentMode()) await load();
   });
   function scheduleIndexRefresh() {
     indexTimer = setTimeout(() => {
-      if (!isCurrent() || !imageMode()) return;
+      if (!isCurrent() || !contentMode()) return;
       if (!canRefresh()) return scheduleIndexRefresh();
       load({ background: true }).catch(error => {
-        if (isCurrent() && imageMode()) showImageStatus({ model_state: "ready" }, null, error);
+        if (isCurrent() && contentMode()) showContentStatus({ model_state: "ready" }, null, error);
       });
     }, 550);
   }
@@ -1100,27 +1167,36 @@ async function mountLibrary(el, ctx) {
     clearTimeout(indexTimer);
     loading = true;
     const visual = imageMode();
+    const clip = clipMode();
+    const content = visual || clip;
+    const searchableContent = content && !(clip && isShotDeck());
     const random = usesRandomSort();
-    const imageQuery = visual ? state.imageQuery.trim() : "";
+    const query = contentQuery();
     const params = { ...f, page: String(page), page_size: "24" };
-    if (visual) delete params.q;
+    if (content) delete params.q;
+    if (clip) params.motion = "clip";
     if (!random && params.sort === "random") {
       delete params.sort;
       delete params.seed;
     }
     if (isFav) params.ids = state.desk.favorites.join(",");
-    let r, model, imageError;
+    let r, model, contentError;
     try {
-      if (visual) {
+      if (searchableContent) {
         try {
           model = await api("/api/semantic-model");
-          if (imageQuery && model.model_state === "ready" && n === request && isCurrent()) {
-            const visualParams = { ...params, q: imageQuery, collection: collection() };
-            delete visualParams.sort;
-            r = await api("/api/semantic-search", visualParams);
+          if (query && model.model_state === "ready" && n === request && isCurrent()) {
+            const contentParams = { ...params, q: query, collection: collection() };
+            delete contentParams.sort;
+            if (clip) {
+              delete contentParams.motion;
+              if (state.clipIndexedOnly) contentParams.indexed_only = true;
+              if (!background) showContentStatus(model, {state: "searching"});
+            }
+            r = await api(clip ? "/api/clip-content-search" : "/api/semantic-search", contentParams);
           }
         } catch (error) {
-          imageError = error;
+          contentError = error;
         }
       }
       if (n !== request || !isCurrent()) return;
@@ -1130,11 +1206,11 @@ async function mountLibrary(el, ctx) {
     }
     if (n !== request || !isCurrent()) return;
     if (background && !canRefresh()) {
-      if (visual) scheduleIndexRefresh();
+      if (searchableContent) scheduleIndexRefresh();
       return;
     }
-    const waitingForImageResults = Boolean(imageQuery && r.semantic?.state !== "ready");
-    if (!waitingForImageResults && (f.motion || imageQuery || keepsSortedPage()) && page > Math.max(1, r.pages)) {
+    const pendingContent = query && searchableContent && !["ready", "partial"].includes(r.semantic?.state);
+    if (!pendingContent && (motionFilter() || query || keepsSortedPage()) && page > Math.max(1, r.pages)) {
       page = Math.max(1, r.pages);
       rememberSortedPage({replace: true});
       return load({ background });
@@ -1144,14 +1220,14 @@ async function mountLibrary(el, ctx) {
     knownSize = r.library_total;
     knownShotDeckRevision = r.shotdeck_revision;
     knownMotionRevision = r.motion_revision;
-    const needsDeck = isShotDeck() && !knownSize;
-    const needsOriginals = isOriginals() && !knownSize;
+    const needsDeck = !clip && isShotDeck() && !knownSize;
+    const needsOriginals = !clip && isOriginals() && !knownSize;
     for (const button of scopes) {
       button.setAttribute("aria-pressed", String(state.libraryCollection === button.dataset.referenceScope));
     }
     searchbar.hidden = needsDeck || needsOriginals;
     quick.hidden = searchbar.hidden;
-    if (searchbar.hidden && imageStatus) imageStatus.hidden = true;
+    if (searchbar.hidden && contentStatus) contentStatus.hidden = true;
     if (shotDeckActions) {
       shotDeckActions.hidden = !isShotDeck();
       importDeck.hidden = needsDeck;
@@ -1176,10 +1252,10 @@ async function mountLibrary(el, ctx) {
       const projectFilter = isOriginals() && field === "film";
       return `<label>${h(filterLabel(field))}<select data-quick="${field}" ${facetRows(field).length ? "" : "disabled"}>${facetOptions(field, projectFilter ? "All projects" : placeholder)}</select></label>`;
     }).join("");
-    quick.innerHTML = `${facetsMarkup}<label>${filterLabel("motion")}<select data-quick="motion">
+    quick.innerHTML = facetsMarkup + (clip ? "" : `<label>${filterLabel("motion")}<select data-quick="motion">
       <option value="">All shots</option>${Object.entries(motionModes).map(([value, label]) =>
         `<option value="${value}" ${f.motion === value ? "selected" : ""} ${visual && value === "clip" ? "disabled" : ""}>${label}</option>`).join("")}
-    </select></label>`;
+    </select></label>`);
     for (const select of $$("[data-quick]", quick)) {
       select.onchange = guard(() => setFilter(select.dataset.quick, select.value));
     }
@@ -1189,7 +1265,7 @@ async function mountLibrary(el, ctx) {
       $(`[data-${activeFacet.quick ? "quick" : "filter"}="${activeField}"]`, el)?.focus({preventScroll: true});
     }
     const filterChips = Object.entries(f)
-      .filter(([field]) => field === "motion" || Object.hasOwn(labels, field))
+      .filter(([field]) => (!clip && field === "motion") || Object.hasOwn(labels, field))
       .flatMap(([field, values]) => facetValues(values).map(value =>
         `<button data-clear="${h(field)}" data-value="${h(value)}" aria-label="Remove ${h(filterLabel(field))} filter ${h(filterValueLabel(field, value))}">${h(filterLabel(field))} / ${h(filterValueLabel(field, value))} ${icon("close")}</button>`,
       ),
@@ -1209,35 +1285,36 @@ async function mountLibrary(el, ctx) {
           return applyFilters();
         })),
     );
-    if (visual) {
-      showImageStatus(model, r.semantic, imageError);
-      if (r.semantic?.state === "indexing" || model?.model_state === "installing" || imageError?.status === 409) {
+    if (searchableContent) {
+      showContentStatus(model, r.semantic, contentError);
+      if (r.semantic?.state === "indexing" || model?.model_state === "installing" || contentError?.status === 409) {
         scheduleIndexRefresh();
       }
     }
-    if (waitingForImageResults) {
+    if (pendingContent) {
       body.replaceChildren();
       return;
     }
     const layout = currentLayout();
-    const sorts = imageQuery ? [["relevance", "Image match"]]
+    const sorts = query ? [["relevance", clip ? "Clip match" : "Image match"]]
       : allowsRandomSort() ? [...shotSorts, ["random", "Random"]] : shotSorts;
-    const sort = imageQuery ? "relevance"
-      : (f.sort === "random" && !random ? "" : f.sort) || (f.q ? "relevance" : "newest");
+    const sort = query ? "relevance"
+      : (f.sort === "random" && !random ? "" : f.sort) || (params.q ? "relevance" : "newest");
     const emptyMessage = isFav
       ? "Star a shot in the library to keep it here."
       : isShotDeck() && f.motion === "clip"
         ? "Choose All references to find local clips across collections, or clear this filter to see ShotDeck stills."
         : "Try a broader search, clear a filter, or import a reference.";
-    body.innerHTML = `<div class="results-bar shot-results-bar"><div class="result-name"><span>${r.total} ${r.total === 1 ? "shot" : "shots"}</span></div><div class="row">
+    const resultType = clip ? "clip" : "shot";
+    body.innerHTML = `<div class="results-bar shot-results-bar"><div class="result-name"><span>${r.total} ${resultType}${r.total === 1 ? "" : "s"}</span></div><div class="row">
       <select id="shot-layout" aria-label="Shot layout" aria-controls="shot-results">${Object.entries(shotLayouts).map(([value, label]) =>
         `<option value="${value}" ${value === layout ? "selected" : ""}>${label}</option>`).join("")}</select>
-      <select id="sort" aria-label="Sort shots" ${imageQuery ? "disabled" : ""}>${sorts.map(([value, label]) =>
+      <select id="sort" aria-label="Sort shots" ${query ? "disabled" : ""}>${sorts.map(([value, label]) =>
         `<option value="${value}" ${sort === value ? "selected" : ""}>${label}</option>`).join("")}</select>
       ${random ? `<button type="button" class="quiet" id="shuffle-again" ${r.total < 2 ? "disabled" : ""}>Shuffle again</button>` : ""}
       ${canFullscreen ? `<button type="button" class="quiet" id="shot-fullscreen" ${document.fullscreenElement ? "hidden" : ""}>Full screen</button>` : ""}
       <button class="quiet" id="multi">${selection ? "Done" : "Select"}</button>
-    </div></div><div class="multi-actions row" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button><button id="add-many">Add selected to project…</button><button type="button" data-presentation-pdf ${state.selected.size ? "" : "disabled"}>Download presentation PDF</button>${shotOrganization(`Organize selected (${state.selected.size})`)}</div><div id="shot-results" class="shot-grid ${selection ? "selecting" : ""}" data-layout="${layout}">${r.shots.map((s) => card(s, ctx, sort === "shot_time")).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : "No matching shots"}</h2><p>${emptyMessage}</p></div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
+    </div></div><div class="multi-actions row" ${selection ? "" : "hidden"}><button id="pin-many">Pin selected (${state.selected.size})</button><button id="add-many">Add selected to project…</button><button type="button" data-presentation-pdf ${state.selected.size ? "" : "disabled"}>Download presentation PDF</button>${shotOrganization(`Organize selected (${state.selected.size})`)}</div><div id="shot-results" class="shot-grid ${selection ? "selecting" : ""}" data-layout="${layout}">${r.shots.map((s) => card(s, ctx, sort === "shot_time")).join("")}</div>${!r.total ? `<div class="empty"><h2>${isFav ? "No matching favorites" : clip ? "No matching clips" : "No matching shots"}</h2>${clip && isShotDeck() ? "" : `<p>${emptyMessage}</p>`}</div>` : ""}${r.pages > 1 ? `<div class="pagination"><button data-page="-1" ${page === 1 ? "disabled" : ""}>Previous</button><span>Page ${page} of ${r.pages}</span><button data-page="1" ${page === r.pages ? "disabled" : ""}>Next</button></div>` : ""}`;
     $("#shot-layout", body).onchange = guard(async (event) => {
       const layout = event.target.value;
       pendingShotLayout = layout;
@@ -1378,7 +1455,12 @@ async function mountLibrary(el, ctx) {
           }
           video.onended = () => video.remove();
           video.onerror = openClipRecovery;
-          video.onloadedmetadata = () => { if (!video.videoWidth) openClipRecovery(); };
+          video.onloadedmetadata = () => {
+            if (!video.videoWidth) openClipRecovery();
+            else if (hasClipMatch(shot) && shot.match_seconds <= video.duration) {
+              video.currentTime = shot.match_seconds;
+            }
+          };
           $(".still", node).append(video);
           video.src = clip;
           video.play().catch(error => {
@@ -1425,7 +1507,8 @@ async function mountLibrary(el, ctx) {
     clearTimeout(timer);
     timer = null;
     const val = searchInput.value.trim();
-    if (imageMode()) state.imageQuery = val;
+    if (clipMode()) state.clipQuery = val;
+    else if (imageMode()) state.imageQuery = val;
     else if (val) f.q = val;
     else delete f.q;
     await applyFilters();
@@ -1442,8 +1525,8 @@ async function mountLibrary(el, ctx) {
   scheduleArrivals();
   function scheduleArrivals() {
     clearTimeout(arrivalsTimer);
-    if (isCurrent() && !checkingArrivals) {
-      arrivalsTimer = setTimeout(checkForArrivals, isShotDeck() || f.motion ? 5000 : 45000);
+    if (isCurrent() && !checkingArrivals && !(clipMode() && state.clipIndexedOnly)) {
+      arrivalsTimer = setTimeout(checkForArrivals, isShotDeck() || motionFilter() ? 5000 : 45000);
     }
   }
   async function checkForArrivals() {
@@ -1451,9 +1534,10 @@ async function mountLibrary(el, ctx) {
     checkingArrivals = true;
     const version = request;
     try {
-      const status = await api(isShotDeck() && !f.motion
+      const motion = motionFilter();
+      const status = await api(isShotDeck() && !motion
         ? "/api/shotdeck/status"
-        : "/api/library-size?" + referenceQuery({motion: f.motion}));
+        : "/api/library-size?" + referenceQuery({motion}));
       const count = status.total ?? status.count;
       const shotDeckRevision = status.revision ?? status.shotdeck_revision;
       const metadataChanged = shotDeckRevision !== undefined && shotDeckRevision !== knownShotDeckRevision;

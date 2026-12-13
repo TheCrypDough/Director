@@ -140,6 +140,12 @@ def _image_input(data, config, np, Image, ImageOps):
     try:
         with Image.open(BytesIO(data), formats=("PNG", "JPEG", "WEBP")) as source:
             width, height = source.size
+            # Ask libjpeg for reduced resolution before loading a high-resolution still.
+            # Keep the same decoded pixel budget and reject formats without native reduction.
+            if (source.format == "JPEG" and max(width, height) <= _MAX_EDGE
+                    and _MAX_PIXELS < width * height <= 85_000_000):
+                source.draft("RGB", (min(width, 512), min(height, 512)))
+                width, height = source.size
             if max(width, height) > _MAX_EDGE or width * height > _MAX_PIXELS:
                 raise SemanticModelError("Choose a still image up to 40 megapixels.", 413)
             image = ImageOps.exif_transpose(source).convert("RGB")

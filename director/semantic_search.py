@@ -67,6 +67,13 @@ class SemanticSearch:
         finally:
             self.lock.release()
 
+    def prepare(self):
+        """Advance one local batch without creating a query or ranking results."""
+        result, batch = self._evaluate({}, None, None)
+        if batch:
+            self._index(batch)
+        return result["semantic"]
+
     def _evaluate(self, params, query, motion_availability):
         selected_ids, facets, page, page_size = search_scope(params)
         provenance = self.catalog._collection_provenance(params.get("collection"))
@@ -116,7 +123,7 @@ class SemanticSearch:
     def _rank(self, db, candidates, bindings, query, cached_count, result):
         # Keep the full order in a temporary SQLite table and hydrate only the requested page.
         db.execute("CREATE TEMP TABLE semantic_rank (library_order INTEGER PRIMARY KEY, score REAL NOT NULL)")
-        text_vector = tuple(map(float, self.model.encode_text(query))) if cached_count else ()
+        text_vector = tuple(map(float, self.model.encode_text(query))) if query and cached_count else ()
         rows = db.execute(candidates + "SELECT * FROM candidates", bindings)
         indexed = skipped = 0
         batch = []
@@ -125,10 +132,14 @@ class SemanticSearch:
             for order, sid, media, digest, cached_identity, vector in block:
                 _, info = self._media(media, digest)
                 identity = _cache_identity(info)
-                if identity == cached_identity and not vector:
+                # Retry old skips once after adding native JPEG reduction. Keep successful vectors.
+                if "skip-v2:" + identity == cached_identity and not vector:
                     skipped += 1
                     continue
-                if identity == cached_identity:
+                if identity == cached_identity and vector:
+                    if query is None:
+                        indexed += 1
+                        continue
                     score = sum(left * right for left, right in zip(text_vector, VECTOR.unpack(vector)))
                     if math.isfinite(score):
                         scores.append((order, score))
@@ -137,7 +148,7 @@ class SemanticSearch:
                 if len(batch) < INDEX_BATCH_SIZE:
                     batch.append((sid, media, digest))
             db.executemany("INSERT INTO semantic_rank VALUES (?, ?)", scores)
-        if not batch:
+        if query is not None and not batch:
             page_size = result["page_size"]
             offset = (result["page"] - 1) * page_size
             shots = []
@@ -190,6 +201,8 @@ class SemanticSearch:
                             # Retain completed items if a model or runtime outage interrupts this batch.
                             self._save(updates)
                             raise
+            if not vector:
+                identity = "skip-v2:" + identity
             updates.append((sid, MODEL_FINGERPRINT, media, digest, identity, vector))
         self._save(updates)
 

@@ -79,6 +79,8 @@ python -m director --no-browser
 
 The server binds to loopback. The default scheduler checks the workspace’s `shotdeck-inbox` folder for new personal deck exports and [matching JPEG and MP4 files](sources.md#automatically-import-matching-motion-exports). It refreshes configured sources when due. `--offline` disables the scheduler. `--sync` checks both the inbox and configured feeds once and exits. To refresh the public title index as part of a scheduled run, add `--tuesday-drops` to `--sync --due-only`. The command fetches title metadata only. [Announcements and previews](sources.md#browse-announced-titles)
 
+For local motion search, install both FFmpeg and FFprobe, then choose **Download search model** in the library. Include `--index-search` with `--sync --due-only` to prepare new stills and MP4s without opening the interface. [How clip search works](sources.md#search-inside-clips)
+
 Source installations use Python’s SQLite module with JSON support, included in the native downloads.
 
 ## Build a native app

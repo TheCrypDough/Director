@@ -931,6 +931,33 @@ class WorkspaceHTTP(unittest.TestCase):
         self.fetch("/api/shot-lifecycle", {"action": "restore", "ids": [still["id"]]})
         self.assertEqual(self.fetch(matched)["total"], 1)
 
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "Clip indexing needs FFmpeg and FFprobe")
+    def test_content_search_reads_video_and_seeks_local_time_with_exact_scope(self):
+        endpoint = "/api/clip-content-search"
+        request = urllib.request.Request(self.server.origin + endpoint, b'{"q":"blue"}',
+                                         {"Content-Type": "application/json"})
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=5)
+        self.assertEqual(error.exception.code, 403)
+        clip = self.motion_clip("Blue lamp", "blue")
+        self.motion_still(JPEG, "Lantern7")
+        # Use the real MP4 decoder and timestamp mapping. Stub only the embedding runtime.
+        vectors = [[level] + [0.] * 511 for level in (.05, .55, .95)]
+        with patch.object(self.server.semantic_model, "encode_image", side_effect=vectors) as encode, \
+                patch.object(self.server.semantic_model, "encode_text", return_value=[1.] + [0.] * 511):
+            result = self.fetch(endpoint, {"q": "blue", "film": "Night Passage"})
+            self.assertEqual(result["semantic"], dict(eligible=1, indexed=1, state="ready", skipped=0))
+            hit, = result["shots"]
+            self.assertEqual(hit["id"], clip["id"])
+            self.assertEqual(hit["motion_clip_url"], "/clips/" + self.server.desk.clip_path(clip["id"]).name)
+            self.assertAlmostEqual(hit["match_seconds"], 2 / 12, delta=.002)
+            self.assertEqual(encode.call_count, 3)
+            self.assertEqual(self.fetch(endpoint, {"q": "blue", "collection": "shotdeck"})["total"], 0)
+            self.assertEqual(self.fetch(endpoint, {"q": "blue", "film": "Other"})["total"], 0)
+            again = self.fetch(endpoint, {"q": "water", "indexed_only": True})
+            self.assertEqual(again["shots"], result["shots"])
+            self.assertEqual(encode.call_count, 3)
+
     def production_clip(self):
         path = Path(self.temp.name) / "production-clip.mp4"
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=12:duration=4.5",

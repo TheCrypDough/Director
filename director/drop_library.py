@@ -48,10 +48,15 @@ def local_matches(catalog, snapshot, *, previews=False):
     ]}
 
 
-def sync_once(catalog, due_only, tuesday_drops):
+def sync_once(catalog, due_only, tuesday_drops, index_search=False):
     """An optional announcement check is independent of image imports."""
     result = catalog.sync(due_only=due_only)
-    if not tuesday_drops or result["status"] == "already_running":
+    if result["status"] == "already_running":
+        return result
+    if index_search:
+        from .search_refresh import prepare_search
+        result["search_index"] = prepare_search(catalog)
+    if not tuesday_drops:
         return result
     feed = TuesdayDrops(catalog.data_dir, refresh_enabled=True)
     try:

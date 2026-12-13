@@ -90,11 +90,18 @@ class Desk:
             WHERE ? IS NULL OR json_extract(shot.payload, '$.provenance_kind')=?
             ORDER BY shot.library_order DESC""", (provenance, provenance))
 
+    def clip_members(self, db, provenance):
+        return {sid: available for sid, asset, _ in self._active_clip_records(db, provenance)
+                if (available := self._available_mp4(asset))}
+
+    @staticmethod
+    def motion_revision(members):
+        return hashlib.sha256(json.dumps(members, sort_keys=True).encode()).hexdigest()
+
     def motion_availability(self, motion, db, provenance):
         urls = {}
         if motion == "clip":
-            members = {sid: available for sid, asset, _ in self._active_clip_records(db, provenance)
-                       if (available := self._available_mp4(asset))}
+            members = self.clip_members(db, provenance)
             urls = {sid: url for sid, (url, _) in members.items()}
         elif provenance == DIRECTOR_ORIGINAL:
             members = {}
@@ -117,8 +124,7 @@ class Desk:
                 available[source_id] = {sid: movie for sid, asset in sources[source_id].items()
                                         if (movie := self._available_mp4(asset))}
             members = {sid: available[source_id] for sid, source_id in stills.items() if available[source_id]}
-        revision = hashlib.sha256(json.dumps(members, sort_keys=True).encode()).hexdigest()
-        return set(members), urls, revision
+        return set(members), urls, self.motion_revision(members)
 
     def guide_media(self, payload):
         """Resolve only the local media referenced on one page of a guide."""

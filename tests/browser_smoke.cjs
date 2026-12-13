@@ -1,6 +1,6 @@
 /* Own-app browser regression. No provider calls, assistant config changes or installs.
  * PLAYWRIGHT_MODULE=/absolute/path/to/playwright-core node tests/browser_smoke.cjs
- * Pass --tuesday-drops to run just the title discovery journey.
+ * Pass --tuesday-drops or --clip-content to run just that journey.
  * Optional: BROWSER_EXECUTABLE, PYTHON, DIRECTOR_SMOKE_OUTPUT.
  */
 const assert = require('node:assert/strict');
@@ -300,6 +300,160 @@ function writeDeck(file, images, stem) {
   }
   if (process.argv.includes('--tuesday-drops')) {
     await testTuesdayDropsTitles();
+    return finish();
+  }
+  async function testClipContentSearch() {
+    const framing = 'Medium shot';
+    const query = 'a moving blue shape with no caption';
+    await page.setViewportSize({width: 390, height: 844});
+    await page.goto(origin + '/#library?collection=shotdeck&shot_size=' + encodeURIComponent(framing));
+    const jpeg = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 43;
+      canvas.height = 31;
+      const drawing = canvas.getContext('2d');
+      drawing.fillStyle = '#aac8db';
+      drawing.fillRect(0, 0, 43, 31);
+      return canvas.toDataURL('image/jpeg').split(',')[1];
+    });
+    await api('/api/shots', {
+      title: 'Clip search scope still', shot_size: framing, image_base64: jpeg, provenance_kind: 'shotdeck_reference',
+      original_sha256: createHash('sha256').update(Buffer.from(jpeg, 'base64')).digest('hex'),
+      source_url: 'https://shotdeck.com/shots?shotId=CLIPSRC1',
+    });
+    const renderer = execFileSync(python, ['-c', 'from director.studio import ffmpeg_path; print(ffmpeg_path() or "")'], {
+      cwd: root, encoding: 'utf8', env: {...process.env, PYTHONIOENCODING: 'utf-8'},
+    }).trim();
+    const fixtures = [
+      ['testsrc2', 'Clip content fixture Amber', 1.75],
+      ['smptebars', 'Clip content fixture Blue', 3.25],
+    ];
+    const results = [];
+    for (const [pattern, title, matchSeconds] of fixtures) {
+      const movie = path.join(fixture, pattern + '.mp4');
+      execFileSync(renderer, ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i',
+        pattern + '=size=160x90:rate=24:duration=4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', movie]);
+      const shot = await api('/api/desk/import-clip', {
+        title, shot_size: framing, video_base64: fs.readFileSync(movie).toString('base64'),
+      });
+      results.push({...shot, match_seconds: matchSeconds});
+    }
+    const catalog = await api('/api/shots?collection=all&motion=clip');
+    const storedClips = (await api('/api/desk/state')).clips;
+    const modelRoute = '**/api/semantic-model';
+    const searchRoute = '**/api/clip-content-search';
+    const queries = [];
+    const observedRequests = [];
+    const observe = request => observedRequests.push(request);
+    const serveModel = route => route.fulfill({json: {model_state: 'ready', model_bytes: 154944345, message: ''}});
+    let completed = false;
+    const serveClips = route => {
+      assert.equal(route.request().method(), 'POST');
+      const body = route.request().postDataJSON();
+      queries.push(body);
+      const state = body.indexed_only ? 'partial' : completed ? 'ready' : 'indexing';
+      const shots = state === 'ready' ? results : state === 'partial' ? results.slice(0, 1) : [];
+      return route.fulfill({json: {
+        ...catalog, shots, total: shots.length, page: 1, page_size: 24, pages: 1,
+        semantic: {state, indexed: completed ? 2 : 1, eligible: 2, skipped: 0},
+      }});
+    };
+    page.on('request', observe);
+    await page.route(modelRoute, serveModel);
+    await page.route(searchRoute, serveClips);
+    try {
+      await page.reload();
+      const mode = page.getByRole('combobox', {name: 'Search mode', exact: true});
+      const search = page.getByRole('searchbox', {name: 'Search shots', exact: true});
+      const scopeLink = page.locator('[data-clip-all-references]');
+      const indexing = page.locator('[data-clip-index-toggle]');
+      const cards = page.locator('.shot-card');
+      const matches = page.locator('[data-clip-match-time]');
+      const framingChip = page.locator('[data-clear="shot_size"]');
+      const sort = page.getByRole('combobox', {name: 'Sort shots', exact: true});
+      const inspector = page.locator('#dialog[open]');
+      const waitForMatch = (source, seconds) => page.waitForFunction(({source, seconds}) => {
+        const player = document.querySelector('#dialog[open] .inspection-media video');
+        return player?.currentSrc.startsWith(source) && player.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+          !player.seeking && Math.abs(player.currentTime - seconds) < 0.08;
+      }, {source, seconds});
+
+      await mode.selectOption({label: 'Clip content'});
+      assert.equal(await mode.inputValue(), 'clip');
+      await page.locator('[data-clip-search-hint]').waitFor();
+      await search.fill(query);
+      await search.press('Enter');
+      await scopeLink.waitFor();
+      assert.equal(queries.length, 0, 'The ShotDeck stills collection does not start a clip search');
+      for (const control of [mode, search, scopeLink]) {
+        assert(await control.evaluate(element => {
+          const {left, right} = element.getBoundingClientRect();
+          return left >= 0 && right <= innerWidth + 1;
+        }), 'Clip search controls fit on mobile');
+      }
+      await scopeLink.click();
+      await page.locator('[data-reference-scope="all"][aria-pressed="true"]').waitFor();
+      await page.getByText(/Indexing clips.*1 of 2/).waitFor();
+      assert.equal(await search.inputValue(), query);
+      assert.equal(await matches.count(), 0);
+      assert.equal(queries.at(-1).q, query);
+      assert.equal(queries.at(-1).collection, 'all');
+      assert.deepEqual(queries.at(-1).shot_size, [framing]);
+      assert.equal(Object.hasOwn(queries.at(-1), 'motion'), false);
+      await framingChip.waitFor();
+
+      await indexing.click();
+      await matches.first().waitFor();
+      assert.equal(await matches.count(), 1);
+      assert.equal(queries.at(-1).indexed_only, true);
+      assert(await sort.isDisabled());
+      await indexing.filter({hasText: 'Resume indexing'}).waitFor();
+      completed = true;
+      await indexing.click();
+      await matches.nth(1).waitFor();
+      assert.notEqual(queries.at(-1).indexed_only, true);
+      assert.deepEqual(await matches.allTextContents(), ['Best match · 00:01.750', 'Best match · 00:03.250']);
+      assert.deepEqual(await cards.evaluateAll(items => items.map(item => item.dataset.shot)), results.map(shot => shot.id));
+      for (const [index, shot] of results.entries()) {
+        await cards.nth(index).locator('.still img').evaluate(image => image.decode());
+        await cards.nth(index).locator('.still [data-inspect]').click();
+        await waitForMatch(origin + storedClips[shot.id], shot.match_seconds);
+        assert.equal(await inspector.locator('[data-clip-match-position]').textContent(), index === 0 ? '00:01.750' : '00:03.250');
+        if (index === 0) {
+          await inspector.getByRole('button', {name: 'Make playable preview', exact: true}).click();
+          await waitForMatch('blob:', shot.match_seconds);
+        }
+        await page.locator('#close-dialog').click();
+      }
+      await framingChip.click();
+      await framingChip.waitFor({state: 'detached'});
+      await matches.nth(1).waitFor();
+      assert.equal(queries.at(-1).shot_size, undefined);
+      assert.equal(queries.at(-1).q, query);
+      assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('q'), null);
+      assert(!observedRequests.some(request => [...new URL(request.url()).searchParams.values()].includes(query)),
+        'The clip content query never appears in a request URL');
+
+      await mode.selectOption({label: 'Metadata'});
+      assert.equal(await search.inputValue(), '');
+      await sort.and(page.locator('select:enabled')).waitFor();
+      await matches.first().waitFor({state: 'detached'});
+      const [metadata] = await Promise.all([
+        libraryResponse(null, {q: results[0].title}),
+        search.fill(results[0].title).then(() => search.press('Enter')),
+      ]);
+      assert.deepEqual((await metadata.json()).shots.map(shot => shot.id), [results[0].id]);
+      assert(!observedRequests.some(request => new URL(request.url()).pathname === '/api/semantic-search'));
+      check('Clip content shows ranked and partial matches on mobile, seeks real clips and compatible previews, and keeps its text out of metadata search and browser history');
+    } finally {
+      await page.unroute(searchRoute, serveClips);
+      await page.unroute(modelRoute, serveModel);
+      page.off('request', observe);
+      await page.setViewportSize({width: 1440, height: 1000});
+    }
+  }
+  if (process.argv.includes('--clip-content')) {
+    await testClipContentSearch();
     return finish();
   }
   const [startupResponse] = await Promise.all([libraryResponse('shotdeck'), page.goto(origin)]);
@@ -3912,6 +4066,7 @@ function writeDeck(file, images, stem) {
   assert.deepEqual(fs.readFileSync(originalFilenamePath), originalFilenameJpeg);
   check('changing the desktop inbox resets filename import, displays the current folder after a stale change, and preserves the original JPEG');
 
+  await testClipContentSearch();
   await testTuesdayDropsTitles();
   await finish();
 })().catch(async error => {

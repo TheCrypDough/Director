@@ -533,6 +533,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--self-test-output", type=Path, help=argparse.SUPPRESS)
     mode.add_argument("--sync", action="store_true", help="Refresh enabled shot sources once without opening Director")
+    parser.add_argument("--index-search", action="store_true",
+                        help="With --sync, index new local stills and clips using the installed search model")
     parser.add_argument("--tuesday-drops", action="store_true", help="With --sync, also check ShotDeck's public release notices when due")
     mode.add_argument("--set-shotdeck-inbox", type=Path, metavar="FOLDER", help="Watch an existing folder for ShotDeck deck ZIPs")
     mode.add_argument("--reset-shotdeck-inbox", action="store_true", help="Watch the workspace's default ShotDeck inbox")
@@ -540,6 +542,8 @@ def main():
     parser.add_argument("--due-only", action="store_true", help="With --sync, refresh remote feeds only when due")
     parser.add_argument("--data-dir", type=Path, help="Workspace for a headless command (required for --mcp)")
     options = parser.parse_args()
+    if options.index_search and not options.sync:
+        parser.error("--index-search requires --sync")
     if options.due_only and not options.sync:
         parser.error("--due-only requires --sync")
     if options.tuesday_drops and not options.sync:
@@ -568,7 +572,7 @@ def main():
                 if sys.stdout is not None:
                     print(json.dumps(catalog.source_status()["shotdeck_inbox"], indent=2))
                 return 0
-            result = sync_once(catalog, options.due_only, options.tuesday_drops)
+            result = sync_once(catalog, options.due_only, options.tuesday_drops, options.index_search)
             if sys.stdout is not None:
                 print(json.dumps(result, indent=2))
             return 0 if result["status"] in {"complete", "already_running"} else 1

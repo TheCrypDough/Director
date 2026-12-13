@@ -31,6 +31,7 @@ from .desk import Desk
 from .discover import discover
 from .knowledge import Knowledge
 from .live_review import LiveReview
+from .clip_content import ClipContentSearch
 from .semantic_model import SemanticModel
 from .semantic_search import SemanticSearch
 from .studio import HiggsfieldReconnectRequired, Studio
@@ -83,6 +84,7 @@ class LocalServer(ThreadingHTTPServer):
             self.color_search = ColorSearch(self.catalog, self.desk.motion_availability)
             self.semantic_model = SemanticModel(data_dir)
             self.semantic_search = SemanticSearch(self.catalog, self.semantic_model, desk_db=self.desk.db)
+            self.clip_content = ClipContentSearch(self.desk, self.semantic_search)
             if schedule:
                 self.catalog.start_scheduler()
             self.workspace_lock.record(self.origin)
@@ -279,6 +281,8 @@ class Handler(BaseHTTPRequestHandler):
             if params.keys() != {"confirmed"} or params["confirmed"] is not True:
                 raise ValueError("Choose Download search model to start the one-time download.")
             return self.reply(server.semantic_model.install())
+        if path == "/api/clip-content-search" and method == "POST":
+            return self.reply(server.clip_content.search(params))
         if path == "/api/semantic-search" and method == "POST":
             motion = params.get("motion")
             if motion not in (None, "", "matched"):
@@ -438,14 +442,18 @@ def main():
     parser.add_argument("--offline", action="store_true", help="Disable the background feed scheduler")
     parser.add_argument("--sync", action="store_true", help="Check the private deck inbox and configured feeds once and exit")
     parser.add_argument("--due-only", action="store_true", help="With --sync, refresh remote feeds only when due")
+    parser.add_argument("--index-search", action="store_true",
+                        help="With --sync, index new local stills and clips using the installed search model")
     parser.add_argument("--tuesday-drops", action="store_true", help="With --sync, also check ShotDeck's public release notices when due")
     options = parser.parse_args()
+    if options.index_search and not options.sync:
+        parser.error("--index-search requires --sync")
     if options.due_only and not options.sync:
         parser.error("--due-only requires --sync")
     if options.tuesday_drops and (not options.sync or options.offline):
         parser.error("--tuesday-drops requires --sync without --offline")
     if options.sync:
-        result = sync_once(Catalog(options.data_dir.resolve()), options.due_only, options.tuesday_drops)
+        result = sync_once(Catalog(options.data_dir.resolve()), options.due_only, options.tuesday_drops, options.index_search)
         print(json.dumps(result, indent=2))
         if result["status"] not in {"complete", "already_running"}:
             parser.exit(1)

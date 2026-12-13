@@ -248,6 +248,17 @@ On first use, **Download search model** installs a verified 155 MB CLIP model in
 
 The native desktop packages include the inference runtime. For a Python source install, use `python -m pip install -r requirements-image-search.txt` in the same environment used to run Director. [Model source](https://huggingface.co/Xenova/clip-vit-base-patch32/tree/6b7c523703ae26e39be4b03774966f8571c7f523) · [Third-party notices](third-party.md)
 
+For JPEGs above 40 and up to 85 megapixels, Director requests a smaller decode before running the model. The 40 megapixel decoded image limit, 18,000 pixel edge limit and 16 MiB file limit still apply. Installing an update rechecks previously skipped stills once. Original files stay unchanged.
+
+## Search inside clips
+
+1. In **Shot library**, choose **All references** and switch **Metadata** to **Clip content**. ShotDeck has its own collection of stills. Its matching MP4s are in All references.
+2. Type what you expect to see, such as a blue car under streetlights. Add a film or framing filter to narrow the candidates. The app uses the same one-time model download as Image content, plus local FFmpeg and FFprobe.
+3. The first search samples local MP4s in small batches. **Stop and show indexed clips** ranks the clips already processed. **Resume indexing** continues from saved progress. Closing the view also stops new interactive batches.
+4. Each card shows **Best match** in local playback time. Preview starts there. Opening a card pauses at that moment, including after making a compatible preview. Drag the clip to Canvas for the full take. Use **Save a frame** for a separate still.
+
+Director checks each MP4 against its stored identity before decoding. It samples up to four frames near 10%, 37%, 63% and 90% of the video, retains timestamps and numerical image features in the local catalog, and removes the temporary files. It ranks each clip by its strongest visual match and shows that clip once. Brief events between samples can be missed. The model compares individual images, so it cannot distinguish the direction of motion or search audio. Use the movement filter for camera moves. Search text stays out of URLs and saved searches.
+
 ## Fresh installations and upgrades
 
 Reference collections start empty on fresh installations. **All references** contains the frames you import and any material from feeds you configure. A newer export of a personal deck adds new ShotDeck frames without replacing older pins. A publisher-authorized integration is required for live access to its complete catalog.
@@ -265,6 +276,8 @@ Page positions advance after processing completes. If a request fails, committed
 
 
 ## Refresh with the interface closed
+
+To prepare new shots for visual search, add `--index-search` to the scheduled command below. This requires the search model already installed from the library. The command never downloads a model. It alternates still and clip batches for about a minute, finishing work in the current batch. The next run resumes unfinished indexing. The JSON report lists search progress under `search_index` separately from new imports. Counts are measured at the start of each batch. If the tools are missing, install FFmpeg and FFprobe and restart Director. The command supports `--tuesday-drops` and `--index-search` together.
 
 Run the native executable with `--sync` for a single refresh without opening a window or browser. For repeated runs with your OS scheduler, use `--sync --due-only` to check the inbox every time and refresh enabled remote feeds only when they are due. Pass `--data-dir` with the folder shown by **Open my data folder** to keep the task tied to that workspace. Without that argument, both launchers use `DIRECTOR_DATA_DIR` when set. Otherwise, the native launcher uses the remembered desktop workspace if valid, then falls back to its default. The Python source launcher uses its default.
 
