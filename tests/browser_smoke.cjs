@@ -3831,7 +3831,20 @@ function writeDeck(file, images, stem) {
   const timedClip = path.join(fixture, '100-frame-source.mp4');
   execFileSync(renderer, ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=24',
     '-frames:v', '100', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', timedClip]);
-  const {board: timingBoard} = await api('/api/studio/boards', {title: 'Exact take edit check'});
+  await page.getByRole('link', {name: 'Canvas', exact: true}).click();
+  const priorCanvasHeading = page.locator('#main').getByRole('heading', {name: takeBoard.title, exact: true});
+  await priorCanvasHeading.waitFor();
+  const projectsWereOpen = await projects.isVisible();
+  if (projectsWereOpen) await projects.getByRole('button', {name: 'Close projects', exact: true}).click();
+  await projects.waitFor({state: 'hidden'});
+  const priorStage = await page.locator('#main .stage').elementHandle();
+
+  const {token: importToken} = await (await page.request.get(origin + '/api/session')).json();
+  const importedTimingProject = await page.request.post(origin + '/api/studio/import', {
+    headers: {'X-Director-Token': importToken}, data: {board: {title: 'Exact take edit check'}},
+  });
+  assert(importedTimingProject.ok(), await importedTimingProject.text());
+  const {board: timingBoard} = await importedTimingProject.json();
   const timingBoardPath = `/api/studio/boards/${timingBoard.id}`;
   const {board: measuredBoard} = await api(timingBoardPath + '/import-clip', {
     title: 'Measured 100-frame take', video_base64: fs.readFileSync(timedClip).toString('base64'),
@@ -3842,19 +3855,25 @@ function writeDeck(file, images, stem) {
   measuredBoard.frames.push({id: 'one-second-pin', shot_id: soundShot.id, title: 'One-second take', duration: 1});
   const {board: beforeTimingEdit} = await api(timingBoardPath, {board: measuredBoard, expected_revision: measuredBoard.revision}, 'PUT');
 
-  await page.goto(origin + '/#canvas');
-  await page.reload();
-  const timingProject = page.locator(`[data-project="${timingBoard.id}"]`);
-  if (!(await timingProject.isVisible())) await page.getByRole('button', {name: 'Projects', exact: true}).click();
+  const timingProject = projects.getByRole('button', {name: timingBoard.title, exact: true});
+  await projectsToggle.click();
+  await timingProject.waitFor();
+  assert(await priorStage.evaluate(element => element.isConnected), 'Opening Projects must keep the active canvas mounted');
+  assert(await priorCanvasHeading.isVisible(), 'Opening Projects must keep the prior project active');
+  await projects.locator(`[data-project="${takeBoard.id}"].chosen`).waitFor();
   await timingProject.click();
-  await page.getByRole('heading', {name: 'Exact take edit check', exact: true}).waitFor();
+  await page.locator('#main').getByRole('heading', {name: timingBoard.title, exact: true}).waitFor();
+  await page.locator(`#main .stage [data-frame="${measuredPin.id}"]`).getByText(`01 / ${measuredPin.title}`, {exact: true}).waitFor();
+  check('opening Projects finds a project imported by another client and keeps the current canvas until selection');
+
   await page.getByRole('button', {name: 'Sequence', exact: true}).click();
   await page.locator(`#main .sequence [data-edit="${measuredPin.id}"]`).click();
   assert.equal(Number(await directionEditor.getByLabel('Duration (seconds)', {exact: true}).inputValue()), measuredPin.duration);
   assert.equal(Number(await directionEditor.getByLabel('Canvas X', {exact: true}).inputValue()), measuredPin.x);
   assert.equal(Number(await directionEditor.getByLabel('Canvas Y', {exact: true}).inputValue()), measuredPin.y);
+  await directionEditor.getByText('Play pinned clip', {exact: true}).waitFor();
   const timingNote = 'Hold the exact imported take after the opening shot.';
-  await directionEditor.getByLabel('Direction', {exact: true}).fill(timingNote);
+  await directionEditor.getByRole('textbox', {name: 'Direction', exact: true}).fill(timingNote);
   await directionEditor.getByLabel('Sequence position', {exact: true}).fill('2');
   assert(await directionEditor.locator('form').evaluate(form => form.checkValidity()),
     'The Canvas editor must accept the saved measured duration and signed fractional coordinates');
@@ -3869,6 +3888,8 @@ function writeDeck(file, images, stem) {
   await timingManifestLink.waitFor({timeout: 60000});
   const timingManifest = await (await page.request.get(origin + await timingManifestLink.getAttribute('href'))).json();
   assert.equal(timingManifest.fps, 24);
+  assert.equal(timingManifest.video_frames, 124);
+  assert.equal(timingManifest.duration, 124 / 24);
   assert.deepEqual(timingManifest.board.frames, afterTimingEdit.frames);
   const timingDownloadLink = await page.getByRole('link', {name: 'Download MP4', exact: true}).getAttribute('href');
   const timingFilmBytes = await (await page.request.get(origin + timingDownloadLink)).body();
@@ -3879,6 +3900,60 @@ function writeDeck(file, images, stem) {
     '-f', 'framecrc', 'pipe:1'], {encoding: 'ascii'});
   assert.equal(frameChecks.split(/\r?\n/).filter(line => /^0,/.test(line)).length, 124);
   check('Canvas direction and sequence edits retain signed fractional placement and a measured 100-frame take in an exact 124-frame film');
+
+  if (!(await productionDrawer.isVisible())) await page.locator('#open-board').click();
+  const timingTile = productionDrawer.locator(`.mini-frame[data-edit="${measuredPin.id}"]`);
+  await timingTile.click();
+  const frameInput = directionEditor.getByLabel('Frames at 24 fps', {exact: true});
+  const secondsInput = directionEditor.getByLabel('Duration (seconds)', {exact: true});
+  const saveTiming = directionEditor.getByRole('button', {name: 'Save changes', exact: true});
+  assert.equal(await frameInput.getAttribute('name'), 'frames');
+  assert.equal(await frameInput.inputValue(), '100');
+  const {board: beforeInvalidEdit} = await api(timingBoardPath);
+  assert.deepEqual(beforeInvalidEdit.frames, afterTimingEdit.frames);
+  await frameInput.fill('65.5');
+  assert(await frameInput.evaluate(input => input.validity.stepMismatch), 'Fractional frame counts must be rejected');
+  await saveTiming.click();
+  assert(await directionEditor.isVisible());
+  assert.deepEqual((await api(timingBoardPath)).board, beforeInvalidEdit);
+
+  await frameInput.fill('1');
+  assert.equal(Number(await secondsInput.inputValue()), 1 / 24);
+  assert(await directionEditor.locator('form').evaluate(form => form.checkValidity()), 'One frame must be a valid shot duration');
+  await saveTiming.click();
+  await directionEditor.waitFor({state: 'hidden'});
+  const {board: afterOneFrame} = await api(timingBoardPath);
+  assert.equal(afterOneFrame.frames[1].duration, 1 / 24);
+
+  await timingTile.click();
+  await frameInput.fill('65');
+  await saveTiming.click();
+  await directionEditor.waitFor({state: 'hidden'});
+  const {board: afterFrameCount} = await api(timingBoardPath);
+  assert.deepEqual(afterFrameCount.frames, [afterTimingEdit.frames[0], {...afterTimingEdit.frames[1], duration: 65 / 24}]);
+  await timingTile.getByText('02 / 2.708s', {exact: true}).waitFor();
+  await productionDrawer.getByText('2 pinned / 3.708 s · 89 frames', {exact: true}).waitFor();
+
+  await timingTile.click();
+  assert.equal(await frameInput.inputValue(), '65');
+  assert.equal(Number(await secondsInput.inputValue()), 65 / 24);
+  const timedShotTitle = 'Measured take, trimmed to 65 frames';
+  const timedShotNotes = 'Hold this cut while revising direction.';
+  await directionEditor.getByLabel('Title', {exact: true}).fill(timedShotTitle);
+  await directionEditor.getByRole('textbox', {name: 'Direction', exact: true}).fill(timedShotNotes);
+  await saveTiming.click();
+  await directionEditor.waitFor({state: 'hidden'});
+  const {board: afterDirectionEdit} = await api(timingBoardPath);
+  assert.deepEqual(afterDirectionEdit.frames, [afterFrameCount.frames[0], {
+    ...afterFrameCount.frames[1], title: timedShotTitle, notes: timedShotNotes,
+  }]);
+  await timingTile.getByText('02 / 2.708s', {exact: true}).waitFor();
+  check('shot direction accepts whole frames at 24 fps, shows precise timing and preserves the duration when saving other edits');
+
+  if (!(await projects.isVisible())) await projectsToggle.click();
+  await takeProject.click();
+  await projects.locator(`[data-project="${takeBoard.id}"].chosen`).waitFor();
+  if (!projectsWereOpen) await projects.getByRole('button', {name: 'Close projects', exact: true}).click();
 
   await page.goto(origin + '/#feeds');
   const pairHelp = inboxStatus.locator('details').filter({hasText: 'How to pair a still and clip'});

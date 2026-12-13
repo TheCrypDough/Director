@@ -39,6 +39,9 @@ MAX_DECK_MEDIA = 210 * 1024 * 1024
 MAX_BOARDS = 100
 MAX_FOLDERS = 200
 MAX_FRAMES = 200
+DEFAULT_FPS = 24
+MIN_FRAME_DURATION = 1 / DEFAULT_FPS
+MAX_FRAME_DURATION = 30
 MAX_CHAT_BYTES = 100_000
 INACTIVE_PROJECT_STATES = ("archived", "trashed")
 AUDIO_RATE = 48000
@@ -146,6 +149,11 @@ def bounded_number(value, low, high, name):
     if not math.isfinite(result) or not low <= result <= high:
         raise StudioError(f"{name} must be between {low} and {high}")
     return result
+
+
+def ffmpeg_frame_count(progress):
+    return next((int(line.partition("=")[2]) for line in reversed(progress.splitlines())
+                 if line.startswith("frame=")), None)
 
 
 def soundtrack_options(options):
@@ -591,7 +599,7 @@ class Studio:
             if not isinstance(frame["id"], str) or frame["id"] in ids:
                 raise StudioError("Frame IDs must be unique strings")
             ids.add(frame["id"])
-            for key, default, low, high in [("x", index * 360, -100000, 100000), ("y", 0, -100000, 100000), ("width", 320, 40, 10000), ("height", 180, 30, 10000), ("duration", 3, 0.1, 30)]:
+            for key, default, low, high in [("x", index * 360, -100000, 100000), ("y", 0, -100000, 100000), ("width", 320, 40, 10000), ("height", 180, 30, 10000), ("duration", 3, MIN_FRAME_DURATION, MAX_FRAME_DURATION)]:
                 frame[key] = bounded_number(frame.get(key, default), low, high, key)
             for key in ("title", "notes", "prompt"):
                 if key in frame and not isinstance(frame[key], str):
@@ -834,7 +842,7 @@ class Studio:
             metadata["source_name"] = source_name
         shot = desk.import_clip_bytes(metadata, raw, verify_full=True,
                                       measure_duration=True, commit_scope=destination)
-        duration = max(0.1, min(30, shot.pop("clip_duration")))
+        duration = max(MIN_FRAME_DURATION, min(MAX_FRAME_DURATION, shot.pop("clip_duration")))
         try:
             with destination() as (board, frame):
                 if frame is not None:
@@ -1261,7 +1269,7 @@ class Studio:
             raise StudioError("Install FFmpeg and put it on PATH to render a local MP4.", 409)
         width = int(bounded_number(options.get("width", 1280), 160, 1920, "width"))
         height = int(bounded_number(options.get("height", 720), 90, 1920, "height"))
-        fps = int(bounded_number(options.get("fps", 24), 12, 30, "fps"))
+        fps = int(bounded_number(options.get("fps", DEFAULT_FPS), 12, 30, "fps"))
         framing = options.get("framing", "fill")
         if framing not in ("fill", "fit"):
             raise StudioError("Choose Fill frame or Fit entire shot.")
@@ -1329,18 +1337,16 @@ class Studio:
             args.extend(["-map", "0:V:0?"])
         args.extend(["-vf", filtering, "-frames:v", str(count), "-an", "-c:v", "libx264",
                      "-preset", "veryfast", "-threads", "2", "-map_metadata", "-1"])
-        if audio_enabled:
-            # Exact packet counts on a loop and monotonic video DTS at every cut.
-            args.extend(["-bf", "0"])
+        # Exact packet counts on a loop and monotonic video DTS at every cut.
+        args.extend(["-bf", "0"])
         result = subprocess.run([*args, str(path)], capture_output=True, text=True, timeout=180)
         if result.returncode:
             raise StudioError("FFmpeg could not decode a staged image or encode H.264: " + result.stderr[-1500:])
         if not finite_clip:
             return path, count
-        frames = [int(line.partition("=")[2]) for line in result.stdout.splitlines() if line.startswith("frame=")]
-        if not frames or not 1 <= frames[-1] <= count:
+        cycle = ffmpeg_frame_count(result.stdout)
+        if cycle is None or not 1 <= cycle <= count:
             raise StudioError("FFmpeg did not return the expected clip frame count.")
-        cycle = frames[-1]
         if cycle == count:
             return path, cycle
         # Repeat the video-only cycle. A shorter audio track must not shorten the visual loop.
@@ -1408,13 +1414,17 @@ class Studio:
                     sample_count = round(sum(frame_counts) * AUDIO_RATE / fps)
                     music = self._decode_soundtrack(command, soundtrack, temporary, sample_count)
                 clip_audio = temporary / "clip-audio.pcm"
-                clips = []
+                concat_entries = []
                 with (clip_audio.open("wb") if include_audio else nullcontext()) as pcm:
                     for index, (_, source, is_clip) in enumerate(options["sources"]):
                         count = frame_counts[index]
                         path = temporary / f"shot-{index:04}.mp4"
                         clip, cycle = self._render_span(command, source, is_clip, count, path, options)
-                        clips.append((clip, count))
+                        # The concat demuxer reads durations in microseconds. Round the
+                        # cumulative boundaries so short spans cannot shift later cuts.
+                        start_us = round(total_frames * 1_000_000 / fps)
+                        end_us = round((total_frames + count) * 1_000_000 / fps)
+                        concat_entries.extend((f"file '{clip.name}'", f"duration {(end_us - start_us) / 1_000_000:.6f}"))
                         if include_audio:
                             samples = self._clip_pcm(command, source, cycle / fps,
                                                      math.ceil(cycle * AUDIO_RATE / fps)) if is_clip else b""
@@ -1429,8 +1439,7 @@ class Studio:
                                 pcm.write(bytes(size - len(audio)))
                         total_frames += count
                 listing = temporary / "clips.txt"
-                listing.write_text("\n".join(f"file '{clip.name}'" + (f"\nduration {count / fps:.9f}" if include_audio else "")
-                                             for clip, count in clips), encoding="utf-8")
+                listing.write_text("\n".join(concat_entries) + "\n", encoding="utf-8")
                 assembly = [*command, "-f", "concat", "-safe", "1", "-i", str(listing)]
                 pcm_input = ["-f", "s16le", "-ar", str(AUDIO_RATE), "-ac", str(AUDIO_CHANNELS), "-i"]
                 if include_audio and (not music or clips_with_audio):
@@ -1455,6 +1464,14 @@ class Studio:
                                         capture_output=True, text=True, timeout=180)
                 if result.returncode or not staged.is_file() or staged.stat().st_size < 100:
                     raise StudioError("FFmpeg assembly failed: " + result.stderr[-1500:])
+                # Stream-copy progress can report zero frames on older FFmpeg.
+                # Count actual H.264 samples in the finished MP4 without re-encoding.
+                probe = subprocess.run([*command, "-xerror", "-i", str(staged), "-map", "0:v:0",
+                                        "-c:v", "copy", "-f", "framecrc", "pipe:1"],
+                                       capture_output=True, text=True, timeout=180)
+                samples = sum(line.startswith("0,") for line in probe.stdout.splitlines())
+                if probe.returncode or samples != total_frames:
+                    raise StudioError("FFmpeg did not assemble the expected video frame count.")
                 with staged.open("rb") as movie:
                     digest = hashlib.file_digest(movie, "sha256").hexdigest()
                 os.replace(staged, out)
@@ -1482,10 +1499,10 @@ class Studio:
                                     soundtrack={"name": soundtrack["name"], "volume": soundtrack["volume"]})
             framing = options.get("framing", "fill")
             kind = "local edit of imported clips and stills" if framing == "fit" else "local edit of imported clips and animated stills"
-            manifest = {"board": board, "credits": credits, "framing": framing, "width": options["width"], "height": options["height"], "fps": options["fps"], "kind": kind + "; no AI video generation", **audio_status, "rendered_at": now(), "sha256": digest}
+            timing = {"fps": fps, "video_frames": total_frames, "duration": total_frames / fps}
+            manifest = {"board": board, "credits": credits, "framing": framing, "width": options["width"], "height": options["height"], **timing, "kind": kind + "; no AI video generation", **audio_status, "rendered_at": now(), "sha256": digest}
             (self.exports / (job["id"] + ".json")).write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-            duration = total_frames / fps if include_audio or soundtrack else sum(count / fps for _, count in clips)
-            return {"url": "/exports/" + out.name, "manifest_url": "/exports/" + job["id"] + ".json", "duration": duration, "width": options["width"], "height": options["height"], "frames": len(options["sources"]), "framing": framing, **audio_status, "credits": credits}
+            return {"url": "/exports/" + out.name, "manifest_url": "/exports/" + job["id"] + ".json", **timing, "width": options["width"], "height": options["height"], "frames": len(options["sources"]), "framing": framing, **audio_status, "credits": credits}
 
     def _host_run(self, board, options, job):
         host = options.get("host", "codex")

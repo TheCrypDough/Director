@@ -1,4 +1,5 @@
 import { $, download, h, slug } from "./ui.js";
+import { formatSeconds } from "./shot-timing.js";
 
 function renderContactSheet(board, shots, options, preview) {
   const { columns, orientation, includeNotes } = options;
@@ -11,7 +12,7 @@ function renderContactSheet(board, shots, options, preview) {
     const film = shot?.film ? `${h(shot.film)} · ` : "";
     const credits = shot ? [shot.attribution, shot.license, shot.source_url, shot.license_url].filter(Boolean) : [];
     return `<article>${image}<h2>${index + 1}. ${h(frame.title)}</h2>${notes}
-      ${shot ? `<p>${film}${h(frame.duration)} seconds</p>` : ""}
+      ${shot ? `<p>${film}${formatSeconds(frame.duration)} seconds</p>` : ""}
       ${credits.length ? `<small class="credits">${credits.map(h).join("<br>")}</small>` : ""}</article>`;
   }).join("");
   const boardNotes = includeNotes && board.notes ? `<p class="notes">${h(board.notes)}</p>` : "";

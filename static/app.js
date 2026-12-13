@@ -48,6 +48,11 @@ let productionPage;
 let sourcesPage;
 let deskRequest = 0;
 let deskApplied = 0;
+let boardListRequest = 0;
+let boardListApplied = 0;
+let boardSelectionRequest = 0;
+let projectDrawerRefresh;
+let boardUpdate;
 const ctx = {
   state,
   api,
@@ -60,6 +65,7 @@ const ctx = {
   addToProject: (ids, onAdded) => addToProject(ctx, ids, onAdded),
   createBoardWithShots,
   openCanvas,
+  renderLeftSidebar,
   sidebars,
   route,
   refreshDesk,
@@ -114,28 +120,101 @@ async function refreshProductionClip(board) {
     toast("Clip saved. Reload Director to refresh the workspace.");
   }
 }
-async function updateBoards() {
-  const data = await api("/api/studio/boards");
+async function loadBoards({ directoryOnly = false, signal } = {}) {
+  const request = ++boardListRequest;
+  const knownIds = new Set(state.boards.map(board => board.id));
+  const data = await api("/api/studio/boards", undefined, "GET", { signal });
+  if (signal?.aborted || request < boardListApplied) return false;
+  boardListApplied = request;
+
+  const cached = new Map(state.boards.map(board => [board.id, board]));
   const previous = state.board;
-  state.boards = data.boards.map(board =>
-    board.id === previous?.id && board.revision < previous.revision ? previous : board);
-  state.folders = data.folders;
-  state.activeBoardIds = new Set(data.active_board_ids);
-  const saved = state.board?.id || localStorage.getItem("director.project");
-  const id = state.activeBoardIds.has(saved) ? saved : data.active_board_id;
-  state.board = state.boards.find(board => board.id === id) || null;
+  if (previous && !(cached.get(previous.id)?.revision > previous.revision)) cached.set(previous.id, previous);
+  const activeIds = new Set(data.active_board_ids);
+  const boards = data.boards.map(board => {
+    const remembered = cached.get(board.id);
+    cached.delete(board.id);
+    if (!(remembered?.revision > board.revision)) return board;
+    if (state.activeBoardIds.has(board.id)) activeIds.add(board.id);
+    else activeIds.delete(board.id);
+    return remembered;
+  });
+  // A save or selection can introduce a project while this list request is in flight.
+  for (const [id, board] of cached) {
+    if (knownIds.has(id)) continue;
+    boards.push(board);
+    if (state.activeBoardIds.has(id)) activeIds.add(id);
+  }
+  const boardIds = new Set(boards.map(board => board.id));
+  state.boards = boards;
+  state.folders = data.folders.filter(folder => !boardIds.has(folder.id));
+  state.activeBoardIds = activeIds;
+
+  if (directoryOnly) return true;
+  const saved = previous?.id || localStorage.getItem("director.project");
+  const fallback = activeIds.has(data.active_board_id) ? data.active_board_id : activeIds.values().next().value;
+  const id = activeIds.has(saved) ? saved : fallback;
+  state.board = boards.find(board => board.id === id) || null;
   if (state.board?.id === previous?.id && state.board?.revision !== previous?.revision) productionPage?.updateBoard();
   if (state.board) localStorage.setItem("director.project", state.board.id);
   else localStorage.removeItem("director.project");
+  return true;
 }
-async function selectBoard(id) {
+async function updateBoards() {
+  projectDrawerRefresh?.abort();
+  const update = loadBoards();
+  boardUpdate = update;
+  try {
+    await update;
+  } finally {
+    if (boardUpdate === update) boardUpdate = null;
+  }
+}
+async function refreshProjectDrawer() {
+  if (state.left !== "projects") return;
+  projectDrawerRefresh?.abort();
+  const controller = new AbortController();
+  const { signal } = controller;
+  projectDrawerRefresh = controller;
+  try {
+    while (boardUpdate) {
+      await boardUpdate.catch(() => {});
+      if (signal.aborted) return;
+    }
+    if (await loadBoards({ directoryOnly: true, signal })) renderLeftSidebar();
+  } catch (error) {
+    if (!signal.aborted) throw error;
+  } finally {
+    if (projectDrawerRefresh === controller) projectDrawerRefresh = null;
+  }
+}
+function refreshVisibleProjects() {
+  if (document.hidden || (projectDrawerRefresh && !projectDrawerRefresh.signal.aborted)) return;
+  refreshProjectDrawer().catch(() => {});
+}
+async function selectBoard(id, { refreshMedia = false } = {}) {
+  const request = ++boardSelectionRequest;
   const { board, active } = await api("/api/studio/boards/" + id);
+  if (request !== boardSelectionRequest) return true;
   if (!active) return false;
+  let mediaError = false;
+  if (refreshMedia) {
+    try {
+      await refreshDesk();
+    } catch {
+      mediaError = true;
+    }
+    if (request !== boardSelectionRequest) return true;
+  }
+  const cached = state.boards.find(item => item.id === id);
+  if (cached?.revision > board.revision && !state.activeBoardIds.has(id)) return false;
   rememberBoard(board);
-  state.board = state.boards.find(item => item.id === id);
+  const refreshed = state.boards.find(item => item.id === id) || board;
+  if (state.board?.id !== id || state.board.revision < refreshed.revision) state.board = refreshed;
   localStorage.setItem("director.project", id);
   await sidebars();
   if (["film", "canvas"].includes(state.page)) await route();
+  if (mediaError) toast("Project opened. Couldn’t refresh local media.");
   return true;
 }
 async function shotPins(ids, start = 0, position, requireActive = false) {
@@ -270,29 +349,48 @@ function nav() {
     (b) =>
       (b.onclick = guard(async () => {
         state.left = state.left === b.dataset.left ? "" : b.dataset.left;
+        if (b.dataset.left === "projects") {
+          renderLeftSidebar();
+          if (state.left === "projects") await refreshProjectDrawer();
+          return;
+        }
         if (state.left === "chat") state.chatFloat = false;
         await sidebars();
       })),
   );
 }
-async function sidebars() {
-  nav();
-  const left = $("#left-panel"),
-    right = $("#right-panel"),
-    floating = $("#chat-float-panel");
+function renderLeftSidebar() {
+  const left = $("#left-panel");
+  if (state.left !== "projects") projectDrawerRefresh?.abort();
   left.hidden = !state.left;
-  right.hidden = !state.canvasOpen;
-  updateDock();
-  floating.hidden = !state.chatFloat;
   document.body.classList.toggle("left-open", !left.hidden);
-  document.body.classList.toggle("right-open", !right.hidden);
-  if (state.left === "projects") mountProjectSidebar(left, ctx, newProject);
-  if (state.left === "chat") mountWorkspaceChat(left, "sidebar");
-  if (state.left)
+  for (const button of $$("[data-left]", $("#nav")))
+    button.setAttribute("aria-expanded", String(state.left === button.dataset.left));
+  if (state.left === "projects") {
+    mountProjectSidebar(left, ctx, newProject);
+    $(".shut", left).onclick = () => {
+      state.left = "";
+      renderLeftSidebar();
+      $('[data-left="projects"]', $("#nav"))?.focus({ preventScroll: true });
+    };
+  }
+  if (state.left === "chat") {
+    mountWorkspaceChat(left, "sidebar");
     $(".shut", left).onclick = () => {
       state.left = "";
       sidebars();
     };
+  }
+}
+async function sidebars() {
+  nav();
+  renderLeftSidebar();
+  const right = $("#right-panel"),
+    floating = $("#chat-float-panel");
+  right.hidden = !state.canvasOpen;
+  updateDock();
+  floating.hidden = !state.chatFloat;
+  document.body.classList.toggle("right-open", !right.hidden);
   if (!right.hidden) mountCanvasDrawer(right, ctx);
   if (!floating.hidden) mountWorkspaceChat(floating, "floating");
   $("#float-chat").setAttribute("aria-expanded", String(state.chatFloat));
@@ -396,6 +494,11 @@ $(".skip").onclick = (event) => {
   root.focus();
 };
 window.addEventListener("hashchange", () => route());
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) projectDrawerRefresh?.abort();
+  else refreshVisibleProjects();
+});
+window.addEventListener("focus", refreshVisibleProjects);
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("#dialog").open) {
     state.chatFloat = false;

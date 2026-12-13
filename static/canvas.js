@@ -1,3 +1,4 @@
+import { connectTiming, EDIT_FPS, MIN_SECONDS, formatSeconds, timelineSummary } from "./shot-timing.js";
 import { liveSession } from "./live-session.js";
 import {mountSharing} from "./sharing.js";
 import { takePlayer } from "./take-player.js";
@@ -80,8 +81,9 @@ function frameEditor(ctx, id) {
   const linkedClip = ctx.state.desk.clips[takeId];
   const box = modal(
     f.type === "note" ? "Canvas note" : "Shot direction",
-    `<form class="stack">${source(f) ? `<img class="edit-still" src="${h(source(f))}" alt="">` : ""}<label>Title<input name="title" required value="${h(f.title)}"></label><label>Direction<textarea name="notes" rows="3">${h(f.notes)}</textarea></label>${f.type !== "note" ? `<label>Motion prompt<textarea name="prompt" rows="2">${h(f.prompt)}</textarea></label><div class="form-grid"><label>Duration (seconds)<input type="number" name="duration" value="${h(f.duration)}" min=".1" max="30" step="any" required></label><label>Sequence position<input type="number" min="1" max="${board.frames.length}" name="position" value="${index + 1}"></label></div>` : ""}<div class="form-grid"><label>Canvas X<input type="number" name="x" value="${h(f.x)}" step="any"></label><label>Canvas Y<input type="number" name="y" value="${h(f.y)}" step="any"></label></div><div class="row spread"><button type="button" class="quiet" data-remove>Unpin</button><button class="primary">Save changes</button></div></form>`,
+    `<form class="stack">${source(f) ? `<img class="edit-still" src="${h(source(f))}" alt="">` : ""}<label>Title<input name="title" required value="${h(f.title)}"></label><label>Direction<textarea name="notes" rows="3">${h(f.notes)}</textarea></label>${f.type !== "note" ? `<label>Motion prompt<textarea name="prompt" rows="2">${h(f.prompt)}</textarea></label><div class="form-grid shot-timing"><label>Duration (seconds)<input type="number" name="duration" value="${h(f.duration)}" min="${MIN_SECONDS}" max="30" step="any" required></label><label>Frames at ${EDIT_FPS} fps<input type="number" name="frames" min="1" max="${30 * EDIT_FPS}" step="1" required></label><label>Sequence position<input type="number" min="1" max="${board.frames.length}" name="position" value="${index + 1}"></label></div>` : ""}<div class="form-grid"><label>Canvas X<input type="number" name="x" value="${h(f.x)}" step="any"></label><label>Canvas Y<input type="number" name="y" value="${h(f.y)}" step="any"></label></div><div class="row spread"><button type="button" class="quiet" data-remove>Unpin</button><button class="primary">Save changes</button></div></form>`,
   );
+  if (f.type !== "note") connectTiming($("[name=duration]", box), $("[name=frames]", box));
   if (linkedClip) {
     const link = document.createElement("a");
     link.textContent = f.production_take ? "Play linked take" : "Play pinned clip";
@@ -143,7 +145,7 @@ function miniFrames(frames) {
   return frames
     .map(
       (f, i) =>
-        `<button class="mini-frame" data-edit="${h(f.id)}">${source(f) ? `<img draggable="false" src="${h(source(f))}" alt="">` : icon("book")}<span><small>${f.type === "note" ? "Note" : String(i + 1).padStart(2, "0") + " / " + h(f.duration) + "s"}</small><strong>${h(f.title)}</strong></span></button>`,
+        `<button class="mini-frame" data-edit="${h(f.id)}">${source(f) ? `<img draggable="false" src="${h(source(f))}" alt="">` : icon("book")}<span><small>${f.type === "note" ? "Note" : String(i + 1).padStart(2, "0") + " / " + formatSeconds(f.duration) + "s"}</small><strong>${h(f.title)}</strong></span></button>`,
     )
     .join("");
 }
@@ -159,12 +161,7 @@ function mountCanvasDrawer(el, ctx) {
     $("[data-new-project]", el).onclick = () => newProject(ctx);
     return;
   }
-  el.innerHTML = `<header class="panel-head"><h2>Canvas</h2><button type="button" data-open-shot-links>ShotDeck links</button><button class="icon-btn" data-close aria-label="Close canvas">${icon("close")}</button></header><h3 class="drawer-title">${h(b.title)}</h3><p class="muted">${b.frames.length} pinned / ${b.frames
-    .filter((f) => f.type !== "note")
-    .reduce((n, f) => n + Number(f.duration), 0)
-    .toFixed(
-      1,
-    )} s</p><div class="drawer-drop" data-drop><div class="mini-list">${miniFrames(b.frames)}</div><p class="drop-hint">Drop shots here</p></div><button class="wide-button" data-expand>Open full canvas ${icon("arrow")}</button><button class="wide-button" data-produce>${icon("film")} Production</button>`;
+  el.innerHTML = `<header class="panel-head"><h2>Canvas</h2><button type="button" data-open-shot-links>ShotDeck links</button><button class="icon-btn" data-close aria-label="Close canvas">${icon("close")}</button></header><h3 class="drawer-title">${h(b.title)}</h3><p class="muted">${b.frames.length} pinned / ${timelineSummary(b.frames)}</p><div class="drawer-drop" data-drop><div class="mini-list">${miniFrames(b.frames)}</div><p class="drop-hint">Drop shots here</p></div><button class="wide-button" data-expand>Open full canvas ${icon("arrow")}</button><button class="wide-button" data-produce>${icon("film")} Production</button>`;
   $("[data-close]", el).onclick = () => {
     ctx.state.canvasOpen = false;
     ctx.sidebars();
@@ -387,7 +384,7 @@ async function mountCanvas(el, ctx) {
     $("[data-live]", el).onclick = () => liveSession(ctx, b);
     return;
   }
-  el.innerHTML = `<header class="page-head"><div><h1>${h(b.title)}</h1><p class="subhead">${b.frames.length} items on canvas</p></div><button data-settings>Project settings</button></header><div class="canvas-tools row"><button data-note>${icon("plus")} Note</button><button data-share>Export</button><button data-import>Import project</button><button data-live>Live review</button><button data-sheet>Sequence</button><label>Zoom <select data-zoom><option value=".5">50%</option><option value=".75" selected>75%</option><option value="1">100%</option></select></label><button class="primary" data-film>${icon("film")} Produce film</button></div><div class="stage-view"><div class="stage-inner"><div class="stage"></div></div></div><div class="sequence" hidden><h2>Sequence</h2><div class="mini-list">${miniFrames(b.frames)}</div></div>`;
+  el.innerHTML = `<header class="page-head"><div><h1>${h(b.title)}</h1><p class="subhead"><span>${b.frames.length} items on canvas</span> · ${timelineSummary(b.frames)}</p></div><button data-settings>Project settings</button></header><div class="canvas-tools row"><button data-note>${icon("plus")} Note</button><button data-share>Export</button><button data-import>Import project</button><button data-live>Live review</button><button data-sheet>Sequence</button><label>Zoom <select data-zoom><option value=".5">50%</option><option value=".75" selected>75%</option><option value="1">100%</option></select></label><button class="primary" data-film>${icon("film")} Produce film</button></div><div class="stage-view"><div class="stage-inner"><div class="stage"></div></div></div><div class="sequence" hidden><h2>Sequence</h2><div class="mini-list">${miniFrames(b.frames)}</div></div>`;
   const viewport = $(".stage-view", el),
     inner = $(".stage-inner", el),
     stage = $(".stage", el);
