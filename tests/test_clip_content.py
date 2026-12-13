@@ -36,7 +36,7 @@ class ClipContentTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         self.catalog = Catalog(self.root)
         self.desk = Desk(self.root, self.catalog)
         self.model = Model()

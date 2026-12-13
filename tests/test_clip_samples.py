@@ -74,7 +74,13 @@ class ClipSampleTests(unittest.TestCase):
 
     def test_player_positions_include_the_offset_of_a_delayed_video_stream(self):
         self.encode("-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=4", "-itsoffset", "1",
-                    "-f", "lavfi", "-i", "color=red:s=160x90:r=10:d=2", "-map", "1:v:0", "-map", "0:a:0")
+                    "-f", "lavfi", "-i", "color=red:s=160x90:r=10:d=2", "-map", "1:v:0", "-map", "0:a:0",
+                    "-fps_mode:v", "passthrough")
+        # Older encoders otherwise duplicate the first second, erasing the fixture's delay.
+        offset = subprocess.check_output([
+            FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=start_time",
+            "-of", "csv=p=0", str(self.path)], timeout=5)
+        self.assertAlmostEqual(float(offset), 1.0, delta=.01)
         samples = clip_samples.sample(self.path)
         self.assertEqual(len(samples), 4)
         for (seconds, _), target in zip(samples, (1.2, 1.74, 2.26, 2.8)):
