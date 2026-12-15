@@ -187,7 +187,8 @@ class GameBrainExchangeTests(unittest.TestCase):
 
     def test_pending_recovery_keeps_valid_notes_after_incompatible_receipts(self):
         snapshot = self.exchange.freeze(self.board, self.payload)
-        studio = SimpleNamespace(root=self.root, lock=RLock(), handle=Mock(return_value={"active": True, "board": self.board}))
+        studio = SimpleNamespace(root=self.root, lock=RLock(), state={"jobs": []},
+                                 handle=Mock(return_value={"active": True, "board": self.board}))
         path = f"/api/gamebrain/{'a' * 32}/check"
         digest = snapshot["sha256"]
         original = self.note(snapshot, note_id="QA-manual_A")

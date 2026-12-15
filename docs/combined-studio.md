@@ -43,7 +43,13 @@ Use a recent browser that resolves private subdomains of localhost. The GameBrai
 
 Only the selected titles, typed cues, integer frames, aspect ratio, opaque identifiers and revision information go to the storyboard. Board files, chat, knowledge sources, original media, provider sessions and private file paths stay out of the sequence. **Download exact JSON** preserves the bytes under the displayed SHA-256 digest. Treat that file as private if its text is private.
 
-A storyboard supports 1–12 placements at 24 fps in 16:9 or 9:16. Split longer boards into sequences. A placement can hold 1–1,440 frames. Notes and missing references are excluded from shot selection. Reusing a shot preserves two distinct placement IDs. GameBrain converts cumulative boundaries to milliseconds. Rough cuts require pinned footage matching the order and trim durations, with at least 100 ms per clip. A reference is not proof of an approved production take. Use GameBrain’s private footage tools to add production media deliberately.
+A storyboard supports 1–12 placements at 24 fps in 16:9 or 9:16. Split longer boards into sequences. A placement can hold 1–1,440 frames. Notes are excluded from shot selection. Reusing a shot preserves two distinct placement IDs. GameBrain converts cumulative boundaries to milliseconds. Rough cuts require pinned footage matching the order and trim durations, with at least 100 ms per clip.
+
+### Turn a finished Director render into an editable GameBrain cut
+
+Render the whole board at 24 fps in Director. Use the same saved board revision, aspect ratio, shot order and durations as the frozen sequence. In **GameBrain**, choose **Check again**, then **Review a matching Director render**. Play the film and verify the picture and sound. **Copy film and pin footage** copies that entire MP4 into the private project. GameBrain stores one trim per placement in a new storyboard version. Choose **Open GameBrain storyboard** and **Create rough cut**. Reviews can still refer back to the original frames.
+
+This optional step accepts a verified MP4 up to 512 MiB and 10 minutes. It cannot replace partial or different pins. If the canvas has changed or only a subset was sent, use the native footage controls or render and freeze a matching sequence. One continuous soundtrack stays baked into the MP4. The original edit, credits and manifest stay in Director.
 
 When a local edit overlaps a new Director revision, inspect both versions and reconcile the cue before resending. If a receipt is interrupted, reopen its revision and use **Check again**. This checks up to 25 confirmed notes at once and reports any incompatible notes kept in GameBrain. Repeating a receipt cannot create a second copy.
 

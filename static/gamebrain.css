@@ -115,6 +115,11 @@
 .gb-pairing select { min-height: 44px; }
 .gb-live-list { margin: 0; padding-inline-start: 17px; }
 .gb-live-review summary { cursor: pointer; padding-block: 10px; min-height: 44px; }
+.gb-render { padding: 0 10px; background: var(--pane); border: 1px solid var(--edge); border-radius: 6px; }
+.gb-render summary { cursor: pointer; min-height: 44px; padding-block: 10px; }
+.gb-render form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.gb-render video { width: 100%; max-height: 260px; background: #080808; }
+.gb-render select { max-width: 100%; }
 .gb-coach > summary { cursor: pointer; padding-block: 9px; min-height: 44px; }
 .gb-coach-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 122px), 1fr)); gap: 8px; width: 100%; }
 .gb-coach-context { display: grid; gap: 5px; width: 100%; border-inline-start: 2px solid var(--edge); padding-inline-start: 8px; font-size: .87rem; }

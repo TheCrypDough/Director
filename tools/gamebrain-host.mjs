@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -10,6 +10,9 @@ const markerValue = 'director.gamebrain.workspace/1\n';
 const databaseName = 'studio.sqlite';
 const opaqueId = /^[a-z][a-z0-9_]{1,47}$/u;
 const reviewId = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
+const exportName = /^[a-f0-9]{32}\.mp4$/u;
+const sha256Pattern = /^[a-f0-9]{64}$/u;
+const libraryVersionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const invalidReviewText = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\uD800-\uDFFF]/u;
 const snapshotLimit = 64 * 1024;
 const sourceFields = { title: 'title', picture: 'picture', sound: 'notes' };
@@ -227,7 +230,9 @@ function mergeField(base, native, next, conflict) {
 
 function makeStore(db, toolkit) {
   const readProject = id => db.prepare('SELECT id FROM project WHERE id = ?').get(id);
-  const boards = toolkit.createStoryboardStore(db, operation => operation(), readProject, () => undefined);
+  const inBatch = operation => operation();
+  const boards = toolkit.createStoryboardStore(db, inBatch, readProject, () => undefined);
+  const library = toolkit.createLibraryStore(db, inBatch, readProject);
   const owner = project => db.prepare(`SELECT b.project_id, p.media AS project_kind FROM director_bridge_project b
     JOIN project p ON p.id = b.project_id WHERE b.source_project = ?`).get(project);
   const pairing = (project, sequence) => db.prepare(`SELECT s.*, b.project_id, p.media AS project_kind FROM director_bridge_sequence s
@@ -237,6 +242,11 @@ function makeStore(db, toolkit) {
     'SELECT * FROM director_bridge_snapshot WHERE board_id = ? AND revision = ?').get(boardId, revision);
   const placements = boardId => new Map(db.prepare('SELECT * FROM director_bridge_placement WHERE board_id = ?')
     .all(boardId).map(item => [item.placement, item]));
+
+  function insertBoardVersion(id, version, content) {
+    db.prepare('INSERT INTO storyboard_version (storyboard_id, version, content, saved_at) VALUES (?, ?, ?, ?)')
+      .run(id, version, JSON.stringify(content), new Date().toISOString());
+  }
 
   function plan(incoming, link) {
     const { source } = incoming;
@@ -405,8 +415,7 @@ function makeStore(db, toolkit) {
     // one native version so an interrupted import cannot expose partial choices.
     const content = { title: source.placements[0].title.trim(), intent, ...native,
       format: state.nextFormat ?? formats[source.format], shots };
-    db.prepare('INSERT INTO storyboard_version (storyboard_id, version, content, saved_at) VALUES (?, ?, ?, ?)')
-      .run(link.board_id, nativeVersion, JSON.stringify(content), time);
+    insertBoardVersion(link.board_id, nativeVersion, content);
     db.prepare(`INSERT INTO director_bridge_snapshot (board_id, revision, sha256, source, native_version, version_token, review_token)
       VALUES (?, ?, ?, ?, ?, ?, ?)`).run(link.board_id, source.revision, sha256, raw, nativeVersion, token('v'), token('rv'));
     db.prepare('UPDATE director_bridge_sequence SET latest_revision = ? WHERE board_id = ?').run(source.revision, link.board_id);
@@ -461,7 +470,60 @@ function makeStore(db, toolkit) {
     return { notes, after: page.at(-1)?.note ?? (cursor ? after : null), more: rows.length > 25 };
   }
 
-  return { pairing, plan, pendingStatus, importedStatus, importSnapshot, returnReview, pendingReviews };
+  function renderTarget(incoming, { expectedVersion, mediaSha256 }) {
+    const { project, sequence, revision, format } = incoming.source;
+    const state = plan(incoming, pairing(project, sequence));
+    requireExchange(state.status === 'imported', 'unknown_snapshot', 'Import this frozen storyboard before pinning its render.');
+    const { link, current, mapping } = state;
+    requireExchange(link.latest_revision === revision, 'stale_snapshot', 'Open the latest imported Director revision before pinning footage.');
+    requireExchange(current.version === expectedVersion, 'stale_version',
+      'The GameBrain storyboard changed. Refresh its latest version before pinning footage.',
+      { latestStoryboardVersion: current.version });
+
+    const timed = timePlacements(incoming.source);
+    const expectedOrder = timed.map(item => mapping.get(item.placement).native_id);
+    requireExchange(isDeepStrictEqual(expectedOrder, current.shots.map(shot => shot.id)) && current.format === formats[format],
+      'render_order', 'Restore the frozen Director shot order and frame format before pinning this render.');
+    const trims = timed.map(({ startMs, endMs }) => {
+      try {
+        return toolkit.clipTimes({ start: String(startMs / 1000), end: String(endMs / 1000) });
+      } catch {
+        throw new ExchangeError('render_trim', 'Each frozen placement needs at least 100 ms for a GameBrain footage trim.');
+      }
+    });
+
+    const videos = current.shots.map(shot => shot.video);
+    const first = videos[0];
+    let existing;
+    if (videos.some(Boolean)) {
+      requireExchange(first && videos.every((video, index) => video && video.id === first.id && video.sha256 === mediaSha256 &&
+        video.start === trims[index][0] && video.end === trims[index][1]), 'render_conflict',
+      'The storyboard already has different or partial footage. Keep the existing takes or clear them before using this render.');
+      existing = library.videoSource(link.project_id, first.id, { optional: true });
+      requireExchange(existing?.sha256 === mediaSha256 && libraryVersionId.test(existing.version_id), 'render_conflict',
+        'The matching footage is no longer pinned to this GameBrain project.');
+    }
+    return { state, trims, existing };
+  }
+
+  function attachApprovedRender(incoming, target, snapshot) {
+    const { state, trims } = target;
+    const { link, current } = state;
+    const { id, version, saved_at, ...content } = current;
+    const title = 'Director render · ' + current.title;
+    const saved = library.save(null, { title: title.slice(0, 120), label: 'Approved Director render', tool: 'Director' }, snapshot);
+    library.pin(link.project_id, saved.assetId, saved.versionId);
+    const video = boards.page(link.project_id, link.board_id, version).footage.find(take => take.id === saved.versionId);
+    requireExchange(video, 'render_conflict', 'GameBrain could not pin the approved render to this project.');
+    const shots = content.shots.map((shot, index) => ({ ...shot, video: { ...video, start: trims[index][0], end: trims[index][1] } }));
+    // Native save/add operations create one version per shot. Save every trim
+    // together in the transaction that creates and pins the Library version.
+    insertBoardVersion(id, version + 1, { ...content, shots });
+    return { ...saved, status: { ...importedStatus(incoming, { ...state, current: boards.get(link.project_id, id) }, false),
+      renderUnchanged: false } };
+  }
+
+  return { pairing, plan, pendingStatus, importedStatus, importSnapshot, returnReview, pendingReviews, renderTarget, attachApprovedRender };
 }
 
 function preview(timed, nativeShot, toolkit, pins) {
@@ -487,20 +549,81 @@ function preview(timed, nativeShot, toolkit, pins) {
     previewStatus: previewReasons.length ? 'blocked' : 'ready', previewReasons };
 }
 
+async function verifyDirectory(path, allowMissing, error) {
+  const info = await statIfExists(path);
+  if (!info && allowMissing) return;
+  if (!info?.isDirectory() || relative(path, await realpath(path)) !== '') throw error;
+}
+
+function openRenderFile(path, toolkit, error) {
+  return toolkit.regularFile(path).catch(() => { throw error; });
+}
+
+async function pinRender(db, toolkit, directory, incoming, request) {
+  const store = makeStore(db, toolkit);
+  const lookup = () => store.renderTarget(incoming, request);
+  const before = transaction(db, false, lookup);
+  const exports = join(dirname(directory), 'exports');
+  const filename = basename(request.mediaPath);
+  const renderPath = join(exports, filename);
+  const invalidPath = new ExchangeError('render_path', 'Choose a finished MP4 in this Director workspace’s exports folder.');
+  requireExchange(exportName.test(filename) && relative(renderPath, request.mediaPath) === '', 'render_path', invalidPath.message);
+  await verifyDirectory(exports, false, invalidPath);
+  const { handle, info } = await openRenderFile(renderPath, toolkit, invalidPath);
+  const storageDirectory = join(directory, 'library');
+  const mismatch = new ExchangeError('render_integrity', 'The render bytes no longer match the approved SHA-256.');
+
+  try {
+    requireExchange(info.nlink === 1, 'render_path', invalidPath.message);
+    requireExchange(info.size > 0 && info.size <= toolkit.maxLibraryFileBytes, 'render_size', 'Use a non-empty MP4 up to 512 MiB.');
+    const invalidLibrary = new ExchangeError('render_storage', 'The private GameBrain Library storage is unavailable.');
+    await verifyDirectory(storageDirectory, !before.existing, invalidLibrary);
+    if (before.existing) {
+      const stored = await openRenderFile(join(storageDirectory, before.existing.version_id), toolkit, invalidLibrary);
+      try {
+        requireExchange(stored.info.nlink === 1 && stored.info.size === info.size && stored.info.size === before.existing.size,
+          'render_storage', invalidLibrary.message);
+        const selected = await toolkit.fingerprintFile(handle, info);
+        const retained = await toolkit.fingerprintFile(stored.handle, stored.info);
+        if (selected.sha256 !== request.mediaSha256) throw mismatch;
+        requireExchange(retained.sha256 === request.mediaSha256, 'render_storage', invalidLibrary.message);
+      } finally {
+        await stored.handle.close();
+      }
+      return transaction(db, false, () => ({ ...store.importedStatus(incoming, lookup().state, true), renderUnchanged: true }));
+    }
+
+    const files = toolkit.createLibraryFiles({ storageDirectory });
+    // The native file intake verifies identity/size and hashes the copy before
+    // invoking the transaction. It discards the copy if the transaction fails.
+    const pinned = await files.retainRender(handle, info, { id: randomUUID(), type: 'video/mp4', sha256: request.mediaSha256 },
+      snapshot => transaction(db, true, () => store.attachApprovedRender(incoming, lookup(), snapshot)), 'director-render.mp4');
+    return pinned.status;
+  } catch (error) {
+    if (error instanceof toolkit.StudioError && error.status === 409) throw mismatch;
+    throw error;
+  } finally {
+    await handle.close();
+  }
+}
+
 async function loadToolkit(sourceRoot) {
   const load = file => import(pathToFileURL(join(sourceRoot, 'src', file)).href);
-  const [studio, boards, content, fields, creator, canvas] = await Promise.all(['studio-store.mjs', 'storyboard-store.mjs',
-    'content-store.mjs', 'studio-fields.mjs', 'creator-store.mjs', 'live-canvas.mjs'].map(load));
+  const [studio, boards, content, fields, creator, canvas, library, files, studioFiles, media] = await Promise.all([
+    'studio-store.mjs', 'storyboard-store.mjs', 'content-store.mjs', 'studio-fields.mjs', 'creator-store.mjs', 'live-canvas.mjs',
+    'library-store.mjs', 'library-files.mjs', 'studio-files.mjs', 'private-media.mjs'].map(load));
   return { openStudio: studio.openStudio, createStoryboardStore: boards.createStoryboardStore,
     maxStoryboardShots: boards.maxStoryboardShots, clipTimes: content.clipTimes,
-    required: fields.required, ensureCreatorProfile: creator.ensureCreatorProfile, noteLimit: canvas.noteLimit };
+    required: fields.required, ensureCreatorProfile: creator.ensureCreatorProfile, noteLimit: canvas.noteLimit, StudioError: fields.StudioError,
+    createLibraryStore: library.createLibraryStore, createLibraryFiles: files.createLibraryFiles, maxLibraryFileBytes: files.maxLibraryFileBytes,
+    regularFile: studioFiles.regularFile, fingerprintFile: media.fingerprintFile };
 }
 
 async function main(sourceArgument, workspaceArgument, request) {
   requireExchange(typeof sourceArgument === 'string' && isAbsolute(sourceArgument) &&
     typeof workspaceArgument === 'string' && isAbsolute(workspaceArgument), 'configuration',
   'Provide absolute paths to the GameBrain source and isolated workspace.');
-  requireExchange(request && ['init', 'status', 'import', 'review', 'pending'].includes(request.action), 'unknown_action',
+  requireExchange(request && ['init', 'status', 'import', 'review', 'pending', 'pinRender'].includes(request.action), 'unknown_action',
     'Choose a studio exchange action.');
   requireExchange(request.action !== 'import' || request.projectKind === undefined || ['film', 'game'].includes(request.projectKind),
     'invalid_project_kind', 'Choose a private standalone film or game cinematic.');
@@ -510,6 +633,14 @@ async function main(sourceArgument, workspaceArgument, request) {
     'invalid_known_notes', 'Pass the acknowledged note IDs for this frozen Director revision.');
     requireExchange(request.after == null || (typeof request.after === 'string' && reviewId.test(request.after)),
       'invalid_notes_cursor', 'Pass the last review note ID for this frozen Director revision.');
+  }
+  if (request.action === 'pinRender') {
+    requireExchange(Number.isSafeInteger(request.expectedVersion) && request.expectedVersion > 0, 'invalid_version',
+      'Open the current GameBrain storyboard version before pinning footage.');
+    requireExchange(typeof request.mediaPath === 'string' && isAbsolute(request.mediaPath), 'render_path',
+      'Choose a finished MP4 in this Director workspace’s exports folder.');
+    requireExchange(typeof request.mediaSha256 === 'string' && sha256Pattern.test(request.mediaSha256), 'render_integrity',
+      'Supply the approved render’s SHA-256.');
   }
   const sourceRoot = await realpath(sourceArgument);
   const toolkit = await loadToolkit(sourceRoot);
@@ -523,20 +654,27 @@ async function main(sourceArgument, workspaceArgument, request) {
     : { status: 'missing', projectKind: null, storyboardVersion: null, latestStoryboardVersion: null,
       ...(incoming && preview(timePlacements(incoming.source), () => undefined, toolkit)) };
   if (!target?.database && !initialize) {
-    requireExchange(readOnly, 'unknown_snapshot', 'Import this frozen revision before reviewing it.');
+    const message = request.action === 'pinRender' ? 'Import this frozen storyboard before pinning its render.'
+      : 'Import this frozen revision before reviewing it.';
+    requireExchange(readOnly, 'unknown_snapshot', message);
     return missing();
   }
   if (!target.database) toolkit.openStudio(target.filename, { stateDirectory: target.directory }).close();
   const db = new DatabaseSync(target.filename, { readOnly });
   try {
     db.exec('PRAGMA busy_timeout = 3000');
+    const hasBridge = () => db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'director_bridge_sequence'").get();
+    if (request.action === 'pinRender') {
+      requireExchange(hasBridge(), 'unknown_snapshot', 'Import this frozen storyboard before pinning its render.');
+      return await pinRender(db, toolkit, target.directory, incoming, request);
+    }
     return transaction(db, !readOnly, () => {
-      const hasBridge = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'director_bridge_sequence'").get();
-      if (!hasBridge && !initialize) {
+      const initialized = hasBridge();
+      if (!initialized && !initialize) {
         requireExchange(readOnly, 'unknown_snapshot', 'Import this frozen revision before reviewing it.');
         return missing();
       }
-      if (initialize && !hasBridge) db.exec(schema);
+      if (initialize && !initialized) db.exec(schema);
       if (request.action === 'init') return { status: 'ready' };
       const store = makeStore(db, toolkit);
       let snapshot = incoming;

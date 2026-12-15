@@ -475,7 +475,7 @@ async function route() {
         localStorage.setItem("director.project", id);
         if (review) anchor = { sha256: review[1], placement: review[2] };
         else if (destination[1] === "canvas") {
-          history.replaceState(null, "", "#library");
+          history.replaceState(null, "", "#library?collection=all");
           state.canvasOpen = true;
         } else history.replaceState(null, "", "#film");
       } catch (error) { toast(error.message); }

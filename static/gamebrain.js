@@ -230,11 +230,14 @@ export function openGameBrain(ctx) {
     const latest = result?.latestStoryboardPath && result.latestStoryboardPath !== result.storyboardPath;
     const previewReasons = result?.latestPreviewReasons ?? result?.previewReasons;
     const blocked = (result?.latestPreviewStatus ?? result?.previewStatus) === "blocked";
+    const canPin = imported && blocked && !state.busy && !result.latestPlacements?.some(row => row.hasFootage);
+    const renders = canPin ? result.matchingRenders?.filter(movie => /^[a-f0-9]{32}$/.test(movie.id)) || [] : [];
     const messages = {
       missing: "Ready to send to the private GameBrain workspace on this computer.",
       update: "This frozen revision can update the current storyboard.",
       conflict: "Director and GameBrain both changed this storyboard. Resolve the changes in GameBrain and check again.",
-      imported: `Sent to GameBrain · storyboard version ${result?.storyboardVersion != null ? shortId(String(result.storyboardVersion)) : "saved"}.`,
+      imported: latest ? `Storyboard v${result.latestStoryboardVersion} · Original handoff v${result.storyboardVersion}` :
+        `Sent to GameBrain · storyboard version ${result?.storyboardVersion ?? "saved"}.`,
     };
     live.innerHTML = `<h4>GameBrain storyboard</h4>
       <p class="gb-meta${state?.error || conflict ? " gb-error" : ""}" role="status">${h(state?.error || (state?.busy ? "Checking the local storyboard…" : messages[result?.status]) || "Check the local studio before sending this revision.")}</p>
@@ -243,7 +246,17 @@ export function openGameBrain(ctx) {
       ${needsDestination ? `<label class="gb-pairing">Production destination<select data-project-kind ${state.busy ? "disabled" : ""}>${Object.entries(projectKinds).map(([kind, label]) => `<option value="${kind}">${label}</option>`).join("")}</select></label>` : projectKinds[result?.projectKind] ? `<p class="gb-meta">Production destination · ${projectKinds[result.projectKind]}</p>` : ""}
       ${conflict && result.conflicts?.length ? `<ul class="gb-live-list">${result.conflicts.map((item) => `<li>${h(typeof item === "string" ? item : item.reason || "Storyboard changes overlap.")}</li>`).join("")}</ul>` : ""}
       ${result?.status === "update" && (changes?.removed?.length || changes?.reordered) ? `<p class="gb-callout">${changes.removed?.length ? `${changes.removed.length} ${changes.removed.length === 1 ? "placement will be removed" : "placements will be removed"}. ` : ""}${changes.reordered ? "Placement order will change." : ""}</p>` : ""}
-      ${imported && previewReasons?.length ? `<details class="gb-details" ${blocked ? "open" : ""}><summary>${blocked ? "Rough cut is blocked" : "Rough cut readiness"}</summary><ul class="gb-live-list">${previewReasons.map((reason) => `<li>${h(reason)}</li>`).join("")}</ul></details>` : ""}
+      ${imported && previewReasons?.length ? `<details class="gb-details"><summary>${blocked ? "What’s missing for the rough cut?" : "Rough cut readiness"}</summary><ul class="gb-live-list">${previewReasons.map((reason) => `<li>${h(reason)}</li>`).join("")}</ul></details>` : ""}
+      ${imported && !blocked ? '<p class="gb-meta" data-ready>Footage matches this cut. Open the storyboard to create a rough cut.</p>' : ""}
+      ${renders.length ? `<details class="gb-render">
+        <summary>Review a matching Director render</summary>
+        <form data-footage>
+          <label>Finished film<select name="render">${renders.map(movie => `<option value="${movie.id}">${h(movie.width)} × ${h(movie.height)} · ${h(movie.frames)} frames · ${h(new Date(movie.created).toLocaleString())}</option>`).join("")}</select></label>
+          <video controls playsinline preload="metadata" aria-label="Matching Director render"></video>
+          <p class="gb-meta">This copies the entire MP4, including sound, to the private GameBrain project and pins one trim per placement. The original storyboard stays available.</p>
+          <button type="submit">Copy film and pin footage</button>
+          <p role="status" data-pin-status></p>
+        </form></details>` : ""}
       <div class="gb-actions">
         ${sendable ? `<button type="button" class="primary" data-publish ${state.busy ? "disabled" : ""}>Send to GameBrain</button>` : ""}
         ${result?.storyboardPath ? `<button type="button" class="${imported ? "primary" : ""}" data-open-storyboard>Open ${imported ? "GameBrain storyboard" : "current storyboard"}</button>` : ""}
@@ -253,6 +266,42 @@ export function openGameBrain(ctx) {
       </div>
       ${imported && result.receipt ? '<details class="gb-live-review" data-live-review><summary>Write a review note</summary><div data-review-form></div></details>' : ""}`;
     $("[data-check]", live).onclick = () => checkLive(snapshot, true);
+    const footage = $("[data-footage]", live);
+    if (footage) {
+      const pick = footage.elements.render;
+      const player = $("video", footage);
+      const details = footage.closest("details");
+      pick.onchange = () => { player.src = "/exports/" + pick.value + ".mp4"; };
+      details.ontoggle = () => {
+        if (details.open && !player.hasAttribute("src")) pick.onchange();
+        if (!details.open) player.pause();
+      };
+      footage.onsubmit = async event => {
+        event.preventDefault();
+        if (state.busy) return;
+        state.busy = true;
+        player.pause();
+        const status = $("[data-pin-status]", footage);
+        const controls = [pick, $("button", footage), $("[data-check]", live)];
+        controls.forEach(control => { control.disabled = true; });
+        recordStatus(status, "Verifying the film and its frame boundaries…");
+        try {
+          const pinned = await api("pin-render", { sha256, render: pick.value,
+            expectedVersion: result.latestStoryboardVersion, confirmed: true });
+          if (pinned.status !== "imported") throw Error("Check the storyboard before retrying.");
+          liveByDigest.set(sha256, {result: pinned});
+          if (!signal.aborted && revision.value === sha256) {
+            showLive(snapshot);
+            query("[data-open-storyboard]")?.focus();
+          }
+        } catch (error) {
+          recordStatus(status, error.message || "Check the latest version before retrying.", true);
+        } finally {
+          state.busy = false;
+          controls.forEach(control => { control.disabled = false; });
+        }
+      };
+    }
     const kind = $("[data-project-kind]", live);
     if (kind) {
       kind.value = pairingChoices.get(sha256) ?? "film";
@@ -504,7 +553,7 @@ export function openGameBrain(ctx) {
     const count = rows.at(-1).end;
     const current = snapshot.board_revision === board.revision;
     frozen.innerHTML = `<div class="gb-frozen-meta">
-      <strong>${h(shortId(packet.revision))}</strong><span>${h(packet.format)} · ${packet.placements.length} ${packet.placements.length === 1 ? "placement" : "placements"} · ${duration(count)}</span>
+      <strong>Canvas revision ${h(snapshot.board_revision)}</strong><span>${h(packet.format)} · ${packet.placements.length} ${packet.placements.length === 1 ? "placement" : "placements"} · ${duration(count)}</span>
       ${current ? "" : '<p>Frozen before the current canvas revision.</p>'}
     </div>
     <button type="button" data-download>${icon("save")} Download exact JSON</button>
@@ -551,7 +600,8 @@ export function openGameBrain(ctx) {
 
   function renderHistory(preferredDigest) {
     const previous = preferredDigest || revision.value;
-    revision.innerHTML = [...history.snapshots].reverse().map(({ packet, sha256 }) => `<option value="${h(sha256)}">${h(shortId(packet.revision))} · ${h(packet.format)}</option>`).join("");
+    revision.innerHTML = [...history.snapshots].reverse().map(({ packet, sha256 }, index) =>
+      `<option value="${h(sha256)}">Cut ${history.snapshots.length-index} · ${h(packet.placements[0].title)} · ${h(packet.format)}</option>`).join("");
     if (history.snapshots.some((snapshot) => snapshot.sha256 === previous)) revision.value = previous;
     query("[data-revision-control]").hidden = !history.snapshots.length;
     showRevision();

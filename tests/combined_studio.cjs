@@ -114,6 +114,21 @@ async function run() {
       assert(await el('#dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
     }
     await page.setViewportSize({width:1280,height:850});
+    if (kind==='game') {
+      await el('.gb-render summary').click();
+      await page.waitForFunction(()=>document.querySelector('[data-footage] video')?.duration===6.5);
+      await el('[data-footage] button').click();
+      await el('[data-ready]').waitFor();
+      await el('[data-open-storyboard]').click();
+      await page.waitForURL(/\/storyboards\/.+\/2$/);
+      assert.equal(await el('[data-director-review]').count(),3);
+      await page.getByRole('button',{name:'Create rough cut'}).click();
+      await page.waitForURL(/\/content\/cuts\/[a-f0-9-]+$/);
+      await page.getByText('Return to Director',{exact:false}).first().click();
+      await el('[data-ready]').waitFor();
+      assert.match(await el('[data-notes]').innerText(),/127/);
+      console.log('PASS verified private film → 3 pinned trims → native rough cut, original frame review retained');
+    }
     await el('[data-coach] summary').click();
     await el('[data-coach] [name=placement]').selectOption({index:2});
     await el('[data-coach-send]').click();

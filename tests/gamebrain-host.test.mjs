@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -14,13 +14,15 @@ const host = fileURLToPath(new URL('../tools/gamebrain-host.mjs', import.meta.ur
 const source = process.env.DIRECTOR_GAMEBRAIN_TEST_SOURCE || process.env.DIRECTOR_GAMEBRAIN_ROOT;
 const gamebrain = source ? resolve(source) : '';
 const skip = source ? false : 'Set DIRECTOR_GAMEBRAIN_ROOT to the local GameBrain checkout.';
+const skipRender = skip || (spawnSync('ffmpeg', ['-version']).error ? 'Install FFmpeg for the synthetic render fixture.' : false);
 
-async function fixture(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'director-gamebrain-test-'));
+async function fixture(t, isolatedMedia = false) {
+  const workspace = await mkdtemp(join(tmpdir(), 'director-gamebrain-test-'));
+  const directory = isolatedMedia ? join(workspace, 'gamebrain') : workspace;
   const stores = [];
   t.after(async () => {
     for (const store of stores) store.close();
-    await rm(directory, { recursive: true, force: true });
+    await rm(workspace, { recursive: true, force: true });
   });
   const snapshot = await readFile(join(gamebrain, 'fixtures', 'film', 'director', 'sequence.json'), 'utf8');
   const expected = JSON.parse(await readFile(join(gamebrain, 'fixtures', 'film', 'director', 'return.json'), 'utf8'));
@@ -62,7 +64,21 @@ async function fixture(t) {
     stores.push(store);
     return store;
   };
-  return { directory, filename, snapshot, expected, run, runAsync, inspect, open };
+  return { workspace, directory, filename, snapshot, expected, run, runAsync, inspect, open };
+}
+
+async function approvedRender(workspace, snapshot) {
+  const exports = join(workspace, 'exports');
+  await mkdir(exports);
+  const mediaPath = join(exports, `${randomUUID().replaceAll('-', '')}.mp4`);
+  const generated = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=32x32:r=24',
+    '-frames:v', '156', '-threads', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mediaPath],
+  { encoding: 'utf8' });
+  assert.ifError(generated.error);
+  assert.equal(generated.status, 0, generated.stderr);
+  const bytes = await readFile(mediaPath);
+  const mediaSha256 = createHash('sha256').update(bytes).digest('hex');
+  return { request: { action: 'pinRender', snapshot, expectedVersion: 1, mediaPath, mediaSha256 }, bytes };
 }
 
 test('imports a private native storyboard and returns an immutable A/B/A note after relaunch', { skip }, async t => {
@@ -287,6 +303,132 @@ test('overlapping cue changes preserve native edits, media and all stored versio
   assert.equal(saved.shots[0].video.id, asset.versionId);
   assert.equal(saved.shots[1].notes, 'Local hum.');
   assert.equal(saved.shots[0].picture, later.placements[0].picture);
+});
+
+test('an approved local MP4 pins all placements in one native version and is streamed privately', { skip: skipRender }, async t => {
+  const { workspace, directory, filename, snapshot, run, runAsync, inspect, open } = await fixture(t, true);
+  const { request, bytes } = await approvedRender(workspace, snapshot);
+  assert.equal(run(request).code, 'unknown_snapshot');
+  assert.equal(existsSync(filename), false);
+  const first = run({ action: 'import', snapshot });
+  assert.equal(first.ok, true, first.error);
+  const { projectId, storyboardId } = first;
+  const storageDirectory = join(directory, 'library');
+  const wrongFile = join(workspace, 'e'.repeat(32) + '.mp4');
+  await writeFile(wrongFile, bytes);
+  assert.equal(run({ ...request, mediaPath: wrongFile }).code, 'render_path');
+  const emptyFile = join(workspace, 'exports', 'e'.repeat(32) + '.mp4');
+  await writeFile(emptyFile, '');
+  assert.equal(run({ ...request, mediaPath: emptyFile }).code, 'render_size');
+  assert.equal(run({ ...request, mediaSha256: 'f'.repeat(64) }).code, 'render_integrity');
+  assert.deepEqual(await readdir(storageDirectory), []);
+
+  const db = new DatabaseSync(filename);
+  try {
+    db.exec(`CREATE TRIGGER abort_pin BEFORE INSERT ON storyboard_version WHEN NEW.version > 1
+      BEGIN SELECT RAISE(ABORT, 'Simulated storyboard write failure'); END;`);
+    assert.equal(run(request).ok, false);
+    assert.deepEqual(await readdir(storageDirectory), []);
+    assert.equal(inspect('SELECT count(*) n FROM project_library_version')[0].n, 0);
+    assert.equal(inspect('SELECT count(*) n FROM library_version')[0].n, 0);
+    assert.equal(inspect('SELECT count(*) n FROM storyboard_version')[0].n, 1);
+    db.exec('DROP TRIGGER abort_pin');
+  } finally {
+    db.close();
+  }
+
+  const contenders = await Promise.all([runAsync(request), runAsync(request)]);
+  const pinned = contenders.find(answer => answer.ok);
+  assert.equal(contenders.filter(answer => answer.ok).length, 1);
+  assert.equal(contenders.find(answer => !answer.ok).code, 'stale_version');
+  assert.equal(pinned.ok, true, pinned.error);
+  assert.equal(pinned.latestStoryboardVersion, 2);
+  assert.equal(pinned.storyboardVersion, 1);
+  assert.equal(pinned.latestPreviewStatus, 'ready');
+  assert.equal(pinned.renderUnchanged, false);
+  assert.deepEqual(pinned.receipt, first.receipt);
+  assert.equal(run(request).code, 'stale_version');
+  const retry = run({ ...request, expectedVersion: 2 });
+  assert.equal(retry.renderUnchanged, true);
+  assert.equal(retry.latestStoryboardVersion, 2);
+  assert.equal(inspect('SELECT count(*) n FROM library_version')[0].n, 1);
+  assert.equal(inspect('SELECT count(*) n FROM storyboard_version')[0].n, 2);
+
+  const studio = open();
+  const board = studio.storyboards.get(projectId, storyboardId);
+  assert.ok(studio.storyboards.get(projectId, storyboardId, 1).shots.every(shot => !shot.video));
+  const video = board.shots[0].video;
+  assert.deepEqual(board.shots.map(shot => [shot.video.start, shot.video.end]), [[0, 2000], [2000, 5000], [5000, 6500]]);
+  assert.ok(board.shots.every(shot => shot.video.id === video.id && shot.video.sha256 === request.mediaSha256));
+  assert.deepEqual(await readdir(storageDirectory), [video.id]);
+  assert.deepEqual(await readFile(join(storageDirectory, video.id)), bytes);
+  assert.match(studio.content.fromStoryboard(projectId, storyboardId, 2), /^[a-f0-9-]{36}$/u);
+  assert.equal(studio.catalog().length, 0);
+
+  const [serverModule, filesModule] = await Promise.all(['studio-server.mjs', 'library-files.mjs'].map(file =>
+    import(pathToFileURL(join(gamebrain, 'src', file)).href)));
+  const accessKey = randomUUID();
+  const server = serverModule.createStudioServer({ store: studio, accessKey, missionDispatch: false,
+    libraryFiles: filesModule.createLibraryFiles({ storageDirectory }) });
+  server.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const route = `/studio/library/assets/${video.asset_id}/versions/${video.id}/preview`;
+    const guest = await fetch(origin + route, { redirect: 'manual' });
+    assert.equal(guest.status, 401);
+    await guest.arrayBuffer();
+    const auth = await fetch(origin + '/studio/sign-in', { method: 'POST', redirect: 'manual', headers: { Origin: origin },
+      body: new URLSearchParams({ key: accessKey }) });
+    const cookie = auth.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(cookie);
+    await auth.arrayBuffer();
+    const response = await fetch(origin + route, { headers: { Cookie: cookie, Range: 'bytes=0-31' }, redirect: 'manual' });
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('content-type'), 'video/mp4');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes.subarray(0, 32));
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolveClose => server.close(resolveClose));
+  }
+});
+
+test('pinRender leaves edited order, partial takes and short placements untouched', { skip: skipRender }, async t => {
+  const { workspace, directory, snapshot, run, inspect, open } = await fixture(t, true);
+  const { request } = await approvedRender(workspace, snapshot);
+  const first = run({ action: 'import', snapshot });
+  const { projectId, storyboardId } = first;
+  const studio = open();
+  const board = studio.storyboards.get(projectId, storyboardId);
+  const firstShot = board.shots[0];
+  studio.storyboards.update(projectId, storyboardId, 'down', firstShot.id, { expected: '1' });
+  assert.equal(run(request).code, 'stale_version');
+  assert.equal(run({ ...request, expectedVersion: 2 }).code, 'render_order');
+  studio.storyboards.update(projectId, storyboardId, 'up', firstShot.id, { expected: '2' });
+
+  const local = studio.library.save(null, { title: 'Native take', label: 'Earlier video' }, {
+    id: randomUUID(), filename: 'native.mp4', kind: 'video', preview: 'video/mp4', size: 1, sha256: 'f'.repeat(64),
+  });
+  studio.library.pin(projectId, local.assetId, local.versionId);
+  studio.storyboards.update(projectId, storyboardId, 'save', firstShot.id,
+    { ...firstShot, expected: '3', videoId: local.versionId, start: '0', end: '2' });
+  assert.equal(run({ ...request, expectedVersion: 4 }).code, 'render_conflict');
+  assert.equal(studio.storyboards.get(projectId, storyboardId).shots[0].video.id, local.versionId);
+  assert.equal(studio.storyboards.get(projectId, storyboardId).version, 4);
+
+  const micro = JSON.parse(snapshot);
+  micro.sequence = 'sq_micro';
+  for (const placement of micro.placements) placement.frames = 1;
+  const short = JSON.stringify(micro);
+  assert.equal(run({ action: 'import', snapshot: short }).ok, true);
+  assert.equal(run({ ...request, snapshot: short }).code, 'render_trim');
+
+  const newer = JSON.parse(snapshot);
+  newer.revision = 'r05';
+  assert.equal(run({ action: 'import', snapshot: JSON.stringify(newer), expectedVersion: 4 }).ok, true);
+  assert.equal(run({ ...request, expectedVersion: 5 }).code, 'stale_snapshot');
+  assert.equal(existsSync(join(directory, 'library')), false);
+  assert.equal(inspect('SELECT count(*) n FROM library_version')[0].n, 1);
 });
 
 test('rejected or interrupted work leaves no partial import and exact timing survives retries', { skip }, async t => {

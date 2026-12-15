@@ -18,7 +18,6 @@ const {createWorkbenchFiles} = await load('workbench-files');
 const {createWebBuilds} = await load('web-build');
 const store = openStudio(join(directory, 'studio.sqlite'), { stateDirectory: directory });
 const anchors = new DatabaseSync(join(directory, 'studio.sqlite'), {readOnly:true});
-const linked = anchors.prepare('SELECT sha256, source FROM director_bridge_snapshot WHERE board_id=? AND native_version=?');
 const placements = anchors.prepare('SELECT placement, native_id FROM director_bridge_placement WHERE board_id=?');
 const lastImport = anchors.prepare(`SELECT v.sha256 FROM director_bridge_snapshot v
   JOIN director_bridge_sequence s ON s.board_id=v.board_id
@@ -28,7 +27,7 @@ const lastImport = anchors.prepare(`SELECT v.sha256 FROM director_bridge_snapsho
 function reviewLinks(html, path) {
   const route = path.match(/^\/studio\/projects\/[a-f0-9-]+\/content\/storyboards\/([a-f0-9-]+)\/([0-9]+)$/);
   if (!route) return html;
-  const match = linked.get(route[1], Number(route[2]));
+  const match = basis.get(route[1], Number(route[2]));
   if (!match || createHash('sha256').update(match.source, 'utf8').digest('hex') !== match.sha256) return html;
   const map = new Map(placements.all(route[1]).map(row => [row.placement, row.native_id]));
   let start = 0;
@@ -38,8 +37,9 @@ function reviewLinks(html, path) {
     if (/^[a-f0-9-]{36}$/.test(id) && /^plc_[a-f0-9]{32}$/.test(placement) && Number.isInteger(frames)) {
       const marker = '<li class="panel" id="shot-' + id + '">';
       const link = director + '/#gamebrain/' + match.sha256 + '/' + placement;
+      const original = match.native_version === Number(route[2]) ? '' : 'original ';
       html = html.replace(marker, marker + '<a data-director-review href="' + link + '">' +
-        'Review frames ' + start + '–' + (end - 1) + ' in Director</a>');
+        'Review ' + original + 'frames ' + start + '–' + (end - 1) + ' in Director</a>');
     }
     start = end;
   }
@@ -47,7 +47,7 @@ function reviewLinks(html, path) {
 }
 // A native footage edit creates a new version. Check its order and trims
 // against the most recent Director import preceding that particular version.
-const basis = anchors.prepare('SELECT source, sha256 FROM director_bridge_snapshot WHERE board_id=? AND native_version<=? ORDER BY native_version DESC LIMIT 1');
+const basis = anchors.prepare('SELECT source, sha256, native_version FROM director_bridge_snapshot WHERE board_id=? AND native_version<=? ORDER BY native_version DESC LIMIT 1');
 const createCut = store.content.fromStoryboard.bind(store.content);
 store.content.fromStoryboard = (project, board, version) => {
   const selected = store.storyboards.get(project, board, version);

@@ -2,6 +2,7 @@
 
 import base64
 from contextlib import closing
+from copy import deepcopy
 import hashlib
 import http.client
 import json
@@ -161,7 +162,7 @@ class CombinedRecoveryTests(unittest.TestCase):
                                  "stream=nb_frames,avg_frame_rate", "-of", "json", str(movie)],
                                 check=True, capture_output=True, timeout=15)
         self.assertEqual(json.loads(stream.stdout)["streams"], [{"avg_frame_rate": "24/1", "nb_frames": "156"}])
-        return result["url"], manifest["sha256"]
+        return result["url"], manifest["sha256"], job_id
 
     def assert_native_database(self, root, *anchors):
         database = root / "gamebrain" / "studio.sqlite"
@@ -196,6 +197,141 @@ class CombinedRecoveryTests(unittest.TestCase):
 
     def test_stopped_copy_reopens_and_rollback_preserves_both_histories(self):
         self.rehearse()
+
+    def test_pin_render_requires_a_matching_frozen_export_and_explicit_confirmation(self):
+        self.workspace.open(self.before)
+        studio = self.workspace.server.studio
+        combined = self.workspace.server.combined
+        board = self.request("/api/studio/boards", {"title": "Synthetic render approvals", "frames": [
+            {"id": "opening", "shot_id": "wide", "duration": 2},
+            {"id": "bell", "shot_id": "detail", "duration": 3},
+            {"id": "cue-card", "type": "note", "notes": "Local only"},
+            {"id": "return", "shot_id": "wide", "duration": 1.5},
+        ]})["board"]
+        board_path = f"/api/studio/boards/{board['id']}"
+        exchange_path = f"/api/gamebrain/{board['id']}"
+        snapshot = self.freeze(exchange_path, board)
+        key = {"sha256": snapshot["sha256"]}
+        fixture = b"synthetic fixture bytes for the render validation boundary"
+        digest = hashlib.sha256(fixture).hexdigest()
+        created = "2026-12-14T12:00:00+00:00"
+
+        def stage(number, *, size=(160, 90), total_frames=156, manifest_board=None, result_extra=None,
+                  job_extra=None, manifest_extra=None):
+            ident = f"{number:032x}"
+            width, height = size
+            timing = {"fps": 24, "width": width, "height": height, "video_frames": total_frames,
+                      "duration": total_frames / 24}
+            movie = studio.exports / f"{ident}.mp4"
+            movie.write_bytes(fixture)
+            (studio.exports / f"{ident}.json").write_text(json.dumps({
+                **timing, "board": manifest_board or board, "sha256": digest, **(manifest_extra or {}),
+            }), encoding="utf-8")
+            job = {"id": ident, "kind": "local-film", "board_id": board["id"], "status": "completed", "created_at": created,
+                   "result": {**timing, "url": f"/exports/{ident}.mp4", "manifest_url": f"/exports/{ident}.json",
+                              **(result_extra or {})}, **(job_extra or {})}
+            with studio.lock:
+                studio.state["jobs"].append(job)
+            return {"id": ident, "width": width, "height": height, "frames": total_frames, "created": created}, movie
+
+        small, small_movie = stage(1)
+        large, _ = stage(2, size=(1920, 1080))
+        bad_revision, _ = stage(3, manifest_board={**board, "revision": board["revision"] + 10})
+        retimed_board = deepcopy(board)
+        retimed_board["frames"][0]["duration"], retimed_board["frames"][1]["duration"] = 3, 2
+        retimed, _ = stage(4, manifest_board=retimed_board)
+        reordered, _ = stage(5, manifest_board={**board, "frames": list(reversed(board["frames"]))})
+        wrong_rate, _ = stage(6, manifest_extra={"fps": 30})
+        wrong_board, _ = stage(7, manifest_board={**board, "id": "wrong-project"})
+        wrong_path, _ = stage(8, result_extra={"url": "/exports/../private.mp4"})
+        unfinished, _ = stage(9, job_extra={"status": "running"})
+        wrong_aspect, _ = stage(10, size=(160, 160))
+        wrong_date, _ = stage(11, job_extra={"created_at": "yesterday"})
+
+        def bridge(request):
+            if request["action"] == "pending":
+                return {"notes": [], "after": None, "more": False}
+            return {"ok": True, "status": "imported", "receipt": {}}
+
+        with patch.object(combined, "_run", side_effect=bridge) as run:
+            for action in ("publish", "check"):
+                self.assertEqual(self.request(exchange_path + "/" + action, key)["matchingRenders"], [large, small])
+            route = exchange_path + "/pin-render"
+            valid = {**key, "render": small["id"], "expectedVersion": 3, "confirmed": True}
+            run.reset_mock()
+            self.assertEqual(self.request(route, valid)["status"], "imported")
+            run.assert_called_once_with({"action": "pinRender", "snapshot": snapshot["content"], "expectedVersion": 3,
+                                         "mediaPath": str(small_movie.resolve()), "mediaSha256": digest})
+
+            run.reset_mock()
+            for change in ({"confirmed": False}, {"confirmed": 1}, {"expectedVersion": True}, {"expectedVersion": 0},
+                           {"expectedVersion": "3"}, {"expectedVersion": 2**53}, {"render": "../private.mp4"},
+                           {"mediaPath": str(small_movie)}, {"mediaSha256": digest}):
+                with self.subTest(change=change), self.assertRaises(HTTPError) as error:
+                    self.request(route, {**valid, **change})
+                with error.exception as response:
+                    self.assertEqual(response.code, 400)
+            for candidate in (bad_revision, retimed, reordered, wrong_rate, wrong_board, wrong_path, unfinished,
+                              wrong_aspect, wrong_date):
+                with self.subTest(candidate=candidate), self.assertRaises(HTTPError) as error:
+                    self.request(route, {**valid, "render": candidate["id"]})
+                with error.exception as response:
+                    self.assertEqual(response.code, 409)
+            request = Request(self.workspace.server.origin + route, data=json.dumps(valid).encode(),
+                              headers={"Origin": self.workspace.server.origin, "Content-Type": "application/json"})
+            with self.assertRaises(HTTPError) as error:
+                self.client.open(request)
+            with error.exception as response:
+                self.assertEqual(response.code, 403)
+            run.assert_not_called()
+
+            updated = self.request(board_path, {"expected_revision": board["revision"],
+                                               "board": {**board, "title": "Later Director revision"}}, method="PUT")["board"]
+            latest = self.freeze(exchange_path, updated)
+            self.assertEqual(self.request(exchange_path + "/check", {"sha256": latest["sha256"]})["matchingRenders"], [])
+            self.assertEqual(self.request(exchange_path + "/check", key)["matchingRenders"], [large, small])
+            run.reset_mock()
+            with self.assertRaises(HTTPError) as error:
+                self.request(route, {**valid, "sha256": latest["sha256"]})
+            error.exception.close()
+            small_movie.write_bytes(b"bytes changed after the user saw the candidate")
+            with self.assertRaises(HTTPError) as error:
+                self.request(route, valid)
+            with error.exception as response:
+                self.assertIn("digest", json.load(response)["error"])
+
+            frames = [{**frame, "duration": 1 / 24} for frame in updated["frames"]]
+            short = self.request(board_path, {"expected_revision": updated["revision"],
+                                             "board": {**updated, "frames": frames}}, method="PUT")["board"]
+            short_snapshot = self.freeze(exchange_path, short)
+            short_render, _ = stage(12, total_frames=3, manifest_board=short)
+            self.assertEqual(self.request(exchange_path + "/check", {"sha256": short_snapshot["sha256"]})["matchingRenders"], [])
+            run.reset_mock()
+            with self.assertRaises(HTTPError) as error:
+                self.request(route, {**valid, "sha256": short_snapshot["sha256"], "render": short_render["id"]})
+            error.exception.close()
+
+            self.request(board_path + "/lifecycle", {"status": "archived", "expected_revision": short["revision"]})
+            with self.assertRaises(HTTPError) as error:
+                self.request(route, {**valid, "render": large["id"]})
+            error.exception.close()
+            run.assert_not_called()
+
+    def test_matching_renders_returns_only_five_recent_candidates(self):
+        self.workspace.open(self.before)
+        studio = self.workspace.server.studio
+        combined = self.workspace.server.combined
+        board = self.request("/api/studio/boards", {"title": "Many renders"})["board"]
+        with studio.lock:
+            studio.state["jobs"].extend({
+                "id": str(index), "status": "completed", "kind": "local-film", "board_id": board["id"],
+            } for index in range(45))
+            with patch.object(combined, "_render_candidate", side_effect=lambda job, *_: ({"id": job["id"]}, None, None)) as validate:
+                self.assertEqual(combined._matching_renders(board["id"], {}), [{"id": str(index)} for index in range(44, 39, -1)])
+                self.assertEqual(validate.call_count, 5)
+            with patch.object(combined, "_render_candidate", return_value=None) as validate:
+                self.assertEqual(combined._matching_renders(board["id"], {}), [])
+                self.assertEqual(validate.call_count, 40)
 
     def test_production_gate_rejects_invalid_or_unauthenticated_writes(self):
         self.workspace.open(self.before)
@@ -309,6 +445,9 @@ class CombinedRecoveryTests(unittest.TestCase):
         self.assertEqual(result, {"duplicate": False, "frame": 7})
         self.request("/api/shot-lifecycle", {"ids": [detail], "action": "restore"})
         rendered = self.render_take(self.after, board_path, take, probe) if take else None
+        if rendered and live:
+            status = self.request(exchange_path + "/check", {"sha256": candidate_snapshot["sha256"]})
+            self.assertEqual([item["id"] for item in status["matchingRenders"]], [rendered[2]])
         candidate_history = self.request(exchange_path + "/history")
         self.assertEqual(candidate_history["notes"], [original_note, candidate_note])
 
@@ -331,7 +470,7 @@ class CombinedRecoveryTests(unittest.TestCase):
         self.assertEqual(self.request(exchange_path + "/history"), candidate_history)
         self.assert_assets(self.after, wide, detail, archived=False)
         if rendered:
-            url, digest = rendered
+            url, digest, _ = rendered
             self.assertEqual(hashlib.sha256(self.request(url)).hexdigest(), digest)
         if live:
             self.open_native_storyboard(original_native, candidate_native)
