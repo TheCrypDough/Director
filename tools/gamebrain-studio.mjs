@@ -20,6 +20,10 @@ const store = openStudio(join(directory, 'studio.sqlite'), { stateDirectory: dir
 const anchors = new DatabaseSync(join(directory, 'studio.sqlite'), {readOnly:true});
 const linked = anchors.prepare('SELECT sha256, source FROM director_bridge_snapshot WHERE board_id=? AND native_version=?');
 const placements = anchors.prepare('SELECT placement, native_id FROM director_bridge_placement WHERE board_id=?');
+const lastImport = anchors.prepare(`SELECT v.sha256 FROM director_bridge_snapshot v
+  JOIN director_bridge_sequence s ON s.board_id=v.board_id
+  JOIN director_bridge_project p ON s.source_project=p.source_project
+  WHERE p.project_id=? ORDER BY v.rowid DESC LIMIT 1`);
 
 function reviewLinks(html, path) {
   const route = path.match(/^\/studio\/projects\/[a-f0-9-]+\/content\/storyboards\/([a-f0-9-]+)\/([0-9]+)$/);
@@ -136,8 +140,18 @@ server.on('request', (request, response) => {
       if (response.statusCode === 200) {
         try { body = reviewLinks(body, path); } catch { /* A missing receipt must leave the native page usable. */ }
       }
-      body = body.replace('<header class="site-header">', '<nav class="shell" aria-label="Director">' +
-        '<a href="' + director + '/#gamebrain">← Return to Director</a></nav><header class="site-header">');
+      let tools = '';
+      const project = path.match(/^\/studio\/projects\/([a-f0-9-]{36})(?:\/|$)/);
+      if (project && response.statusCode === 200 && body.includes('<header class="site-header">')) {
+        try {
+          const digest = lastImport.get(project[1])?.sha256;
+          if (/^[a-f0-9]{64}$/.test(digest)) tools =
+            ' <a data-director-canvas href="' + director + '/#studio-canvas/' + digest + '">Open Director canvas</a>' +
+            ' <a href="' + director + '/#studio-film/' + digest + '">Finish in Director</a>';
+        } catch { /* Leave the general return link available during recovery. */ }
+      }
+      body = body.replace('<header class="site-header">', '<nav class="shell" aria-label="Director"><div class="reply-actions">' +
+        '<a href="' + director + '/#gamebrain">← Return to Director</a>' + tools + '</div></nav><header class="site-header">');
     }
     return end(body, ...rest);
   };

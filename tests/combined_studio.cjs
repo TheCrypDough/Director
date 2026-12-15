@@ -123,6 +123,19 @@ async function run() {
     await el('#gamebrain').click();
     await el('[data-jump]').click();
     await page.waitForFunction(()=>!document.querySelector('.gamebrain-dialog[open]'));
+    await page.keyboard.press('Escape');
+    await el('#gamebrain').click();
+    await el('[data-production]').click();
+    await page.waitForURL(/\/studio\/projects\/.+\/canvas$/);
+    if(kind==='game'){
+      await el('[data-director-canvas]').click();
+      await el('#right-panel').waitFor();
+      assert.equal(await el('#open-board').getAttribute('aria-expanded'),'true');
+    }else{
+      await page.getByText('Finish in Director',{exact:true}).click();
+      await page.waitForURL(origin+'/#film');
+    }
+    assert.equal(await page.evaluate(()=>localStorage.getItem('director.project')),boardId);
     if(kind==='game'){
       await page.goto(player);
       await el('#play').click();

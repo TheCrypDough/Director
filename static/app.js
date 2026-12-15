@@ -460,19 +460,24 @@ window.addEventListener("director:use-skill", guard(async (event) => {
 }));
 async function route() {
   const review = location.hash.match(/^#gamebrain\/([a-f0-9]{64})\/(plc_[a-f0-9]{32})$/);
-  const returning = location.hash === "#gamebrain" || !!review;
+  const destination = location.hash.match(/^#studio-(canvas|film)\/([a-f0-9]{64})$/);
+  const returning = location.hash === "#gamebrain" || !!review || !!destination;
   let anchor = null;
   if (returning) {
     const previous = sessionStorage.getItem("director.studio.return");
     sessionStorage.removeItem("director.studio.return");
     history.replaceState(null, "", previous?.startsWith("#") && previous !== "#gamebrain" ? previous : "#library");
-    if (review) {
+    if (review || destination) {
       try {
-        const { id } = await api("/api/gamebrain/source/" + review[1]);
+        const { id } = await api("/api/gamebrain/source/" + (review?.[1] || destination[2]));
         if (!state.activeBoardIds.has(id)) throw Error("Restore this project to review its cut.");
         state.board = state.boards.find(board => board.id === id);
         localStorage.setItem("director.project", id);
-        anchor = { sha256: review[1], placement: review[2] };
+        if (review) anchor = { sha256: review[1], placement: review[2] };
+        else if (destination[1] === "canvas") {
+          history.replaceState(null, "", "#library");
+          state.canvasOpen = true;
+        } else history.replaceState(null, "", "#film");
       } catch (error) { toast(error.message); }
     }
     resumeChatDraft(state.board?.id);
@@ -534,7 +539,7 @@ async function route() {
       }
     }
     if (state.page === "shot-archive") await mountShotRecovery(mount, ctx, inspectShot);
-    if (returning && (!review || anchor) && revision === state.version) await combinedStudio(true, anchor);
+    if (returning && !destination && (!review || anchor) && revision === state.version) await combinedStudio(true, anchor);
   } catch (error) {
     if (revision === state.version)
       mount.innerHTML = `<h1>${h(pages[state.page])}</h1><p role="alert">${h(error.message)}</p><button id="retry">Try again</button>`;
