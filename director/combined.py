@@ -1,0 +1,222 @@
+"""Local studio lifecycle and transport. No project data leaves this machine."""
+import http.client
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import secrets
+import shutil
+import subprocess
+import threading
+from urllib.parse import urlencode
+
+from .gamebrain import Exchange
+
+
+TOOLS = Path(__file__).resolve().parent.parent / "tools"
+
+
+class StudioProblem(Exception):
+    def __init__(self, message, status=409, code="studio"):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
+class CombinedStudio:
+    def __init__(self, studio, origin):
+        self.studio = studio
+        self.origin = origin
+        self.exchange = Exchange(studio.root)
+        self.folder = studio.root / "gamebrain"
+        self.lock = threading.RLock()
+        self.closed = False
+        self.web = None
+        self.port = None
+        self.secret = None
+        self.node = shutil.which("node")
+        self.node_checked = False
+        root = os.environ.get("DIRECTOR_GAMEBRAIN_ROOT", "")
+        self.root = Path(root).resolve() if root and Path(root).is_absolute() else None
+
+    def status(self):
+        if not self.root:
+            message = "Set DIRECTOR_GAMEBRAIN_ROOT to your trusted GameBrain checkout to connect the local studio."
+        elif not self.node:
+            message = "Install Node.js 24 or newer to start GameBrain."
+        elif not all((self.root / "src" / name).is_file() for name in
+                     ("studio-server.mjs", "studio-store.mjs", "storyboard-store.mjs")):
+            message = "Choose a GameBrain source directory with Studio and storyboard support."
+        else:
+            message = ""
+        if not message and not self.node_checked:
+            try:
+                version = subprocess.run([self.node, "--version"], capture_output=True, env=self._environment(),
+                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=5)
+                self.node_checked = int(version.stdout.lstrip(b"v").split(b".")[0]) >= 24
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                pass
+            if not self.node_checked:
+                message = "Install Node.js 24 or newer and restart Director."
+        return dict(available=not message, message=message, running=self.web is not None and self.web.poll() is None)
+
+    @staticmethod
+    def _environment():
+        # Leave provider keys, Node startup flags and other studio settings behind.
+        return {k: v for k, v in os.environ.items() if k.upper() in {
+            "SYSTEMROOT", "WINDIR", "PATH", "PATHEXT", "COMSPEC", "TMP", "TEMP", "TMPDIR",
+            "HOME", "USERPROFILE", "LANG", "LC_ALL", "LOCALAPPDATA", "APPDATA"}}
+
+    def _options(self, script):
+        current = self.status()
+        if self.closed or not current["available"]:
+            raise StudioProblem(current["message"] or "This workspace is closed.", 503)
+        return dict(args=[self.node, str(TOOLS / script), str(self.root), str(self.folder)],
+                    cwd=self.root, env=self._environment(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+    def _run(self, request):
+        try:
+            result = subprocess.run(**self._options("gamebrain-host.mjs"),
+                                    input=json.dumps(request, ensure_ascii=False).encode(), timeout=35)
+            answer = json.loads(result.stdout)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            raise StudioProblem("GameBrain did not respond. Check Node.js 24 and the GameBrain dependencies, then refresh before retrying.", 503) from exc
+        if not answer.get("ok") or result.returncode:
+            raise StudioProblem(answer.get("error") or "GameBrain could not open this project.",
+                                code=answer.get("code", "studio"))
+        return answer
+
+    def _start(self):
+        if self.web is not None and self.web.poll() is None:
+            return
+        self._stop()
+        self._run({"action": "init"})
+        opts = self._options("gamebrain-studio.mjs")
+        opts["args"].append(self.origin)
+        self.secret = secrets.token_urlsafe(36)
+        try:
+            self.web = subprocess.Popen(**opts, stdin=subprocess.PIPE)
+            self.web.stdin.write(self.secret.encode() + b"\n")
+            self.web.stdin.flush()
+            ready = queue.Queue(1)
+            def listen(stream):
+                with stream:
+                    ready.put(stream.readline(80))
+                    while stream.read(4096):
+                        pass
+            threading.Thread(target=listen, args=(self.web.stdout,), daemon=True).start()
+            self.port = int(ready.get(timeout=25))
+            if not 1 <= self.port <= 65535:
+                raise ValueError
+        except (OSError, ValueError, queue.Empty) as exc:
+            self._stop()
+            raise StudioProblem("GameBrain could not start. Check the checkout, Node version and installed packages.", 503) from exc
+
+    def launch(self):
+        """Obtain a one-use entry link. The browser never sees the workspace key."""
+        with self.lock:
+            if self.closed:
+                raise StudioProblem("Studio closed.")
+            self._start()
+            host = f"http://127.0.0.1:{self.port}"
+            connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=8)
+            try:
+                connection.request("POST", "/studio/sign-in",
+                                   urlencode(dict(key=self.secret, device="Director local studio")),
+                                   {"Content-Type": "application/x-www-form-urlencoded", "Origin": host})
+                response = connection.getresponse()
+                entry = response.getheader("X-Director-Entry", "")
+                if response.status != 303 or not re.fullmatch(
+                    rf"http://d-[a-f0-9]{{32}}\.localhost:{self.port}/entry/[a-f0-9]{{64}}", entry
+                ):
+                    raise StudioProblem("GameBrain could not create a private Studio session.")
+                return {"url": entry}
+            except (OSError, http.client.HTTPException) as exc:
+                raise StudioProblem("GameBrain closed before sign-in finished. Try again.", 503) from exc
+            finally:
+                connection.close()
+
+    def _stop(self):
+        if self.web:
+            try:
+                self.web.stdin.close()
+            except OSError:
+                pass
+            try:
+                self.web.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                self.web.kill()
+                self.web.wait(timeout=4)
+        self.web = self.secret = self.port = None
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            self._stop()
+
+    def handle(self, method, path, params):
+        if method == "GET" and path == "/api/gamebrain/status":
+            return self.status()
+        source = re.fullmatch(r"/api/gamebrain/source/([a-f0-9]{64})", path)
+        if method == "GET" and source:
+            return {"id": self.exchange.source_board(source[1])}
+        match = re.fullmatch(r"/api/gamebrain/([0-9a-f]{32})/(freeze|history|receive|publish|check|review)", path)
+        if not match or method != ("GET" if match[2] == "history" else "POST"):
+            raise StudioProblem("Unknown studio action.", 404)
+        ident, action = match.groups()
+        with self.studio.lock:
+            data = self.studio.handle("GET", "/api/studio/boards/" + ident)
+            if not data["active"]:
+                raise StudioProblem("Restore this project before opening its production history.")
+            board = data["board"]
+            if action == "freeze":
+                return self.exchange.freeze(board, params)
+            if action == "receive":
+                return self.exchange.receive(board, params)
+        history = self.exchange.history(board)
+        if action == "history":
+            return history
+        snapshot = next((s for s in history["snapshots"] if s["sha256"] == params.get("sha256")), None)
+        if snapshot is None:
+            raise StudioProblem("Select a saved cut from this project.", 404)
+        permitted = {"check": set(), "publish": {"expectedVersion", "projectKind"},
+                     "review": {"receipt", "placement", "shot", "offset", "text", "note"}}[action]
+        if params.keys() - permitted - {"sha256"}:
+            raise ValueError("Unexpected GameBrain field.")
+        if action == "review":
+            self.exchange.validate_review_draft(params)
+        request = {k: params[k] for k in permitted if k in params}
+        request.update(action={"publish": "import", "check": "status", "review": "review"}[action],
+                       snapshot=snapshot["content"])
+        with self.lock:
+            response = self._run(request)
+            if action == "check" and response.get("status") == "imported":
+                # A close between the GameBrain transaction and Director's receipt
+                # must not discard a confirmed review. Recover one bounded page.
+                digest = snapshot["sha256"]
+                cursor, previous_rejections = self.exchange.review_recovery(board, digest)
+                pending = self._run(dict(action="pending", snapshot=snapshot["content"], after=cursor))
+                recovered = rejected = 0
+                for note in pending["notes"]:
+                    if (not isinstance(note, dict) or note.get("sha256") != digest
+                            or any(note.get(k) != v for k, v in response["receipt"].items())):
+                        rejected += 1
+                        continue
+                    try:
+                        result = self.exchange.receive(board, note)
+                    except ValueError:
+                        # Keep incompatible legacy receipts in GameBrain. A bad
+                        # receipt cannot keep later reviews from reaching Director.
+                        rejected += 1
+                    else:
+                        recovered += not result["duplicate"]
+                after = pending["after"]
+                if after != cursor or rejected:
+                    self.exchange.save_review_recovery(board, digest, after, previous_rejections + rejected)
+                response["recovered"] = recovered
+                response["reviewRecovery"] = {"rejected": previous_rejections + rejected, "more": pending["more"]}
+            if action == "review":
+                response.update(self.exchange.receive(board, response["note"]))
+            return response

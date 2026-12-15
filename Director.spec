@@ -11,6 +11,8 @@ from PyInstaller.utils.hooks import collect_dynamic_libs, copy_metadata, get_pac
 
 root = Path(SPECPATH)
 datas = [(str(root / "static"), "static"),
+         (str(root / "tools" / "gamebrain-host.mjs"), "tools"),
+         (str(root / "tools" / "gamebrain-studio.mjs"), "tools"),
          (str(root / "skills"), "skills"),
          (str(root / "LICENSE"), ".")]
 datas += [(str(document), "docs") for document in sorted((root / "docs").glob("*.md"))]

@@ -692,6 +692,12 @@ export function mountProduction(container, board, ctx) {
         link.href = job.result.url;
         link.download = '';
         output.append(link);
+        if (/^\/exports\/[a-f0-9]{32}\.mp4$/.test(job.result.url)) {
+          const kit = node('a', 'Download game cinematic', 'production-download');
+          kit.href = job.result.url.replace(/\.mp4$/, '.cinematic.zip');
+          kit.download = 'Director cinematic.zip';
+          output.append(kit, node('p', 'Includes the finished film and a browser player. Extract the ZIP and open index.html to test the trigger, skip and return to play.', 'muted'));
+        }
       }
       if (job.result.manifest_url) {
         const manifest = node('a', 'Render manifest');

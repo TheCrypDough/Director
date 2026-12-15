@@ -74,7 +74,7 @@ function newProject(ctx, edit = false, board = ctx.state.board) {
     });
   }
 }
-function frameEditor(ctx, id) {
+export function frameEditor(ctx, id) {
   const board = structuredClone(ctx.state.board);
   const index = board.frames.findIndex((f) => f.id === id);
   if (index < 0) return;

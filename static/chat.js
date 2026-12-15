@@ -14,7 +14,26 @@ function prepareSkillDraft(boardId, name, message) {
     if (next.length > MAX_DRAFT_LENGTH) throw Error("Make some room in the AI chat draft before adding shot guidance.");
     drafts.set(boardId, next);
   }
-  selectedSkills.set(boardId, name);
+  if (name !== undefined) selectedSkills.set(boardId, name);
+}
+
+// Keep unsent text in this tab only while visiting the local production editor.
+export function carryChatDraft(boardId) {
+  if (!boardId) return;
+  const key = "director.studio.draft." + boardId;
+  if (drafts.get(boardId)) {
+    sessionStorage.setItem(key, JSON.stringify([drafts.get(boardId), selectedSkills.get(boardId)]));
+  } else sessionStorage.removeItem(key);
+}
+
+export function resumeChatDraft(boardId) {
+  if (!boardId) return;
+  const key = "director.studio.draft." + boardId;
+  const value = sessionStorage.getItem(key);
+  if (!value) return;
+  sessionStorage.removeItem(key);
+  const [message, skill] = JSON.parse(value);
+  if (!drafts.has(boardId) && typeof message === "string") prepareSkillDraft(boardId, skill, message);
 }
 
 function mountChat(el, ctx, mode) {
