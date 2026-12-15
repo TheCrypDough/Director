@@ -1,5 +1,6 @@
 """Local studio lifecycle and transport. No project data leaves this machine."""
 from datetime import datetime
+from contextlib import closing
 import hashlib
 import http.client
 import json
@@ -9,8 +10,10 @@ import queue
 import re
 import secrets
 import shutil
+import sqlite3
 import subprocess
 import threading
+import uuid
 from urllib.parse import urlencode
 
 from .gamebrain import Exchange, FPS, MAX_FRAMES
@@ -84,12 +87,44 @@ class CombinedStudio:
                     cwd=self.root, env=self._environment(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
-    def _run(self, request):
+    def _discard_interrupted_copy(self, version, movie):
+        # The child has exited. Never infer ownership from the directory listing.
+        # Only remove this attempt's new, uncommitted, byte-identical prefix.
+        target = self.folder / "library" / version
+        database = self.folder / "studio.sqlite"
         try:
-            result = subprocess.run(**self._options("gamebrain-host.mjs"),
-                                    input=json.dumps(request, ensure_ascii=False).encode(), timeout=35)
+            if (not target.is_file() or target.resolve() != target or database.resolve() != database
+                    or target.stat().st_nlink != 1 or target.stat().st_size > MAX_RENDER_BYTES):
+                return
+            with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+                if db.execute("SELECT 1 FROM library_version WHERE id=?", (version,)).fetchone():
+                    return
+            with target.open("rb") as copied, movie.open("rb") as source:
+                identity = os.fstat(copied.fileno())
+                while chunk := copied.read(1024 * 1024):
+                    if source.read(len(chunk)) != chunk:
+                        return
+            if os.path.samestat(identity, target.lstat()):
+                target.unlink()
+        except (OSError, RuntimeError, sqlite3.Error):
+            # Preserve uncertain material for recovery.
+            return
+
+    def _run(self, request):
+        options = self._options("gamebrain-host.mjs")
+        version = None
+        if request["action"] == "pinRender":
+            version = str(uuid.uuid4())
+            if os.path.lexists(self.folder / "library" / version):
+                raise StudioProblem("Could not reserve a new private Library version.")
+            options["env"]["DIRECTOR_PIN_VERSION"] = version
+        try:
+            result = subprocess.run(**options, input=json.dumps(request, ensure_ascii=False).encode(),
+                                    timeout=300 if version else 35)
             answer = json.loads(result.stdout)
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            if version:
+                self._discard_interrupted_copy(version, Path(request["mediaPath"]))
             raise StudioProblem("GameBrain did not respond. Check Node.js 24 and the GameBrain dependencies, then refresh before retrying.", 503) from exc
         if not answer.get("ok") or result.returncode:
             raise StudioProblem(answer.get("error") or "GameBrain could not open this project.",

@@ -33,7 +33,9 @@ with tempfile.TemporaryDirectory() as folder, LocalServer(0,folder,False) as ser
             assert job['status']=='completed',job.get('error')
             movie = job['result']['url']
             with urlopen(server.origin+movie[:-4]+".cinematic.zip",timeout=10) as response:
-                with zipfile.ZipFile(io.BytesIO(response.read())) as kit:
+                kit_file = Path(folder) / 'private.zip'
+                kit_file.write_bytes(response.read())
+                with zipfile.ZipFile(kit_file) as kit:
                     assert set(kit.namelist())=={'README.txt','index.html','cinematic.js','movie.mp4'}
                     assert kit.read('movie.mp4')==server.studio.file(movie).read_bytes()
                     kit.extractall(Path(folder)/'player')
@@ -61,7 +63,9 @@ async function run() {
     page.on('pageerror',e=>errors.push(e.message));
     page.on('response',r=>{if (r.status()>=400 && r.url().includes('gamebrain')) void r.text().then(m=>errors.push(m));});
     const el=q=>page.locator(q);
-    await page.addInitScript(id=>localStorage.setItem('director.project',id),boardId);
+    await page.addInitScript(({origin,id})=>{
+      if (window === window.top && location.origin === origin) localStorage.setItem('director.project',id);
+    },{origin,id:boardId});
     await page.goto(origin);
     await el('[data-left="chat"]').click();
     await el('#left-panel [name=message]').fill('Keep this private draft');
@@ -143,6 +147,26 @@ async function run() {
     await el('[data-production]').click();
     await page.waitForURL(/\/studio\/projects\/.+\/canvas$/);
     if(kind==='game'){
+      const project=page.url().replace(/\/canvas$/,'');
+      await page.goto(project);
+      await page.getByText('Upload a browser build',{exact:true}).click();
+      const upload=el('form[action$="/web-import"]');
+      await upload.locator('[name=label]').fill('Private scene');
+      await upload.locator('[name=notes]').fill('Test playback and game control.');
+      const zip=require('node:url').fileURLToPath(new URL('../private.zip',player));
+      await upload.locator('[name=build]').setInputFiles(zip);
+      await upload.getByRole('button',{name:'Upload to review queue'}).click();
+      await page.waitForURL(url=>url.hash.startsWith('#revision-'));
+      const revision=new URL(page.url()).hash.slice('#revision-'.length);
+      await page.goto(project+'/revisions/'+revision+'/play');
+      const embedded=page.frameLocator('iframe');
+      await embedded.locator('#play').click();
+      await embedded.locator('#skip').click();
+      await embedded.getByText('Scene skipped. Game controls restored.').waitFor();
+      await embedded.locator('#play').click();
+      await embedded.getByText('Scene finished. Game controls restored.').waitFor({timeout:15000});
+      console.log('PASS native private GameBrain player loads the Director kit, skips and completes');
+      await page.goto(project+'/canvas');
       await el('[data-director-canvas]').click();
       await el('#right-panel').waitFor();
       assert.equal(await el('#open-board').getAttribute('aria-expanded'),'true');

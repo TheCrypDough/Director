@@ -71,11 +71,21 @@ store.content.fromStoryboard = (project, board, version) => {
   return createCut(project, board, version);
 };
 
+const webBuilds = createWebBuilds({storageDirectory: join(directory, 'web-builds')});
+const serveBuild = webBuilds.serve.bind(webBuilds);
+// Native sessions use the loopback origin. The sandbox's frame ancestors and
+// asset URLs must instead name the exact host that the browser authenticated.
+webBuilds.serve = (req, res, build, file, origin, prefix, ancestors = [origin]) => {
+  const port = server.address().port;
+  const external = address => address === 'http://127.0.0.1:' + port
+    ? 'http://' + browserName + ':' + port : address;
+  return serveBuild(req, res, build, file, external(origin), prefix, ancestors.map(external));
+};
 const server = createStudioServer({
   store, accessKey, missionDispatch: false,
   libraryFiles: createLibraryFiles({storageDirectory: join(directory, 'library')}),
   reviewMedia: createReviewMedia({storageDirectory: join(directory, 'review-media')}),
-  webBuilds: createWebBuilds({storageDirectory: join(directory, 'web-builds')}),
+  webBuilds,
   workbenchFiles: createWorkbenchFiles(join(directory, 'workbench')),
   environmentScratchRoot: join(directory, 'render-work'),
   prototypeWorkspace: join(directory, 'prototype-work'),
@@ -85,6 +95,7 @@ const server = createStudioServer({
 // origin. Python exchanges the access key for a short-lived, one-use entry.
 const browserName = 'd-' + randomBytes(16).toString('hex') + '.localhost';
 const tickets = new Map();
+let lastSession = '';
 const [native] = server.listeners('request');
 server.off('request', native);
 server.on('request', (request, response) => {
@@ -124,10 +135,14 @@ server.on('request', (request, response) => {
   const path = request.url.split('?')[0];
   if (path !== '/studio' && !path.startsWith('/studio/')) return native(request, response);
   const set = response.setHeader.bind(response);
+  // One Director controller owns this local studio. Let native sign-in
+  // revoke its previous session before creating the next one.
+  if (internal) request.headers.cookie = lastSession;
   if (internal) response.setHeader = (key, value) => {
     if (key.toLowerCase() !== 'set-cookie' || !/^gb_studio=[\w-]{43}; Path=\/studio; HttpOnly; SameSite=Strict; Max-Age=\d+$/.test(value))
       return set(key, value);
-    for (const [id, ticket] of tickets) if (ticket.expires < Date.now()) tickets.delete(id);
+    lastSession = value.split(';', 1)[0];
+    tickets.clear();
     const id = randomBytes(32).toString('hex');
     tickets.set(id, {cookie: value, expires: Date.now() + 30000});
     return set('X-Director-Entry', 'http://' + browserHost + '/entry/' + id);

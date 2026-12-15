@@ -596,7 +596,10 @@ async function pinRender(db, toolkit, directory, incoming, request) {
     const files = toolkit.createLibraryFiles({ storageDirectory });
     // The native file intake verifies identity/size and hashes the copy before
     // invoking the transaction. It discards the copy if the transaction fails.
-    const pinned = await files.retainRender(handle, info, { id: randomUUID(), type: 'video/mp4', sha256: request.mediaSha256 },
+    const id = process.env.DIRECTOR_PIN_VERSION ?? randomUUID();
+    requireExchange(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id),
+      'render_storage', 'Could not reserve the private Library version.');
+    const pinned = await files.retainRender(handle, info, { id, type: 'video/mp4', sha256: request.mediaSha256 },
       snapshot => transaction(db, true, () => store.attachApprovedRender(incoming, lookup(), snapshot)), 'director-render.mp4');
     return pinned.status;
   } catch (error) {

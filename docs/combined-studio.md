@@ -59,6 +59,8 @@ Render from Director as usual. Keep the MP4 and its manifest for credits. **Down
 
 For a browser game, import `bindCinematic` from `cinematic.js`. The example page connects a player action to the `director:play` event. Replace the demo button with your game trigger and have `onControl` suspend and restore game input. Keep the skip button outside the disabled gameplay controls. Call the returned cleanup function on scene exit. The module supports normal finish, skip and media failure. It does not alter or deploy an existing game.
 
+To review the exported player inside GameBrain, open the private game project and expand **Upload a browser build**. Select the entire cinematic ZIP, give the revision a label and notes, then choose **Upload to review queue**. Open the private play page to test the scene. This creates a review version in the local studio. Publication is separate.
+
 ## Recovery and scope
 
 Close Director before backing up the **whole** data directory. Keep the original intact. Include all catalog, knowledge, chat, board, media, clip, export and provider files alongside `gamebrain-exchange.sqlite3` and the entire `gamebrain/` directory, including its hidden marker and native database. Preserve external watched paths and linked files separately. Keep backups private. Test a stopped copy with `DIRECTOR_DATA_DIR` pointing to that copy. Compare media digests and version history before resuming. To roll back, stop the copy and reopen the original with its matching executable. Keep any later edits in the copy.

@@ -198,6 +198,24 @@ class CombinedRecoveryTests(unittest.TestCase):
     def test_stopped_copy_reopens_and_rollback_preserves_both_histories(self):
         self.rehearse()
 
+    def test_interrupted_media_copy_preserves_committed_and_unrelated_files(self):
+        self.workspace.open(self.before)
+        bridge = self.workspace.server.combined
+        folder = bridge.folder / "library"
+        folder.mkdir(parents=True)
+        movie = self.before / "exports" / "example.mp4"
+        movie.write_bytes(b"private film")
+        with closing(sqlite3.connect(bridge.folder / "studio.sqlite")) as db:
+            db.execute("CREATE TABLE library_version(id TEXT PRIMARY KEY)")
+            db.execute("INSERT INTO library_version VALUES ('committed')")
+            db.commit()
+        for name, content in (("committed", b"private film"), ("unrelated", b"other film"), ("partial", b"priv")):
+            path = folder / name
+            path.write_bytes(content)
+            bridge._discard_interrupted_copy(name, movie)
+            self.assertEqual(path.exists(), name != "partial")
+        self.assertEqual(movie.read_bytes(), b"private film")
+
     def test_pin_render_requires_a_matching_frozen_export_and_explicit_confirmation(self):
         self.workspace.open(self.before)
         studio = self.workspace.server.studio
@@ -349,6 +367,13 @@ class CombinedRecoveryTests(unittest.TestCase):
             self.assertEqual(error.exception.code, expected)
             error.exception.close()
         self.assertFalse((self.before / "gamebrain").exists())
+
+    @unittest.skipUnless(os.environ.get("DIRECTOR_GAMEBRAIN_ROOT"), "Set DIRECTOR_GAMEBRAIN_ROOT to a local checkout.")
+    def test_returning_repeatedly_does_not_consume_all_native_sessions(self):
+        self.workspace.open(self.before)
+        links = {self.request("/studio/gamebrain/launch", {})["url"] for _ in range(35)}
+        self.assertEqual(len(links), 35)
+        self.assertEqual(len({urlsplit(link).netloc for link in links}), 1)
 
     @unittest.skipUnless(os.environ.get("DIRECTOR_GAMEBRAIN_ROOT"), "Set DIRECTOR_GAMEBRAIN_ROOT to a local checkout.")
     def test_native_gamebrain_stories_review_and_linked_take_survive_rollback(self):
