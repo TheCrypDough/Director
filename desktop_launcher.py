@@ -289,6 +289,19 @@ def self_test(output):
                           "private_fixture_import": "byte-identical", "shot_lifecycle": "archive-trash-restore"}
                 if frozen:
                     result["image_search_runtime"] = verify_image_search_runtime()
+                if os.environ.get("DIRECTOR_CHECK_GAMEBRAIN") == "1":
+                    bridge = server.combined
+                    fixture = bridge.root / "fixtures" / "film" / "director" / "sequence.json"
+                    packet = fixture.read_text(encoding="utf-8")
+                    native = bridge._run(dict(action="import", snapshot=packet, projectKind="film"))
+                    assert native["frameCount"] == 156 and native["status"] == "imported"
+                    assert bridge.launch()["url"].startswith("http://d-")
+                    shot = json.loads(packet)["placements"][2]
+                    note = bridge._run(dict(action="review", snapshot=packet, receipt=native["receipt"],
+                                            note="nt_smoke", text="Hold.", offset=7,
+                                            placement=shot["placement"], shot=shot["shot"]))
+                    assert note["frame"] == 127
+                    result["combined_studio"] = "156 frames, session and return at 127"
                 if ffmpeg := shutil.which("ffmpeg"):
                     result.update(verify_clip_playback(server, get, ffmpeg, client, session))
             finally:

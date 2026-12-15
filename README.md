@@ -2,6 +2,8 @@
 
 A local filmmaking workspace for Windows, macOS and Linux. Search a library of film stills, pin references to a canvas, direct a sequence with your own AI subscription, and render a film on your computer.
 
+**Make a film or a game cinematic.** [Connect GameBrain locally](docs/combined-studio.md) to send selected canvas cues to a private storyboard, open a specific shot and return a review to its exact frame. Finished films also offer a downloadable browser game player with skip and replay. Director’s library, canvas, skills and production tools remain available without GameBrain.
+
 **Start in the shot library.** Use **Import shot** for individual ShotDeck JPEGs or full deck ZIPs. A deck can contain both JPEG and PNG stills. Director keeps their original bytes and filenames. Set the shot type beneath each frame. Projects, reference pixels and captions stay in your local workspace.
 
 **Cut by frame.** Open **Projects** to pick up new imports from another window. Choose a project, open **Canvas** on the right and click a shot. Enter seconds or a whole number of frames at 24 fps. The canvas shows the duration and frame count of the cut. [How timing works](docs/production.md#timing-a-cut)

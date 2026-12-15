@@ -26,6 +26,8 @@ from .shotdeck_notices import TuesdayDrops
 from .drop_library import local_matches, sync_once
 from .drop_previews import ArticlePreviews
 from .chat import Conversations
+from .combined import CombinedStudio, StudioProblem
+from .cinematic import cinematic_kit
 from .color_search import ColorSearch
 from .desk import Desk
 from .discover import discover
@@ -75,6 +77,7 @@ class LocalServer(ThreadingHTTPServer):
             self.article_previews = ArticlePreviews(self.shotdeck_notices)
             self.title_details = TitleDetails(self.catalog)
             self.studio = Studio(data_dir, self.catalog)
+            self.combined = CombinedStudio(self.studio, self.origin)
             self.knowledge = Knowledge(data_dir)
             self.chats = Conversations(data_dir, self.studio, self.knowledge)
             self.desk = Desk(data_dir, self.catalog)
@@ -97,6 +100,8 @@ class LocalServer(ThreadingHTTPServer):
 
     def server_close(self):
         try:
+            if hasattr(self, "combined"):
+                self.combined.close()
             if hasattr(self, "shotdeck_notices"):
                 self.shotdeck_notices.close()
             if hasattr(self, "studio"):
@@ -231,6 +236,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.rstrip("/") == RELEVANCE_PATH:
             path = RELEVANCE_PATH
         method = "GET" if self.command == "HEAD" else self.command
+        combined = path.startswith("/api/gamebrain/") or path == "/studio/gamebrain/launch"
         clip_action = re.fullmatch(r"/api/shots/([^/]+)/(frame|cuts)", path) if method == "POST" else None
         params = {}
         # 74 selected titles, the original seven title facets, seven library
@@ -274,10 +280,14 @@ class Handler(BaseHTTPRequestHandler):
                      RELEVANCE_PATH: 16 * 1024,
                      "/api/live/board": 4096, "/api/live/image": 4096, "/api/live/edit": 128 * 1024,
                      "/api/live/matches": 32 * 1024}.get(path, MAX_BODY)
+            if combined:
+                limit = 16 * 1024 if path.endswith("/receive") else 96 * 1024
+                if self.headers.get("Origin") != server.origin:
+                    return self.reject_before_body("Open GameBrain from Director.", 403)
             if not 0 <= size <= limit:
                 return self.reject_before_body("File exceeds the request limit.", 413)
             body = self.rfile.read(size) or b"{}"
-            if path in SHOT_LINK_POST_LIMITS or path in ("/api/color-search", FRAMING_SUGGESTIONS_PATH,
+            if combined or path in SHOT_LINK_POST_LIMITS or path in ("/api/color-search", FRAMING_SUGGESTIONS_PATH,
                                                          RELEVANCE_PATH):
                 try:
                     params = json.loads(body, object_pairs_hook=unique_json_fields)
@@ -289,6 +299,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Expected an object.")
         if path == "/api/session" and method == "GET":
             return self.reply({"token": server.token, "version": __version__})
+        if combined:
+            if query_pairs:
+                raise ValueError("Use the studio request body.")
+            if path == "/studio/gamebrain/launch" and method == "POST":
+                if params:
+                    raise ValueError("Launch does not take project data.")
+                return self.reply(server.combined.launch())
+            return self.reply(server.combined.handle(method, path, params))
         if path in ("/api/shots", "/api/library-size") and method == "GET":
             motion = params.get("motion")
             if motion and motion not in ("clip", "matched"):
@@ -440,6 +458,11 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET":
             if path.startswith("/media/"):
                 return self.serve_file(server.catalog.media_path(path[7:]))
+            if kit := re.fullmatch(r"(/exports/[a-f0-9]{32})\.cinematic\.zip", path):
+                if self.headers.get("Sec-Fetch-Site", "none") not in {"none", "same-origin"}:
+                    return self.reply({"error": "Open the rendered film in Director."}, 403)
+                with cinematic_kit(server.studio.file(kit[1] + ".mp4"), server.studio.file(kit[1] + ".json")) as file:
+                    return self.serve_file(file, True)
             if path.startswith("/exports/"):
                 return self.serve_file(server.studio.file(path))
             if path.startswith("/knowledge-files/"):
@@ -457,7 +480,7 @@ class Handler(BaseHTTPRequestHandler):
             self.dispatch()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
-        except HiggsfieldReconnectRequired as exc:
+        except (HiggsfieldReconnectRequired, StudioProblem) as exc:
             self.reply({"error": str(exc), "code": exc.code}, exc.status)
         except (ValueError, KeyError, FileNotFoundError, TypeError) as exc:
             status = getattr(exc, "status", 404 if isinstance(exc, (KeyError, FileNotFoundError)) else 400)

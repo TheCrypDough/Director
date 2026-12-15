@@ -89,8 +89,38 @@ jobs:
       - name: Build a native app with bundled Python and public resources
         if: matrix.python == '3.11'
         run: python -m PyInstaller --noconfirm Director.spec
+      - uses: actions/setup-node@v4
+        if: matrix.python == '3.11'
+        with:
+          node-version: '24'
+      - uses: actions/checkout@v4
+        if: matrix.python == '3.11'
+        with:
+          repository: TheCrypDough/GameBrain
+          ref: 955f8e5cea7557157d43699834a6bd4ca38cdb40
+          path: .integration/GameBrain
+          persist-credentials: false
+      - name: Prepare isolated GameBrain runtime
+        if: matrix.python == '3.11'
+        working-directory: .integration/GameBrain
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Rehearse a private film and game cinematic
+        if: runner.os == 'Linux' && matrix.python == '3.11'
+        env:
+          DIRECTOR_GAMEBRAIN_ROOT: ${{ github.workspace }}/.integration/GameBrain
+        shell: bash
+        run: |
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/director-tests/node_modules/playwright-core"
+          export BROWSER_EXECUTABLE="$(command -v google-chrome)"
+          node --test tests/gamebrain-host.test.mjs tests/cinematic.test.mjs
+          python -m unittest discover -s tests -p test_combined_recovery.py -v
+          node tests/combined_studio.cjs
+          node tests/combined_studio.cjs --game
       - name: Check the frozen application
         if: matrix.python == '3.11'
+        env:
+          DIRECTOR_GAMEBRAIN_ROOT: ${{ github.workspace }}/.integration/GameBrain
+          DIRECTOR_CHECK_GAMEBRAIN: '1'
         run: python tools/check_bundle.py --dist dist --output frozen-smoke.json
       - name: Make a downloadable archive and checksum
         if: matrix.python == '3.11'

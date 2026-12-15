@@ -1,7 +1,8 @@
 import { $, $$, h, icon, api, toast, guard, closeModal } from "./ui.js";
 import { mountLibrary, mountSources, importShot, originalsCollection, libraryFilterParams, readLibraryFilters, detail as inspectShot } from "./library.js";
-import { mountCanvas, mountCanvasDrawer, newProject } from "./canvas.js";
-import { mountChat, prepareSkillDraft } from "./chat.js";
+import { mountCanvas, mountCanvasDrawer, newProject, frameEditor } from "./canvas.js";
+import { openGameBrain } from "./gamebrain.js";
+import { mountChat, prepareSkillDraft, carryChatDraft, resumeChatDraft } from "./chat.js";
 import { addToProject, mountProjectSidebar } from "./project-folders.js";
 import { installCanvasDock } from "./canvas-dock.js";
 import { mountDiscover } from "./discover.js";
@@ -327,6 +328,33 @@ async function refreshArrivalCount() {
     // A background failure shouldn't interrupt the current edit. The page offers retry.
   }
 }
+async function combinedStudio(resume = false, anchor = null) {
+  await updateBoards();
+  const board = state.board;
+  await openGameBrain({
+    board, api, toast, resume, anchor,
+    coach: message => openSkillDraft(board?.id, { message }),
+    async openStudio(path = "/studio") {
+      if (!/^\/studio(?:\/projects\/[a-f0-9-]+\/(?:canvas|content\/storyboards\/[a-f0-9-]+\/\d+(?:#shot-[a-f0-9-]{36})?))?$/.test(path))
+        throw Error("Choose a studio project from the saved cut.");
+      const { url } = await api("/studio/gamebrain/launch", {});
+      const target = new URL(url);
+      if (!/^http:\/\/d-[a-f0-9]{32}\.localhost:\d+\/entry\/[a-f0-9]{64}$/.test(target.href))
+        throw Error("The local studio address is unavailable.");
+      carryChatDraft(board?.id);
+      sessionStorage.setItem("director.studio.return", location.hash || "#library");
+      location.assign(target.href + path);
+    },
+    async focusFrame(id) {
+      if (!board || state.board?.id !== board.id || !state.board.frames.some(f => f.id === id)) {
+        toast("The current cut has changed. Reopen its review.");
+        return;
+      }
+      closeModal();
+      frameEditor(ctx, id);
+    },
+  });
+}
 function nav() {
   $("#nav").innerHTML =
     `<div class="rail-top"><button data-left="projects" aria-expanded="${state.left === "projects"}">${icon("titles")}<span>Projects</span></button><button data-left="chat" aria-expanded="${state.left === "chat"}">${icon("chat")}<span>AI chat</span></button></div><div class="rail-pages">${Object.entries(
@@ -338,6 +366,9 @@ function nav() {
           `<a href="#${key}" ${state.page === key ? 'aria-current="page"' : ""}>${icon(key === "favorites" ? "star" : key)}<span>${h(label)}</span></a>`,
       )
       .join("")}</div>`;
+  $(".rail-top", $("#nav")).insertAdjacentHTML("beforeend",
+    `<button id="gamebrain" type="button" aria-haspopup="dialog">${icon("grid")}<span>GameBrain</span></button>`);
+  $("#gamebrain").onclick = guard(() => combinedStudio());
   showArrivalCount();
   for (const anchor of $$(".rail-pages a", $("#nav"))) {
     anchor.onclick = event => {
@@ -428,6 +459,29 @@ window.addEventListener("director:use-skill", guard(async (event) => {
   await openSkillDraft(state.board.id, event.detail);
 }));
 async function route() {
+  const review = location.hash.match(/^#gamebrain\/([a-f0-9]{64})\/(plc_[a-f0-9]{32})$/);
+  const destination = location.hash.match(/^#studio-(canvas|film)\/([a-f0-9]{64})$/);
+  const returning = location.hash === "#gamebrain" || !!review || !!destination;
+  let anchor = null;
+  if (returning) {
+    const previous = sessionStorage.getItem("director.studio.return");
+    sessionStorage.removeItem("director.studio.return");
+    history.replaceState(null, "", previous?.startsWith("#") && previous !== "#gamebrain" ? previous : "#library");
+    if (review || destination) {
+      try {
+        const { id } = await api("/api/gamebrain/source/" + (review?.[1] || destination[2]));
+        if (!state.activeBoardIds.has(id)) throw Error("Restore this project to review its cut.");
+        state.board = state.boards.find(board => board.id === id);
+        localStorage.setItem("director.project", id);
+        if (review) anchor = { sha256: review[1], placement: review[2] };
+        else if (destination[1] === "canvas") {
+          history.replaceState(null, "", "#library?collection=all");
+          state.canvasOpen = true;
+        } else history.replaceState(null, "", "#film");
+      } catch (error) { toast(error.message); }
+    }
+    resumeChatDraft(state.board?.id);
+  }
   if ($("#dialog[open] .title-release-details")) closeModal();
   productionPage?.dispose();
   productionPage = null;
@@ -485,6 +539,7 @@ async function route() {
       }
     }
     if (state.page === "shot-archive") await mountShotRecovery(mount, ctx, inspectShot);
+    if (returning && !destination && (!review || anchor) && revision === state.version) await combinedStudio(true, anchor);
   } catch (error) {
     if (revision === state.version)
       mount.innerHTML = `<h1>${h(pages[state.page])}</h1><p role="alert">${h(error.message)}</p><button id="retry">Try again</button>`;
